@@ -1100,6 +1100,36 @@ class CopyProofTests(unittest.TestCase):
         self.assertTrue(ok, why)
         self.assertEqual(self.copies, [None])
 
+    def converted(self, a=0, b=480, count=480, returncode=0, aborted=False, stderr=""):
+        """copy_segment of a disc's film, with the conversion ending as told. (ok, why, what is left)."""
+        def fake(cmd, abort=None):
+            convert = "convert" in cmd
+            with open(cmd[-1], "w") as f:
+                f.write("one layer of " + open(cmd[cmd.index("-i") + 1]).read() if convert else "two")
+            return mock.Mock(returncode=returncode if convert else 0, stdout="",
+                             stderr=stderr, aborted=aborted and convert)
+        counts = lambda path: count if path.endswith(".one.part") else b - a
+        with mock.patch.object(pass2.procs, "run_capture", side_effect=fake), \
+                mock.patch.object(pass2.render, "hevc_frame_count", side_effect=counts):
+            ok, why = pass2.copy_segment("film.mkv", a, b, self.out, self.RATE, one_layer=True)
+        return ok, why, sorted(os.listdir(self.tmp))
+
+    def test_a_disc_s_stretch_is_kept_in_one_layer(self):
+        ok, why, left = self.converted()
+        self.assertTrue(ok, why)
+        self.assertEqual(left, ["seg.hevc"])
+        with open(self.out) as f:
+            self.assertEqual(f.read(), "one layer of two")
+
+    def test_a_conversion_that_did_not_finish_leaves_nothing_and_says_why(self):
+        for kw, says in (({"returncode": 1, "stderr": "Invalid RPU"}, "Invalid RPU"),
+                         ({"count": 479}, "479 frames"),
+                         ({"aborted": True, "returncode": -15}, pass2.cancel.REASON)):
+            ok, why, left = self.converted(**kw)
+            self.assertFalse(ok, kw)
+            self.assertIn(says, why)
+            self.assertEqual(left, [], kw)
+
     def test_a_copy_cut_at_an_open_keyframe_is_refused(self):
         first, _ = self.seeks()
         ok, why = self.run_with({first: "a" * 32}, structure="the source has open keyframes")
@@ -1274,13 +1304,22 @@ class DvAllowListTests(unittest.TestCase):
     """The ship gate used to verify what x265 was TOLD, not what the source was. A gate that
     verifies its own instruction verifies nothing."""
 
-    def test_8_1_is_the_only_acceptable_profile_8(self):
+    def test_which_profile_8_is_accepted(self):
         import probe
         self.assertTrue(probe.maskable_verdict(8, 1, "smpte2084")[0])
-        for compat in (0, 2, 4, 6):
+        for compat in (0, 2, 4):
             ok, why = probe.maskable_verdict(8, compat, "smpte2084")
             self.assertFalse(ok, "profile 8 compat %d must be refused" % compat)
             self.assertIn("not 8.1", why)
+
+    def test_a_disc_s_base_layer_only_where_the_file_says_it_is_pq(self):
+        """8.6 is Profile 7's own HDR10 picture (Back to the Future, 2026-12-29)."""
+        import probe
+        ok, why = probe.maskable_verdict(8, 6, "smpte2084")
+        self.assertTrue(ok)
+        self.assertIn("converts to 8.1", why)
+        for transfer in (None, "", "bt709", "arib-std-b67"):
+            self.assertFalse(probe.maskable_verdict(8, 6, transfer)[0], transfer)
 
     def test_profile_7_converts(self):
         import probe

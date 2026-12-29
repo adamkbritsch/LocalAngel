@@ -1,3 +1,4 @@
+# PARTS 4
 """The sound and the picture on one clock, the picture's (render.on_picture_clock).
 
 MEASURED 2026-12-28 on the headers of 790 of Adam's films: 110 were refused because their sound
@@ -9,6 +10,7 @@ them by 1.9 s: those were made, with the sound that far off the picture and noth
 Every film here has a click at a known moment OF THE PICTURE and is put through the real thing."""
 
 import array
+import collections
 import json
 import os
 import re
@@ -39,6 +41,14 @@ W, H, RATE = 320, 180, "24000/1001"
 SECONDS = 10.01                       # 240 frames
 HEARD, SWORN = 7.0, 4.0               # a click that stays, and one inside the muted word
 SR = 48000
+
+
+def setUpModule():
+    """No render here says anything: the real voice model started for every small film, ten seconds
+    each, on whatever machine the suites run on (2026-12-29). test_voices.py is where it is tested."""
+    p = mock.patch.object(pass2.voices, "model_ready", return_value=(False, "no voices in a test"))
+    p.start()
+    unittest.addModuleCleanup(p.stop)
 
 
 def have(*tools):
@@ -414,6 +424,87 @@ class ClockTests(unittest.TestCase):
             out, report = self.render(src, black=black, seg_seconds=3)
             self.assertIsNotNone(out, report.get("error"))
             self.assertEqual(self.brightest(out), theirs[-shown:])
+
+    def layered(self, dual=True):
+        """A film off a disc: closed keyframes, and its Dolby Vision in two layers (Profile 7), or, not
+        `dual`, its first layer alone with the disc's metadata as it was, which its file calls 8.6."""
+        base, second, rpu, raw, path = [os.path.join(self.d, x) for x in
+                                        ("b.hevc", "e.hevc", "r.bin", "raw.hevc", "Disc.mkv")]
+        for size, out in (("%dx%d" % (W, H), base), ("%dx%d" % (W // 2, H // 2), second)):
+            ffmpeg("-f", "lavfi", "-i", "testsrc2=s=%s:r=%s:d=10" % (size, RATE), "-c:v", "libx265",
+                   "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params",
+                   "log-level=error:keyint=24:min-keyint=24:scenecut=0:open-gop=0" + self.PQ, out)
+        with open(os.path.join(self.d, "g.json"), "w") as f:
+            json.dump({"cm_version": "V29", "length": probe.packet_frame_count(base), "level2": [],
+                       "level6": {"max_display_mastering_luminance": 1000,
+                                  "min_display_mastering_luminance": 1,
+                                  "max_content_light_level": 1000,
+                                  "max_frame_average_light_level": 400}}, f)
+        dovi("generate", "-j", f.name, "-o", rpu)
+        with open(os.path.join(self.d, "m.json"), "w") as f:
+            json.dump({"mode": 1}, f)
+        dovi("editor", "-i", rpu, "-j", f.name, "-o", rpu + "7")
+        dovi("inject-rpu", "-i", second if dual else base, "--rpu-in", rpu + "7", "-o",
+             second + "r" if dual else raw)
+        if dual:
+            dovi("mux", "--bl", base, "--el", second + "r", "-o", raw)
+        subprocess.run([versions.MKVMERGE, "-q", "-o", path, "--default-duration",
+                        "0:24000/1001p", raw], check=True)
+        if not dual:
+            with open(path, "rb") as f:
+                film = f.read()
+            at = film.index(b"\x41\xed\x98\x01\x00") + 3 + 2          # its Dolby Vision record
+            self.assertEqual(film[at] >> 1, 7)
+            with open(path, "wb") as f:
+                f.write(film[:at] + bytes([8 << 1 | film[at] & 1, film[at + 1] & 0xfd,
+                                           6 << 4 | film[at + 2] & 15]) + film[at + 3:])
+        return self.film(of=path, codec=("ac3",))
+
+    def one_layer(self, path):
+        """Every picture's metadata is single-layer 8.1, and nothing of a second layer is left."""
+        raw, out = os.path.join(self.d, "o.hevc"), os.path.join(self.d, "o.json")
+        ffmpeg("-i", path, "-map", "0:v:0", "-c", "copy", raw)
+        with open(raw, "rb") as f:
+            kinds = collections.Counter((x[0] >> 1) & 63 for x in f.read().split(b"\0\0\1")[1:])
+        self.assertEqual((kinds[62], kinds[63]), (len(self.every_picture(path)), 0))
+        dovi("extract-rpu", "-i", raw, "-o", out + ".bin")
+        dovi("export", "-i", out + ".bin", "-d", "all=" + out)
+        with open(out) as f:
+            self.assertEqual({x["dovi_profile"] for x in json.load(f)}, {8})
+
+    def test_a_dual_layer_disc_becomes_one_layer_in_its_copied_stretches_too(self):
+        """A Profile 7 film (Venom: The Last Dance) kept its second layer in every stretch that was
+        copied, and the edition was refused at the very end: "expected DV 8.1, got 7" (2026-12-29)."""
+        src = self.layered()
+        self.assertEqual(probe.dv_info(probe.video_stream(probe.probe(src)))[:3], (7, 6, True))
+        report = self.same_pictures(src, (100, 130))
+        self.assertGreater(report["stages"]["plan"]["copy_frames"], 100)
+        self.one_layer(report["output"])
+
+    def test_a_disc_s_base_layer_with_its_metadata_beside_it_is_made(self):
+        """8.6: a disc's own HDR10 picture in one layer, refused as "not PQ", which it is."""
+        src = self.layered(dual=False)
+        self.assertEqual(probe.dv_info(probe.video_stream(probe.probe(src)))[:3], (8, 6, False))
+        self.one_layer(self.same_pictures(src, (100, 130))["output"])
+
+    def test_a_film_that_misnames_its_rate_is_worked_at_the_one_it_runs_at(self):
+        """8 of 790 films say 500/21 (42 ms a frame) and run at 24000/1001: declined until now."""
+        long = os.path.join(self.d, "l.mkv")
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=%dx%d:r=%s:d=20" % (W, H, RATE), "-c:v", "libx265",
+               "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params",
+               "log-level=error:keyint=240:min-keyint=24:open-gop=0", long)
+        src = self.film(of=long, codec=("ac3",))
+        with open(src, "rb") as f:
+            film = f.read()
+        said, says = [b"\x23\xe3\x83\x84" + n.to_bytes(4, "big") for n in (41708333, 42000000)]
+        self.assertEqual(film.count(said), 1)
+        with open(src, "wb") as f:
+            f.write(film.replace(said, says))
+        declared = probe.video_stream(probe.probe(src))["r_frame_rate"]
+        self.assertEqual(declared, "500/21")
+        n = probe.packet_frame_count(src)
+        self.assertEqual(probe.true_rate(src, declared, n), (RATE, ""))
+        self.same_pictures(src, (400, 430))
 
     def test_the_same_opening_in_an_h264_film(self):
         whole, cut = os.path.join(self.d, "w.mkv"), os.path.join(self.d, "c.mkv")

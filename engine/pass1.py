@@ -47,6 +47,7 @@ import timing
 import tracks
 import versions
 import vidalign
+import vidangel
 import wordplace
 import worker
 
@@ -245,11 +246,15 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         return None, {"error": "could not read a frame count from %s — refusing to scan, because "
                                "zero frames means zero shots and every detection would be "
                                "silently discarded" % os.path.basename(source)}
-    lie = probe.rate_verdict(rate, total_frames, probe.video_span(source))
-    if lie:
-        # Every frame number downstream is derived from the rate; a wrong one drifts with runtime.
-        return None, {"error": "container declares %s but the frames run at %s — refusing to scan "
-                               "until the rate is corrected" % lie}
+    # Every frame number downstream is derived from the rate; a wrong one drifts with runtime.
+    declared = rate
+    rate, why = probe.true_rate(source, declared, total_frames, abort=abort)
+    if cancel.stopped(abort):
+        return _cancelled()
+    if not rate:
+        return None, {"error": why}
+    if rate != declared:
+        _say("rate: the container says %s, every frame of the film sits at %s" % (declared, rate))
 
     stride = timing.sample_stride(rate, target_fps)
     _say("probe: %dx%d %s fps, %d frames, hdr=%s dv=%s, sampling every %d" %
@@ -359,6 +364,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         if words0 is None:
             _say("asr: FAILED — %s" % why)
             report["stages"]["asr"] = {"error": why}
+            if plan is not None and use_vidangel:
+                # The filters chosen before the scan can be placed on nothing without it. It went on
+                # until 2026-12-29, to be refused as a file VidAngel's list does not fit, and the
+                # runner deletes the download of such a file. What was heard is kept (asr.cut_spans).
+                return None, {"error": "the film's speech could not be written down: %s. Nothing was "
+                                       "filtered." % why}
             # VISIBLE, not silent (found 2026-10-07): the scan carries on — subtitles alone can still
             # bring the language to review — but the timeline says the transcript is missing.
             progress.skipped("transcribe", "transcription failed: %s" % why)
@@ -537,9 +548,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             reject = ("VidAngel's filters could not be confirmed for this file: %s. Nothing was "
                       "filtered." % why)
             _say("vidangel: NOT CONFIRMED — %s" % reject)
-            return None, {"error": reject, "rejected": "vidangel",
-                          "vidangel": {k: va.get(k) for k in ("title", "year", "verdict", "offset",
-                                                              "typed", "n_anchors", "reasons")}}
+            report = {"error": reject, "rejected": "vidangel",
+                      "vidangel": {k: va.get(k) for k in ("title", "year", "verdict", "offset",
+                                                          "typed", "n_anchors", "reasons")}}
+            if join is None and vidangel.unreachable(va.get("reason")):
+                del report["rejected"]          # nobody answered: that says nothing about the file
+            return None, report
         if join is None:
             _say("vidangel: no list (%s) — full local scan" % (va.get("reason") or "no timeline"))
             progress.done("vidangel", "no VidAngel list for this title (%s) — full local scan"

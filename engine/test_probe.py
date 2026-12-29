@@ -194,6 +194,24 @@ class KeyframeTests(unittest.TestCase):
 
 
 
+class TrueRateTests(unittest.TestCase):
+    def test_every_frame_has_to_sit_where_the_rate_puts_it(self):
+        film = [round(n * 1001 / 24000.0, 3) for n in range(5000)]
+        self.assertTrue(probe.keeps_rate(film, "24000/1001", 5000))
+        self.assertFalse(probe.keeps_rate(film, "500/21", 5000))
+        self.assertTrue(probe.keeps_rate([t + 1.9 for t in reversed(film)], "24000/1001", 5000))
+
+    def test_the_right_average_is_not_enough(self):
+        film = [n * 1001 / 24000.0 for n in range(5000)]
+        film[2000:2100] = [film[2000] + 0.02 * n for n in range(100)]       # a stretch at 50, then a wait
+        self.assertFalse(probe.keeps_rate(film, "24000/1001", 5000))
+
+    def test_a_frame_without_a_time_is_a_doubt(self):
+        film = [n / 25.0 for n in range(500)]
+        self.assertFalse(probe.keeps_rate(film[:-1], "25/1", 500))
+        self.assertFalse(probe.keeps_rate(film[:-1] + [None], "25/1", 500))
+
+
 class LeadTests(unittest.TestCase):
     """The pictures a film opens with that nothing can decode."""
 

@@ -27,6 +27,8 @@ Only 10-bit 4:2:0 is spoken, because that is the only picture the renderer makes
 Dolby Vision; render.build_seg_decode_command pins the format). Anything else is refused rather
 than guessed at: a wrong frame size here would shear every frame after the first.
 """
+import re
+from fractions import Fraction
 
 Y4M_MAGIC = b"YUV4MPEG2"
 FRAME_MAGIC = b"FRAME"
@@ -196,14 +198,17 @@ def _fill(src, view):
     return got
 
 
-def switch(src, dst, size, runs):
+def switch(src, dst, size, runs, rate=None):
     """Copy a picture stream from `src` to `dst`, replacing covered frames. (frames, replaced).
 
     `size` is the (w, h) the renderer expects; `runs` is [(lo, hi, payload)], frame indexes
     relative to the stream's first frame, ascending and not overlapping, `payload` a whole frame
     from compose(). Raises PipeError when the stream is not the one asked for. A write that fails
     because the encoder has gone raises the OSError it failed with; the caller knows which
-    process to ask why."""
+    process to ask why.
+
+    `rate`: what the encoder is told the frames run at. The decoder says what the container
+    declares, and a container can be wrong (probe.true_rate)."""
     head = src.readline()
     if not head:
         raise PipeError("the decoder produced no picture")
@@ -216,6 +221,9 @@ def switch(src, dst, size, runs):
         if len(payload) != nbytes:
             raise PipeError("a replacement frame is %d bytes, the stream's are %d"
                             % (len(payload), nbytes))
+    if rate:
+        r = Fraction(str(rate))
+        head = re.sub(rb" F\d+:\d+", b" F%d:%d" % (r.numerator, r.denominator), head, count=1)
     dst.write(head)
     buf = bytearray(nbytes)
     view = memoryview(buf)

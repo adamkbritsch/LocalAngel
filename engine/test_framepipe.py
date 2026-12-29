@@ -210,6 +210,16 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(dst.getvalue(), _stream(self.W, self.H, frames))
 
 
+class RateTests(unittest.TestCase):
+    def test_the_encoder_is_told_the_rate_the_film_is_worked_at(self):
+        """The decoder names the rate the container declares, right or wrong, and x265 writes it
+        into the picture stream and shares out its bits by it."""
+        stream = b"YUV4MPEG2 W320 H180 F500:21 Ip A1:1 C420p10\nFRAME\n" + bytes(framepipe.frame_size(320, 180))
+        dst = io.BytesIO()
+        self.assertEqual(framepipe.switch(io.BytesIO(stream), dst, (320, 180), [], rate="24000/1001"), (1, 0))
+        self.assertEqual(dst.getvalue(), stream.replace(b"F500:21", b"F24000:1001"))
+
+
 class RealDecoderTests(unittest.TestCase):
     """The claim the module is built on, on this machine's ffmpeg."""
 

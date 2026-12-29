@@ -676,7 +676,7 @@ def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
         stop = procs.watchdog([p2, p1], abort, stuck=STUCK_SECONDS)
         try:
             try:
-                frames, swapped = framepipe.switch(p1.stdout, p2.stdin, size, cover)
+                frames, swapped = framepipe.switch(p1.stdout, p2.stdin, size, cover, rate=rate)
             except (framepipe.PipeError, OSError, ValueError) as e:
                 pump_err = e
             for f in (p2.stdin, p1.stdout):
@@ -840,7 +840,7 @@ def picture_at(src, seek=None, abort=None):
     return render.picture_md5(r.stdout)
 
 
-def copy_segment(source, a, b, out_hevc, rate, abort=None):
+def copy_segment(source, a, b, out_hevc, rate, abort=None, one_layer=False):
     """Hand [a, b) through as the source's own packets. (ok, reason).
 
     `a` must be a source keyframe; the planner guarantees it. The copy carries the source's
@@ -854,7 +854,11 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None):
     cannot say this: the copy is told how many packets to take. Both seek times are tried (with
     and without ffmpeg's step back); a stretch that begins with the wrong picture either way,
     or whose picture cannot be read, is refused. So is one cut at an open keyframe
-    (render.copied_structure)."""
+    (render.copied_structure).
+
+    `one_layer`: the film's Dolby Vision is a disc's, and the copy carried it as it was, second
+    layer and all, beside encoded stretches in 8.1. Every such film was refused at the very end
+    (2026-12-29: "expected DV 8.1, got 7"). It is rewritten like theirs."""
     part = out_hevc + ".part"
 
     def discard():
@@ -902,6 +906,18 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None):
         if bad:
             discard()
             return False, "the copied stretch for frame %d cannot be joined: %s" % (a, bad)
+    if one_layer:
+        whole, part = part, out_hevc + ".one.part"
+        r = procs.run_capture(render.build_rpu_convert_command(versions.DOVI_TOOL, whole, part), abort=abort)
+        os.unlink(whole)
+        if r.aborted:
+            discard()
+            return False, cancel.REASON
+        n = render.hevc_frame_count(part) if r.returncode == 0 and os.path.exists(part) else None
+        if n != b - a:
+            discard()
+            return False, ("the Dolby Vision metadata of the copied stretch for frame %d could not be "
+                           "converted: %s" % (a, (r.stderr or "").strip()[:300] or "%s frames" % n))
     os.replace(part, out_hevc)
     return True, "%d frames copied" % (b - a)
 
@@ -1018,7 +1034,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # Profile 7 is dual-layer and x265 has no enhancement-layer encoder, so the RPU is rewritten
     # to 8.1 on extraction. The base layer alone is a correct HDR10 picture (Dolby calls P7
     # "dual-layer Blu-ray HDR10 compatible") — the loss is the EL refinement, not correctness.
-    rpu_mode = 2 if dv and dv[0] == 7 else None
+    # 8.6 is that base layer in a file of its own (probe.maskable_verdict).
+    rpu_mode = 2 if dv and (dv[0] == 7 or dv[1] == 6) else None
     if dv:
         _say("source: DV %s -> 8.1%s (%s)" % (source_dv, " via dovi_tool -m 2" if rpu_mode else "",
                                               why))
@@ -1207,7 +1224,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                    % (rpu_frames, total_frames)}
         report["stages"]["rpu"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "frames": rpu_frames,
                                    "mode": rpu_mode}
-        _say("rpu: %d frames%s in %.0fs" % (rpu_frames, " (P7 -> 8.1)" if rpu_mode else "",
+        _say("rpu: %d frames%s in %.0fs" % (rpu_frames, " (converted to 8.1)" if rpu_mode else "",
                                             time.time() - t0))
 
     # --- tracks ------------------------------------------------------------------------------
@@ -1375,6 +1392,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                # WHICH frames say what: the digest above knows the sentences, not their spans.
                "describe": describe.digest(said),
                "spoken": spoken.digest(heard)}
+    if rpu_mode:
+        picture["one_layer"] = True               # copied stretches too (copy_segment)
     manifest = manifest_identity(sm, total_frames, rpu_frames, plan, picture)
     segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"), manifest)
     # A PROBE FAILURE IS A STAGE FAILURE, not a fallback. It used to substitute a fabricated 1000-nit
@@ -1427,7 +1446,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 continue
         st = time.time()
         if kind == "copy":
-            ok, why = copy_segment(source, a, b, seg_hevc, rate, abort=abort)
+            ok, why = copy_segment(source, a, b, seg_hevc, rate, abort=abort,
+                                   one_layer=bool(rpu_mode))
             if not ok:
                 if cancel.stopped(abort):
                     return None, {"error": cancel.REASON, "cancelled": True}
@@ -1633,7 +1653,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             os.unlink(out_path)                     # half a file, and as big as the film
         return None, {"error": cancel.REASON, "cancelled": True}
     if r.returncode not in (0, 1) or not os.path.exists(out_path):
-        return None, {"error": "mux failed: %s" % (r.stdout or r.stderr or "").strip()[:300]}
+        if os.path.exists(out_path):
+            os.unlink(out_path)                     # and on a disk that filled up, the room for it
+        return None, {"error": "mux failed: %s" % render.mux_error(r.stdout or r.stderr)}
     if r.returncode == 1:
         # mkvmerge's rc=1 is "warnings"; it is accepted, but only AFTER the gates below, and the
         # text is recorded either way rather than swallowed.

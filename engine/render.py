@@ -197,6 +197,13 @@ def build_seg_copy_command(ffmpeg, src, copy_seek, frames, out_hevc, opening=Fal
     return cmd + ["-f", "hevc", out_hevc]
 
 
+def build_rpu_convert_command(dovi_tool, hevc, out_hevc):
+    """PURE. A stretch copied out of a disc's film, in one layer: its metadata rewritten the way the
+    encoded stretches' is (`mode=2` above) and its second layer left behind. The pictures are not
+    touched."""
+    return [dovi_tool, "-m", "2", "convert", "--discard", "-i", hevc, "-o", out_hevc]
+
+
 def build_rpu_inject_command(dovi_tool, hevc, rpu, out_hevc):
     """PURE. Put a stretch's Dolby Vision metadata into its encoded pictures, one each."""
     return [dovi_tool, "inject-rpu", "-i", hevc, "--rpu-in", rpu, "-o", out_hevc]
@@ -515,6 +522,13 @@ def build_cut_audio_command(ffmpeg, src, audio_indices, kept, rate, mute_spans, 
         cmd += ["-map", "[a%d]" % idx]
     cmd += ["-vn", "-c:a", "eac3", "-b:a", bitrate, out_path]
     return cmd
+
+
+def mux_error(text):
+    """PURE. What went wrong, out of all mkvmerge prints: its "Error:" lines, else the end of it. Its
+    first lines greet and name the tracks, and were all a person was shown (2026-12-29)."""
+    lines = [x.strip() for x in re.split(r"[\r\n]+", text or "") if x.strip()]
+    return (" ".join(x for x in lines if x.startswith("Error:")) or " ".join(lines)[-300:])[:300]
 
 
 def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None, seed=None,

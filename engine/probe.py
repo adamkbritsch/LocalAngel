@@ -134,6 +134,11 @@ def maskable_verdict(profile, compat_id, color_transfer=None):
     if profile not in DV_SUPPORTED:
         return False, ("Dolby Vision Profile %d is not supported — only 8.1 and 7 have a PQ/BT.2020 "
                        "base layer that can be masked and re-shipped as 8.1" % profile)
+    if profile == 8 and int(compat_id or 0) == 6 and color_transfer == "smpte2084":
+        # THE DISC'S OWN BASE LAYER, taken off a Profile 7 film with its metadata beside it: id 6 is
+        # "Ultra HD Blu-ray HDR10", which is PQ/BT.2020 and says so. Refused as "not PQ" until
+        # 2026-12-29; its metadata is converted like Profile 7's, since it may still be a disc's.
+        return True, "Profile 8.6 (converts to 8.1), PQ base layer"
     if profile == 8 and int(compat_id or 0) != 1:
         return False, ("Dolby Vision Profile 8 with base-layer compatibility id %s is not 8.1 "
                        "(8.2 is SDR, 8.4 is HLG). Its base layer is not PQ, and the encoder would "
@@ -398,7 +403,48 @@ def rate_verdict(declared, frames, span):
     return (str(declared), "%d/%d" % (actual.numerator, actual.denominator))
 
 
+def keeps_rate(times, rate, frames):
+    """PURE. True when each of the film's `frames` packets, in the order they are shown, is at the
+    frame number `rate` gives its time (`times`, seconds). A right average is not enough."""
+    r = timing.parse_rate(rate)
+    if r is None or len(times) != frames or None in times:
+        return False
+    r, times = float(r), sorted(times)
+    return all(round((t - times[0]) * r) == n for n, t in enumerate(times))
+
+
 # ---- runners ----------------------------------------------------------------------------
+
+def build_times_command(ffprobe, path):
+    """PURE. When every packet of the film's picture is shown."""
+    return [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
+            "-of", "csv=p=0", path]
+
+
+def parse_times(text):
+    """PURE. The seconds build_times_command and build_opening_command print; None for a packet
+    without a time."""
+    return [None if t[0] == "N" else float(t) for t in re.findall(r"^(?:N/A|-?\d+\.\d+)", text or "", re.M)]
+
+
+def true_rate(path, declared, frames, ffprobe=FFPROBE, abort=None):
+    """(the rate a film is worked at, ""), or (None, why).
+
+    8 of 790 films say 500/21, 42 whole milliseconds a frame, and run at 24000/1001 (2026-12-28).
+    Every frame number comes from the rate, so such a film was declined. It is worked at the rate
+    it runs at when each of its frames proves it, which costs one more read of the file."""
+    lie = rate_verdict(declared, frames, video_span(path, ffprobe))
+    if not lie:
+        return declared, ""
+    try:
+        r = procs.run_capture(build_times_command(ffprobe, path), timeout=1800, abort=abort)
+        if not r.aborted and keeps_rate(parse_times(r.stdout), lie[1], frames):
+            return lie[1], ""
+    except (subprocess.SubprocessError, OSError):
+        pass
+    return None, ("container declares %s but the frames run at %s, and not every one of them: "
+                  "refusing to scan until the rate is corrected" % lie)
+
 
 def build_keyframe_command(ffprobe, path):
     """PURE. Integer pts of every keyframe, in display order.
@@ -523,8 +569,7 @@ def lead_of(path, ffprobe=FFPROBE):
         try:
             out = subprocess.run(build_opening_command(ffprobe, path), capture_output=True, text=True,
                                  timeout=60).stdout
-            times = [None if t[0] == "N" else float(t)
-                     for t in re.findall(r"^(?:N/A|-?\d+\.\d+)", out or "", re.M)]
+            times = parse_times(out)
             if not times or times[0] is None or all(t is not None and t >= times[0] for t in times):
                 return 0                             # it opens with the picture shown first
             err = subprocess.run(build_first_picture_command(versions.FFMPEG, path), capture_output=True,
