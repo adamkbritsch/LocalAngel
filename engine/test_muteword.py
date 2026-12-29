@@ -2,6 +2,7 @@
 """What the voices are given for each mute (muteword.py)."""
 import copy
 import unittest
+from unittest import mock
 
 import lexicon
 import muteword
@@ -35,6 +36,33 @@ def word(at, text, secs=0.3):
 
 def cover(moments, cues, tier="PG", words=(), quiet=()):
     return muteword.cover(moments, cues, list(words), RATE, LX, tier, quiet)
+
+
+class SillySwitch(unittest.TestCase):
+    """Which word it is and how plainly a line says it may be switched apart from the level (plan.silly, plan.wording)."""
+
+    def asked(self, **k):
+        slots, fit, seen = muteword.lineword.slots, muteword.lineword.fit, []
+
+        def ask(name, real):
+            def fn(*a, **more):
+                seen.append((name, more.pop("silly", "not said"), more.pop("wording", "not said")))
+                return real(*a, **more)
+            return fn
+        with mock.patch.object(muteword.lineword, "slots", side_effect=ask("slots", slots)), \
+                mock.patch.object(muteword.lineword, "fit", side_effect=ask("fit", fit)):
+            muteword.cover([mute(11, .6, "fucking"), mute(40, .5, "shit")],       # and one nobody has the line of
+                           [cue(10, 2, "This is not my fucking problem!")], [], RATE, LX, "PG", **k)
+        return set(seen)
+
+    def test_everything_that_picks_a_word_is_told(self):
+        for on in (True, False):
+            self.assertEqual(self.asked(silly=on), {("slots", on, "not said"), ("fit", on, "not said")})
+        self.assertEqual(self.asked(wording="G"), {("slots", "not said", "G"), ("fit", "not said", "G")})
+
+    def test_without_it_the_level_has_its_own(self):
+        for k in ({}, {"silly": None, "wording": None}):
+            self.assertEqual(self.asked(**k), {("slots", "not said", "not said"), ("fit", "not said", "not said")})
 
 
 class OneWord(unittest.TestCase):

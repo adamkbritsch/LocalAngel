@@ -101,11 +101,16 @@ def _lines_of(cues, moments, rate, lx, spans):
     return out
 
 
-def _places(row, moments, tier, lx):
+def _moved(silly, wording):
+    """What lineword is told of the two settings: nothing where the level's own holds."""
+    return dict((k, v) for k, v in (("silly", silly), ("wording", wording)) if v is not None)
+
+
+def _places(row, moments, tier, lx, moved):
     """PURE. (the row's text with clean words in, [{"forms", "at", "lo", "hi", "new"}]): each muted
     word in order: what it may be known by, about when it is said (cs), and where its clean word
     stands in the text ("new" is False where no list has one)."""
-    text = lineword.slots(row, moments, tier)
+    text = lineword.slots(row, moments, tier, **moved)
     words = [w for x in row["muted"] for w in str(x or "").split()]
     plain, places, at, i = "", [], 0, 0
     for m in _NEW.finditer(text):
@@ -172,10 +177,10 @@ def _between(got, asked=frozenset()):
     return None if not said or lineword.MASK in said else said
 
 
-def _alone(text, tier):
+def _alone(text, tier, moved):
     """PURE. The clean words for a muted phrase nobody has the line of."""
     row = {"start_frame": 0, "end_frame": 1, "text": lineword.MASK, "muted": [str(text)]}
-    new = lineword.slots(row, [], tier)
+    new = lineword.slots(row, [], tier, **moved)
     return None if OPEN in new else sillyword.bare(new).strip(_TRIM) or None
 
 
@@ -229,14 +234,16 @@ def _unsaid(m):
     return lineword.nameless(m) or lineword.said_tag(m)
 
 
-def cover(moments, cues, words, rate, lx, tier, quiet=()):
+def cover(moments, cues, words, rate, lx, tier, quiet=(), silly=None, wording=None):
     """PURE. ([row], info), as this module's docstring says. `moments` carry the edition's own
     decisions, `cues` and `words` are what spoken.load gives, `lx` the word list. A mute wholly
     inside one of `quiet` (what spoken.where_silent answers, or [(lo, hi)]: frames that are black
     with the sound off) is not answered: the lines there are pass2.spoken_for's. `info` counts the
     "stretches", those with a "word" that fits, those only a "line" can cover, those with "none",
-    and the mutes left to a "black" screen. A `quiet` of another shape is a ValueError."""
-    info = {"stretches": 0, "word": 0, "line": 0, "none": 0}
+    and the mutes left to a "black" screen. A `quiet` of another shape is a ValueError.
+    `silly`: does a silly word stand in a muted one's place, or a plain one (plan.silly)? `wording`: the level that
+    says how plainly a line tells what happened (plan.wording). None is the level's own."""
+    info, moved = {"stretches": 0, "word": 0, "line": 0, "none": 0}, _moved(silly, wording)
     fps = captions._fps(rate)
     todo, info["black"] = _stretches(moments, _pairs(quiet))
     spans = [(_cs(lo, rate), _cs(hi, rate)) for lo, hi, _ms in todo]
@@ -249,11 +256,11 @@ def cover(moments, cues, words, rate, lx, tier, quiet=()):
         for i, r in enumerate(rows):
             r["id"] = "%s%04d" % (name, i + 1)
             r["plain"], r["places"] = _places(
-                r if name == "sub" else dict(r, text=r["text"] + " \u2026"), moments, tier, lx)
+                r if name == "sub" else dict(r, text=r["text"] + " \u2026"), moments, tier, lx, moved)
         whole, _n = lineword.fit([dict(((k, r[k]) for k in (
             "id", "start_frame", "end_frame", "text", "muted")), under=any(
                 p < r["b"] and q > r["a"] for p, q in unsaid), names=names) for r in rows],
-            moments, rate, tier, heard=True)
+            moments, rate, tier, heard=True, **moved)
         whole = dict((w["id"], w) for w in whole)
         for r in rows:
             r["whole"] = whole.get(r["id"])
@@ -287,7 +294,7 @@ def cover(moments, cues, words, rate, lx, tier, quiet=()):
                         > WIDE_FIRST_S + WIDE_NEXT_S * (max(1, len(got)) - 1))
         word = _between(got, set().union(*names)) if got else None
         if names and not got and not any(" / " in _words_of(m) for m in ms):
-            word = _alone(" ".join(_words_of(m) for m in ms), tier)
+            word = _alone(" ".join(_words_of(m) for m in ms), tier, moved)
         lines = subs or heard
         holds = [r for i, (r, _p) in enumerate(got)
                  if any(r is x for x in lines) and all(r is not x for x, _q in got[:i])]

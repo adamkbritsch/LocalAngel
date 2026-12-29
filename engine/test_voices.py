@@ -565,6 +565,39 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(self.asked[0]["never"], [[5.0, 6.0]])
         self.assertNotIn("film.mkv", json.dumps(self.asked[0]))
 
+    def test_a_moved_switch_for_silly_words_is_another_question(self):
+        """And what is said in other words is said anew, what is said in the same ones stays."""
+        plain, _info = self.ensure(level="PG")
+        for own in ({"silly": None}, {"silly": False}):        # the level's own, said or not, is the same question
+            rec, info = self.ensure(level="PG", **own)
+            self.assertEqual((rec["key"], info["kept"]), (plain["key"], True))
+        rows = [self.rows[0], row(2, 96, 144, "Is it a pickle?")]
+        silly, info = self.ensure(level="PG", silly=True, rows=rows)
+        self.assertNotEqual(silly["key"], plain["key"])
+        self.assertEqual((info["kept"], self.began[-1]), (False, ["Good evening."]))
+        self.assertNotEqual(self.ensure(level="PG", silly=True)[0]["key"], plain["key"])      # with the very same lines
+        self.assertEqual(self.ensure(level="G", silly=True)[0]["key"], self.ensure(level="G")[0]["key"])
+
+    def test_a_moved_wording_is_another_question(self):
+        plain = self.ensure(level="PG")[0]["key"]
+        self.assertEqual([self.ensure(level="PG", wording=w)[0]["key"] == plain for w in (None, "PG", "G", "PG-13")],
+                         [True, True, False, False])
+
+    def test_which_words_are_muted_is_asked_of_the_plan(self):
+        """A word switched by hand was judged by the level: at PG a voice could be learned from one muted by hand."""
+        by_hand = lambda action: {"rule": 1, "groups": {"word:hell": action, "word:shit": action}, "tags": {}}
+        for word, level, plan, spoken_ in (("hell", "PG", None, True), ("hell", "PG", by_hand("mute"), False),
+                                           ("shit", "PG", None, False), ("shit", "PG", by_hand("keep"), True)):
+            self.learned = {"learned": ["Oh %s, the rope is gone." % word]}
+            rec, _info = self.words(level=level, plan=plan)
+            self.assertEqual([l["ok"] for l in rec["lines"]], [spoken_] * 2, (word, plan))
+
+    def test_a_word_switched_by_hand_is_another_question(self):
+        plain = self.ensure(level="PG")[0]["key"]
+        same = {"rule": 1, "groups": {"word:hell": "keep"}, "tags": {}}          # as the level has it
+        other = {"rule": 1, "groups": {"word:hell": "mute"}, "tags": {}}
+        self.assertEqual([self.ensure(level="PG", plan=p)[0]["key"] == plain for p in ({}, same, other)], [True, True, False])
+
     def test_the_model_that_lifts_a_voice_from_the_music_is_used_where_it_is(self):
         for ready, want in (((True, ""), voices.soundfill.MODEL_DIR), ((False, "none"), None)):
             with mock.patch.object(voices.soundfill, "model_ready", return_value=ready):

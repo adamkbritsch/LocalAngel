@@ -1563,6 +1563,10 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   whisper ends it with the word that is muted there: one word of the film whose edges are measured and which
   that mute holds explains ONE (`voices.hidden`, the last listen's rule, piece by piece). Another word, or one
   with whisper's own time only, explains nothing.
+- **"A word this edition mutes" is asked of the plan, never of the level's table** (2026-12-29, `voices._mutes`): a
+  word switched by hand counts before the level, as for the map's own cards. A refusal for such a word stands
+  only while this edition still mutes it. The key of the voices holds what was moved off its level
+  (`silly`, `wording`, the words): a flipped switch never reuses the other words' voices.
 - A mute no word can be made for keeps the film's background (soundfill), with the reason in the report:
   nobody heard near it, too short, or no take that says it.
 

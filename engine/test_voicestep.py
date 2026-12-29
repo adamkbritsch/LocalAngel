@@ -43,6 +43,14 @@ class StepTests(unittest.TestCase):
         self.assertEqual(k["level"], "PG")
         self.assertEqual(k["black"], [(240, 480), (960, 1200)])
 
+    def test_the_plan_goes_with_it_for_it_says_which_words_are_muted(self):
+        by_hand = {"rule": 1, "groups": {"word:hell": "mute"}, "tags": {}}
+        for sm in (self.SM, dict(self.SM, plan=by_hand)):
+            with mock.patch.object(pass2.spoken, "load", return_value=([], [], "")), \
+                    mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 2})) as ensure:
+                pass2.voices_for(sm, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
+            self.assertEqual(ensure.call_args[1]["plan"], sm.get("plan"))
+
     def test_no_voice_is_learned_from_a_sound_that_is_taken_away(self):
         """A scream whose picture stays is a stretch of its own, no black screen and no word."""
         sm = dict(self.SM, moments=self.SM["moments"] + [

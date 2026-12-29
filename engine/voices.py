@@ -51,8 +51,10 @@ import card
 import channels
 import describe
 import dialogue
+import lastlisten
 import lexicon
 import models
+import plan as plan_mod
 import procs
 import soundfill
 import spoken
@@ -358,8 +360,15 @@ def hidden(words, never, lx):
             for a, b in mutes if a <= w["start_cs"] / 100.0 and w["end_cs"] / 100.0 <= b]
 
 
-def _sworn(info, lx, level, film=()):
-    """PURE. Does the worker hear a word this level mutes in the sound a voice was learned from: a line's
+def _mutes(word, lx, level, plan=None):
+    """PURE. Does this edition mute the word? Asked of the plan, as the map's own cards are: what was switched by
+    hand counts before the level's table."""
+    return any(not (len(r) > 4 and r[4]) and lastlisten._muted(r, plan, lx, level or "PG")
+               for r in lx.flagged([{"text": word}], lexicon.EVERY))
+
+
+def _sworn(info, lx, level, film=(), plan=None):
+    """PURE. Does the worker hear a word this edition mutes in the sound a voice was learned from: a line's
     sample, or the sentence round a word's mute? A mute there would have been silence, so nobody
     knows of it: the subtitles, VidAngel and the first pass may all miss one (Pulp Fiction, 2:18:44).
     But what stops at a mute stops in mid-sentence, and a listener ends it with the word that is muted
@@ -369,8 +378,8 @@ def _sworn(info, lx, level, film=()):
         return False
     left, at = list(film), info.get("learned_at") or []
     for n, text in enumerate(info.get("learned") or []):
-        for r in lx.flagged([{"text": w} for w in str(text).split()], level or "PG"):
-            if len(r) > 4 and r[4]:
+        for r in lx.flagged([{"text": w} for w in str(text).split()], lexicon.EVERY):
+            if len(r) > 4 and r[4] or not lastlisten._muted(r, plan, lx, level or "PG"):
                 continue
             mine = [f for f in left if n < len(at) and f[0] == lx.match(r[1]["text"])[2]
                     and min(abs(f[1] - at[n][1]), abs(at[n][0] - f[2])) <= TOUCHES_S]
@@ -380,11 +389,11 @@ def _sworn(info, lx, level, film=()):
     return False
 
 
-def settle(lines, answer, size, lx=None, level=None, film=()):
+def settle(lines, answer, size, lx=None, level=None, film=(), plan=None):
     """PURE. The rows of voices.json: each line with what the worker made of it. `size` is how
     many samples voices.f32 holds. A line is spoken only when it is all there and inside its room,
     and when nothing in it was heard as a word of the list `lx` that is not in its text, nor a word that
-    `level` mutes in what its voice was learned from (_sworn, which asks `film`).
+    `level` with its `plan` mutes in what its voice was learned from (_sworn, which asks `film`).
     A caption is heard whole or read whole: where one of its lines cannot be said, the others that
     share it are not said either."""
     got = dict((g.get("id"), g) for g in (answer or {}).get("lines") or [] if isinstance(g, dict))
@@ -409,7 +418,7 @@ def settle(lines, answer, size, lx=None, level=None, film=()):
             ok, why = False, "its sound is not all there"
         if ok and _slip(info.get("said") or u["text"], info.get("heard"), lx):
             ok, why = False, "it could be heard as a word this edition mutes"
-        if ok and _sworn(info, lx, level, film):
+        if ok and _sworn(info, lx, level, film, plan):
             ok, why = False, LEARNED_FROM_A_SWEAR_WORD
         if not ok:
             lo, hi, at, why = u["lo"], u["hi"], None, why or NOTHING
@@ -449,11 +458,12 @@ def _known_by(r):
     return r.get("text"), r.get("hi" if r.get("late") else "lo"), bool(r.get("late")), r.get("of")
 
 
-def standing(lines, old, ident, same, dropped=()):
+def standing(lines, old, ident, same, dropped=(), sworn=lambda info: True):
     """PURE. {line id: {"why", "who", "info"}} of the lines that need no asking since the answer is no: the
     `dropped`, and what an earlier voices.json could not have said, with what its takes were heard as.
     All of those when it answers this `same` question, or a word whose sentence is the same; a line goes by
-    the voices of the whole film. What only broke, was never reached, or was judged by other rules
+    the voices of the whole film. `sworn` says of what was heard whether this edition mutes a word of it: a word
+    that was switched to stay is no reason any more. What only broke, was never reached, or was judged by other rules
     (SETTLED), is asked again."""
     out = {}
     if (old or {}).get("identity") == ident and old.get("settled") == SETTLED:
@@ -461,6 +471,8 @@ def standing(lines, old, ident, same, dropped=()):
         for u in lines:
             r = had.get(_known_by(u)) or {}
             why = r.get("why")
+            if why == LEARNED_FROM_A_SWEAR_WORD and not same and not sworn(r.get("failed") or {}):
+                continue
             if why and (same or u.get("of")) and not why.startswith((NOTHING, STOPPED, BROKE)):
                 out[u["id"]] = {"why": why, "who": r.get("who"), "info": r.get("failed") or {}}
     out.update((i, {"why": LIKE_A_LISTED_WORD}) for i in dropped)
@@ -660,7 +672,8 @@ def _both(spans, more):
 
 def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, words, track, out_dir,
            avoid=None, level=None, abort=None, on_progress=None, model_dir=None, ffmpeg=None,
-           sentences=None, shots=None, black=None, refused=None, longer=None, listen=None, young=None):
+           sentences=None, shots=None, black=None, refused=None, longer=None, listen=None, young=None,
+           silly=None, wording=None, plan=None):
     """(rec, info). Have the captions `rows` said, and the clean words of `sentences`
     (cleanword.sentences) in their mutes, and the lines `longer` (longmute.lines) in theirs, whose
     speaker the voiceprint alone may listen for in the spans `listen` (longmute.listen), and leave
@@ -669,6 +682,9 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
     "kept" (an earlier run of this edition had made them). `word_spans` are the seconds muted for a
     word, `avoid` the seconds of the scenes that are filtered: no sample is taken there while there
     is another. `shots` and `black` ([(start, end)] frames) are written down with each take (shots_of).
+    `silly` and `wording` are the map's answers to which word stands in a muted one's place and how plainly a line
+    says what happened (plan.silly, plan.wording); None is the level's own. The words are in the lines already: what
+    was moved off its level is another question. `plan` is the edition's, and says which words are muted (_mutes).
     `refused` is every take the last listen turned down so far, [{"sha256", "text", "lo", "drop"}] from
     its row here: that line is made with other seeds, or with "drop" left out, and all the other
     takes stay as they are. `young` are the seconds of the scenes of a body with somebody young in them
@@ -707,7 +723,12 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
 
     def digest(*question):
         return hashlib.sha256(json.dumps(question, sort_keys=True).encode("utf-8")).hexdigest()[:24]
-    base = digest(ident, listener(), asked, SETTLED, *([sorted(left_out)] if left_out else []))
+    lx = lexicon.load(LEXICON)[0]
+    moved = {"silly": plan_mod.silly({"silly": silly}, level), "wording": wording or level,
+             "words": sorted(w for w in lx.index if _mutes(w, lx, level, plan) != _mutes(w, lx, level))}
+    own = {"silly": plan_mod.silly(None, level), "wording": level, "words": []}
+    base = digest(ident, listener(), asked, SETTLED, *([sorted(left_out)] if left_out else []) + (
+        [moved] if moved != own else []))
     anew, dropped = turned_down(lines, refused)
     no_more = set(r.get("sha256") for r in refused or [])
     key = digest(base, anew, sorted(dropped), sorted(map(str, no_more))) if refused else base
@@ -732,7 +753,8 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
         os.makedirs(work, exist_ok=True)
         if (_load(said) or {}).get("key") != key:            # else a run of this very question stopped
             old = kept if os.path.exists(sound) else {}
-            no = standing(lines, old, ident, old.get("base") == base, dropped)
+            no = standing(lines, old, ident, old.get("base") == base, dropped,
+                          lambda info: _sworn(info, lx, level, hidden(words, mutes, lx), plan))
             no.update((i, {"why": YOUNG}) for i in left_out)
             _start_with([(u, r) for u, r in keepable(lines, old, ident, never)
                          if u["id"] not in no and r.get("sha256") not in no_more], sound, key, sound, said, no)
@@ -765,10 +787,9 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
         for g in (got or {}).get("lines") or [] if no_more else []:
             if g.get("ok") and _fingerprint(sound, g["offset"], g["hi"] - g["lo"]) in no_more:
                 g.update(ok=False, why=LIKE_A_LISTED_WORD)
-        lx = lexicon.load(LEXICON)[0]
         doc = {"rev": VOICE_REV, "settled": SETTLED, "identity": ident, "key": None if why else key, "base": None if why else base,
                "level": level, "rate": RATE, "samples": size,
-               "lines": settle(lines, got, size, lx, level, hidden(words, mutes, lx))}
+               "lines": settle(lines, got, size, lx, level, hidden(words, mutes, lx), plan)}
         times = dict((r.get("sha256"), r.get("times")) for r in kept.get("lines") or [])
         for r in doc["lines"]:
             if why and r["why"] == NOTHING:

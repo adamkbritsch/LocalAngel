@@ -2087,7 +2087,7 @@ def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, 
             astreams[aidx], mute_spans(word_mutes(sm), rate), cues, transcript, heard_info.get("track"), out_dir,
             avoid=mute_spans(approved_visual(sm) + sound_off(sm), rate), level=sm.get("tier"), abort=abort,
             on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)),
-            sentences=sentences, longer=longer, listen=listen, young=young,
+            sentences=sentences, longer=longer, listen=listen, young=young, plan=sm.get("plan"),
             shots=sm.get("shots"), black=[(t["start_frame"], t["end_frame"]) for t in track_list or []],
             **({"refused": refused} if refused else {}))
     except Exception as e:  # noqa: BLE001 - a voice must never be what fails a render
