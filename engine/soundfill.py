@@ -1358,14 +1358,25 @@ def _read(path, n_channels, start, count):
     return out
 
 
+def _by_the_second(lo, hi, rate):
+    """PURE. [lo, hi) in equal pieces of JUDGED_S at most."""
+    n = max(1, int(-(-(hi - lo) // int(JUDGED_S * rate))))
+    cuts = [lo + (hi - lo) * k // n for k in range(n + 1)]
+    return list(zip(cuts[:-1], cuts[1:]))
+
+
 def windows(rec, start_guard, end_guard, min_s):
     """PURE. ([{"index", "lo", "hi", "at"}], too_short, uncovered): where each filled gap is
     listened to, in samples, inside the same guards a silent mute is; how many are too short
     to listen inside; and the indexes of those whose fill does not reach across what is
     listened to (a fault: the rest of that mute would go unheard).
 
+    JUDGED_S at a time, a word's gap too: a marked word nobody found is muted for its slot, 6 to
+    59 s, and MEASURED 2026-12-29 0.4 s of the film's own sound back in one passed from 6 s on,
+    20 dB under itself. (In one piece a minute of it was also a gigabyte in the engine.)
+
     Then every piece of a scene's new sound, or of a generated voice in a silent one (no
-    "scene" in it), from end to end, JUDGED_S at a time. The guards
+    "scene" in it), from end to end. The guards
     are kept only where the piece ends in something else; where it runs into the next piece
     there is no edge and nothing is skipped."""
     rate = int(rec.get("rate") or RATE)
@@ -1380,7 +1391,8 @@ def windows(rec, start_guard, end_guard, min_s):
         if lo < at[0] or hi > at[1]:
             uncovered.append(i)
             continue
-        out.append({"index": i, "lo": lo, "hi": hi, "at": list(at), "offset": int(g["offset"])})
+        out += [{"index": i, "lo": p, "hi": q, "at": list(at), "offset": int(g["offset"])}
+                for p, q in _by_the_second(lo, hi, rate)]
     words = len(rec.get("gaps") or [])
     beds = [(words + i, b) for i, b in enumerate(rec.get("beds") or []) if b.get("filled")]
     starts, ends = set(b["at"][0] for _i, b in beds), set(b["at"][1] for _i, b in beds)
@@ -1393,7 +1405,7 @@ def windows(rec, start_guard, end_guard, min_s):
         n = max(1, int(-(-(hi - lo) // int(JUDGED_S * rate))))
         cuts = [lo + (hi - lo) * k // n for k in range(n + 1)]
         out += [{"index": i, "lo": p, "hi": q, "at": list(b["at"]), "offset": int(b["offset"]),
-                 "scene": b.get("scene")} for p, q in zip(cuts[:-1], cuts[1:])]
+                 "scene": b.get("scene")} for p, q in _by_the_second(lo, hi, rate)]
     return out, short, uncovered
 
 

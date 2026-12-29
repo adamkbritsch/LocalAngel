@@ -179,6 +179,21 @@ class RecordTests(unittest.TestCase):
         self.assertEqual((short, uncovered), (0, []))
         self.assertEqual([(w["index"], w["lo"], w["hi"]) for w in wins], [(0, 98400, 142560)])
 
+    def test_a_long_mute_is_listened_to_a_second_at_a_time_and_whole(self):
+        """A marked word nobody found is muted for its slot, 6 to 59 s. Judged in one piece, 0.4 s of
+        the film's own sound in it read as next to nothing and passed (2026-12-29)."""
+        rec = self.rec()
+        g = rec["gaps"][0]
+        g["span"] = [10.0, 24.0]
+        g["at"] = [480000 - 480, 24 * 48000 + 480]
+        wins, _short, uncovered = soundfill.windows(rec, 0.05, 0.03, 0.04)
+        mine = [w for w in wins if w["index"] == 0]
+        self.assertEqual((uncovered, len(mine)), ([], 14))
+        self.assertEqual((mine[0]["lo"], mine[-1]["hi"]), (482400, 24 * 48000 - 1440))
+        self.assertEqual([w["hi"] for w in mine[:-1]], [w["lo"] for w in mine[1:]])
+        self.assertLessEqual(max(w["hi"] - w["lo"] for w in mine), 48000)
+        self.assertTrue(all((w["at"], w["offset"], w.get("scene")) == (g["at"], g["offset"], None) for w in mine))
+
     def test_a_fill_that_stops_short_of_what_is_listened_to_is_a_fault(self):
         rec = self.rec()
         rec["gaps"][0]["at"] = [100000, 144240]

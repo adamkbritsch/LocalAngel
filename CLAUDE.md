@@ -1006,6 +1006,9 @@ before and just after it carries through the gap. The word is exactly as gone as
   worker) must be under the same -60 dB a silent mute is held to, in every speaker on its
   own. A pooled reading under-read a centre-only word under loud music by 20 dB; the LFE is
   left out of the "is it the fill" comparison only, because the encoder low-passes it.
+- **Judged a second at a time, a word's mute too** (`soundfill.windows`, 2026-12-29). A marked word nobody
+  found is muted for its slot, 6 to 59 s, and in one piece 0.4 s of the film's own sound put back 20 dB under
+  itself passed from 6 s on; at 2 s it was refused.
 - **One delay for the whole track, never one a gap** (the E-AC3 decode lags 256 samples):
   what most gaps that are SURE agree on. Searched per gap, a gap that did not hold its fill
   "found" a delay in the loud film beside it and passed nonsense.
