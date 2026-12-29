@@ -2,7 +2,7 @@
 // where it stands, and which still has to be downloaded before it can be processed. Laid out like VidAngel's
 // pages, in our own style, without its banners (decided 2026-12-28: catalog.py). Nothing here downloads, or offers to.
 
-import { h, icon, choice, button, note, picture, still } from "./dom.js";
+import { h, icon, choice, button, note, picture, still, toggle } from "./dom.js";
 import { draw, catalogue, addFilm, forget, films, filmAt } from "./store.js";
 import { filmKey, sentence, runtime, size, clock, duration, plural, madeAt } from "./words.js";
 import { SLOT_S, covered } from "./picks.js";
@@ -56,15 +56,15 @@ function ratingsOn(q) {
 }
 
 /// The tabs on top of Browse, of its lists and of Your Library: each is a switch for itself. They look like the pill
-/// of kinds beside them (`choice`), of which one is on.
-function ratingTabs(name, q) {
+/// of kinds beside them (`choice`), of which one is on. `beside`: what else stands in their line.
+function ratingTabs(name, q, beside) {
   const on = ratingsOn(q);
   const turn = (r) => {
     const next = RATINGS.filter((x) => (x === r ? !on.includes(x) : on.includes(x))).join();
     go(name, { ...q, ratings: next === FIRST.join() ? null : next || "none" }, true);
   };
   return h("div", { class: "bar-top" }, h("div", { class: "choice pill", role: "group", "aria-label": "Ratings" },
-    RATINGS.map((r) => h("button", { type: "button", key: r, "aria-pressed": String(on.includes(r)), onclick: () => turn(r) }, r))));
+    RATINGS.map((r) => h("button", { type: "button", key: r, "aria-pressed": String(on.includes(r)), onclick: () => turn(r) }, r))), beside);
 }
 const NONE_ON = "No rating is on.";
 
@@ -188,17 +188,20 @@ function ownTile(w, says) {
   return w.slug ? h("a", { class: cls, href: link("title", { kind: w.type, slug: w.slug }), key: w.path }, in_) : h("div", { class: cls, key: w.path }, in_);
 }
 
-/// Every film and every show on the NAS, by title.
+/// Every film and every show on the NAS, by title. The switch takes away the ones that say "No filters", and is there
+/// where there are any.
 export function libraryPage(q) {
   const p = pageAt("library", {}, {});
   ask(p, { page: "library" });
-  const on = ratingsOn(q);
-  const works = p.got && p.got.ok ? p.got.works.filter((w) => on.includes(w.group)) : [];
-  const says = works.map(standing);
-  return h("div", { class: "page wide" }, h("h1", { class: "list-name" }, "Your Library"), ratingTabs("library", q),
+  const on = ratingsOn(q), hide = q.filters === "only", bare = (w) => (standing(w) || [])[0] === "none";
+  const rated = p.got && p.got.ok ? p.got.works.filter((w) => on.includes(w.group)) : [];
+  const works = hide ? rated.filter((w) => !bare(w)) : rated, says = works.map(standing);
+  return h("div", { class: "page wide" }, h("h1", { class: "list-name" }, "Your Library"),
+    ratingTabs("library", q, (hide || rated.some(bare)) && h("label", { class: "beside" },
+      toggle(hide, "Hide titles without filters", (v) => go("library", { ...q, filters: v ? "only" : null }, true)), "Hide titles without filters")),
     nasNote(p.got),
-    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : !works.length ? note(on.length ? "Nothing on the NAS has this rating." : NONE_ON)
-      : still("own", [p.got, on.join(), says.map((s) => s && s[1]).join("|")], () => h("div", { class: "grid" }, works.map((w, i) => ownTile(w, says[i])))));
+    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : !works.length ? note(!on.length ? NONE_ON : rated.length ? "Nothing here has filters." : "Nothing on the NAS has this rating.")
+      : still("own", [p.got, on.join(), hide, says.map((s) => s && s[1]).join("|")], () => h("div", { class: "grid" }, works.map((w, i) => ownTile(w, says[i])))));
 }
 
 // ---- Search ----

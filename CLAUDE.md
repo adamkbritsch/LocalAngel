@@ -207,7 +207,8 @@ shelves are never asked for.
 
 **Your Library** (decided 2026-12-29; `catalog.owned`) is every film and show folder of the NAS by title, with filters or
 without, and four tabs on top, each on or off by itself: PG-13 and R are on at first, G and PG off. TV ratings stand with
-theirs (`group_of`), what has no rating with R. The filter list's rating and poster go first, Plex's where it has none. The
+theirs (`group_of`), what has no rating with R. The filter list's rating and poster go first, Plex's where it has none. A
+switch beside the tabs takes away the titles that say "No filters". The
 levels a film was made at come from Plex's names of its editions. **Browse and its lists have the same tabs** (decided the
 same day; `ratingTabs`, `catalog.switched`), each page with its own in its address, and they look like the pill of
 Movies and TV Shows (`.choice.pill`): one style for both. Plex's

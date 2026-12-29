@@ -239,6 +239,7 @@ input[type="search"]::-webkit-search-decoration { display: none; }
 .list-name { font-size: 24px; }
 .nas { display: flex; gap: 10px; align-items: center; font-size: 14px; color: var(--soft); }
 .nas .i { width: 17px; height: 17px; }
+.beside { display: inline-flex; align-items: center; gap: 8px; min-height: var(--press); font-size: 14px; color: var(--soft); cursor: pointer; }
 .picker { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .picker select { appearance: none; min-height: var(--press); max-width: 100%; padding: 0 38px 0 14px; background: var(--well); border: 1px solid var(--edge); border-radius: var(--r); font-size: 16px; text-overflow: ellipsis; }
 .picker > .i { position: absolute; right: 13px; width: 15px; height: 15px; pointer-events: none; color: var(--soft); }
