@@ -1914,6 +1914,22 @@ class SpokenWiringTests(unittest.TestCase):
         self.assertEqual(rows, [])
         self.assertIn("boom", info["why"])
 
+    def test_the_frames_that_are_given_another_sound(self):
+        """What the reason line is told (captions.lines_for's `remade`), before the picture is
+        made: the scenes this edition gives a sound to. None with the fill off, and none on a
+        machine that cannot listen to a scene, where every one of them stays silent."""
+        sm = {"tier": "PG", "moments": [dict(self.SM["moments"][0]),
+                                        dict(self.SM["moments"][1], decision="blackout+mute")]}
+        with mock.patch.object(pass2.soundfill, "listener_ready", return_value=("/m", "")):
+            self.assertEqual(pass2.remade_frames(sm, self.RATE, "bs-roformer/1"), [(240, 480)])
+            self.assertEqual(pass2.remade_frames(sm, self.RATE, None), [])
+        with mock.patch.object(pass2.soundfill, "listener_ready", return_value=(None, "no")):
+            self.assertEqual(pass2.remade_frames(sm, self.RATE, "bs-roformer/1"), [])
+
+    def test_the_render_tells_the_reason_line_which_scenes_those_are(self):
+        import inspect
+        self.assertIn("remade=remade_frames(sm, rate, filled_by)", inspect.getsource(pass2.run))
+
     def test_only_lines_read_in_silence_cost_the_sentence_its_time(self):
         heard = [{"id": "say0001", "start_frame": 250, "end_frame": 300, "text": "Ten chars."},
                  {"id": "say0002", "start_frame": 1000, "end_frame": 1050, "text": "Heard, not read."}]

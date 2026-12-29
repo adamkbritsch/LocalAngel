@@ -237,6 +237,33 @@ class VidAngelWordingTests(unittest.TestCase):
         # what the summary model is told stays the truth: it has to know what to soften
         self.assertEqual(captions.subject_of(sex), "a sex scene")
 
+    def test_a_scene_with_a_sound_of_its_own_is_not_called_muted(self):
+        """User-dictated 2026-12-28: "remove them while keeping the background noises". Once a
+        scene keeps its music and its room, "sound muted" is untrue over it. What is known
+        before the picture is made is that its sound will be another one: "sound filtered"."""
+        m = [{"id": "a", "category": "nudity", "label": "Sex", "decision": "blackout+mute"},
+             {"id": "b", "category": "violence", "label": "Graphic Violence",
+              "decision": "blackout+mute"},
+             {"id": "c", "category": "nudity", "label": "Kissing", "decision": "blackout"}]
+        t = [{"id": "a", "start_frame": 0, "end_frame": 480},
+             {"id": "b", "start_frame": 480, "end_frame": 960},
+             {"id": "c", "start_frame": 960, "end_frame": 1440}]
+        got = captions.lines_for(t, m, "24/1", remade=[(0, 480), (960, 1440)])
+        self.assertEqual(got, {"a": "A sex scene \u2014 picture blacked out, sound filtered",
+                               "b": "Graphic violence \u2014 picture blacked out, sound muted",
+                               "c": "Kissing \u2014 picture blacked out"})
+        # most of it decides: a few new seconds in a silent scene do not make it one
+        self.assertIn("sound muted", captions.lines_for(t, m, "24/1", remade=[(0, 100)])["a"])
+        self.assertIn("sound filtered", captions.lines_for(
+            t, m, "24/1", remade=[(0, 100), (90, 200), (300, 480)])["a"])
+        # the short forms, and nobody told anything
+        short = [dict(t[0], end_frame=60)]
+        self.assertEqual(captions.lines_for(short, m, "24/1", remade=[(0, 60)]),
+                         {"a": "A sex scene, sound filtered"})
+        self.assertEqual(captions.lines_for([dict(t[0], end_frame=34)], m, "24/1",
+                                            remade=[(0, 34)]), {"a": "A sex scene"})
+        self.assertIn("sound muted", captions.lines_for(t, m, "24/1")["a"])
+
     def test_an_assault_is_never_called_kissing(self):
         """Pulp Fiction 1:42:18, 2026-12-28: "A kissing scene" at G over a rape. "Lying is okay
         ... if the plot is still maintained" is what he said of a sex scene, and here it is

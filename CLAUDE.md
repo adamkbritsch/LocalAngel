@@ -625,6 +625,12 @@ dropped sentence leaves the reason alone and a line in the report.
   through `lines_for(..., tier=)`): his words, applied to the line they were not said of, and
   to nothing else (nudity, a gesture and violence are named as they are). The summary model
   is still told the truth (`subject_of` without a tier): it has to know what to soften.
+- **A scene that is given another sound is not called muted** (2026-12-28). Its reason ends
+  "sound filtered" (`captions.FILTERED_TAIL`): the line is drawn before the sound is made, and
+  that what is heard there is not the film's own is all that is known by then.
+  `pass2.remade_frames` says which frames those are (none with the fill off or nothing to
+  listen with), and a scene at least half in them reads so. `describe.plan` is not told, so
+  switching the fill moves no span and asks the model nothing again.
 - **It is a switch: Settings, "AI summaries"** (user-dictated 2026-12-27: "make the ai summaries
   optional behind a swatch in settings"; `settings.ai_summaries`, on by default). The runner
   reads it as each render starts. Off, the model is never loaded. The switch is part of the
@@ -734,7 +740,8 @@ is).
   82.5% and 96% of it, under the gate's lower samples at 80%. `GateTests` covers the band.
 - **The summary gives way to them.** They are read, not heard, so the sentence in the middle
   is asked for fewer words while they are up (`pass2.read_not_heard`, `describe.plan`'s
-  `busy`).
+  `busy`). A line that is SPOKEN is heard: it has to leave this list before that call, and the
+  sentence then has its room back.
 - **Never a gate.** No subtitles, no transcript or a line that cannot be drawn leaves the
   black screen as it was, with a line in the report (`captions.spoken`).
 - They are part of the picture's identity (`spoken.digest` in the segment manifest,

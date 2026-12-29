@@ -161,6 +161,16 @@ def remade_scenes(sm, rate):
     return sorted(out)
 
 
+def remade_frames(sm, rate, filled_by):
+    """[(lo, hi)] frames: remade_scenes as the reason line needs them (captions.lines_for),
+    before the sound is made. `filled_by` is filling()'s answer. Empty when no scene can be
+    given a sound here: the fill is off or its model absent, or nothing can listen to one."""
+    if not filled_by or not soundfill.listener_ready()[0]:
+        return []
+    fps = captions._fps(rate)
+    return [(int(round(a * fps)), int(round(b * fps))) for a, b, _kind in remade_scenes(sm, rate)]
+
+
 def full_mute_moments(sm):
     """PURE. The picture moments decided "black screen AND muted", in frame order.
 
@@ -1106,7 +1116,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # `rate`: a black screen too short to read its whole line in carries the brief one.
     texts = captions.lines_for(track_list,
                                approved_cut_masks(sm) if is_cut else approved_visual(sm), rate,
-                               tier=sm.get("tier"))
+                               tier=sm.get("tier"), remade=remade_frames(sm, rate, filled_by))
     reasons = len(texts)
     # WHAT IS GOING ON, under the reason (user, 2026-12-27; describe.py). Made here, before
     # anything is encoded, for the same reason the captions are drawn here. Never a gate: with

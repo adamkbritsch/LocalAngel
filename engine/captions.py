@@ -59,6 +59,10 @@ READ_FIND_S = 0.5
 
 
 MUTED_TAIL = ", sound muted"
+# ... and of a scene that is given another sound (its own background with the people taken out,
+# soundfill.py). "Filtered" is all that is known before the picture is made: what is heard
+# there is not the film's own sound, and it is not nothing.
+FILTERED_TAIL = ", sound filtered"
 
 
 def read_seconds(line):
@@ -207,14 +211,14 @@ def subject_of(moment, tier=None):
 
 
 def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, character=None,
-             brief=False, tier=None):
+             brief=False, tier=None, remade=False):
     """PURE. What is under the box and what was muted, composed from the evidence on the map.
 
     Never claims more than the evidence supports, and never prints a muted word.
 
     `brief` is the form for a black screen too short to read the whole line in (caption_for):
     what it is, and that the sound is off when it is. That the picture is black needs no words
-    on a black screen.
+    on a black screen. `remade`: the scene's sound is another one, not silence (FILTERED_TAIL).
 
     `character` is the person under THIS box, identified by matching the face attached to it against
     the film's Plex cast. It leads the caption when known, because "Lucy Whitmore — bare chest
@@ -239,12 +243,13 @@ def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, char
     if people:
         subject = "%s, %s" % (people, subject)
 
+    tail = FILTERED_TAIL if remade else MUTED_TAIL
     if brief:
-        line = subject + MUTED_TAIL if decision == "blackout+mute" else subject
+        line = subject + tail if decision == "blackout+mute" else subject
     elif decision == "blackout":
         line = "%s — picture blacked out" % subject
     elif decision == "blackout+mute":
-        line = "%s — picture blacked out, sound muted" % subject
+        line = "%s — picture blacked out%s" % (subject, tail)
     else:
         line = subject
 
@@ -275,7 +280,7 @@ mechanical = describe
 
 
 def caption_for(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1,
-                character=None, seconds=None, tier=None):
+                character=None, seconds=None, tier=None, remade=False):
     """PURE. (text, source). `source` is "written" or "composed", so the UI can show which.
 
     `seconds` is how long the black screen lasts. A composed line that cannot be read in that
@@ -285,15 +290,18 @@ def caption_for(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1,
     if written:
         return written, "written"
     character = character or moment.get("character")
-    full = describe(moment, muted_seconds, muted_events, peers_in_shot, character, tier=tier)
+    full = describe(moment, muted_seconds, muted_events, peers_in_shot, character, tier=tier,
+                    remade=remade)
     if seconds is None or read_seconds(full) <= float(seconds):
         return full, "composed"
     brief = describe(moment, muted_seconds, muted_events, peers_in_shot, character, brief=True,
-                     tier=tier)
-    if read_seconds(brief) > float(seconds) and brief.endswith(MUTED_TAIL):
+                     tier=tier, remade=remade)
+    if read_seconds(brief) > float(seconds):
         # A second and a half of black: what it is, and nothing else. The sound being off is
         # heard; a line that cannot be read tells nobody anything.
-        return brief[:-len(MUTED_TAIL)], "composed"
+        for tail in (MUTED_TAIL, FILTERED_TAIL):
+            if brief.endswith(tail):
+                return brief[:-len(tail)], "composed"
     return brief, "composed"
 
 
@@ -410,10 +418,24 @@ def wrap(text, width=WRAP_CHARS, most=MAX_SUMMARY_LINES):
     return best[1] if best else [flat]
 
 
-def lines_for(tracks, moments, rate=None, tier=None):
+def _mostly(lo, hi, spans):
+    """PURE. Is at least half of the frames [lo, hi) in these [(lo, hi)]?"""
+    n, end = 0, lo
+    for a, b in sorted((int(s[0]), int(s[1])) for s in spans or []):
+        a, b = max(a, end), min(b, hi)
+        if b > a:
+            n, end = n + b - a, b
+    return hi > lo and 2 * n >= hi - lo
+
+
+def lines_for(tracks, moments, rate=None, tier=None, remade=None):
     """PURE. {moment id: caption text} for every black screen that has something to say.
     With `rate`, a black screen too short to read its whole line in carries the brief one
-    (caption_for). `tier` is the edition's: at G a reason says less (SOFT_SUBJECTS)."""
+    (caption_for). `tier` is the edition's: at G a reason says less (SOFT_SUBJECTS).
+    `remade`: [(lo, hi)] frames this edition gives another sound (pass2.remade_frames); a
+    muted scene mostly in them does not say it is silent. describe.plan is not told of them,
+    so that switching the fill moves no span and asks the model nothing again: the reason is
+    then five letters longer than the span after it allows for."""
     by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
     fps = _fps(rate) if rate else 0.0
     out, held = {}, {}
@@ -427,7 +449,10 @@ def lines_for(tracks, moments, rate=None, tier=None):
             # A moment in two stretches is one line: the form its longest stretch can show.
             seconds = held[mom["id"]] = max(seconds, held.get(mom["id"], 0.0))
         text, _src = caption_for(mom, 0.0, None, peers_in_shot(mom, moments or []),
-                                 mom.get("character"), seconds=seconds, tier=tier)
+                                 mom.get("character"), seconds=seconds, tier=tier,
+                                 remade=_mostly(int(mom.get("start_frame", t.get("start_frame", 0))),
+                                                int(mom.get("end_frame", t.get("end_frame", 0))),
+                                                remade))
         if text and text.strip():
             out[mom["id"]] = text.strip()
     return out
