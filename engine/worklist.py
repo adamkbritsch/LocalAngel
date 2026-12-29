@@ -296,15 +296,30 @@ def save(wl, path, now=None):
     return path
 
 
+def _keep(path):
+    """Where the unreadable list is kept, for the reason. Once: its name is its own time."""
+    try:
+        aside = "%s.unreadable-%d" % (path, os.stat(path).st_mtime)
+        if not os.path.exists(aside):
+            os.link(path, aside)
+        return ", kept as %s" % os.path.basename(aside)
+    except OSError:
+        return ""
+
+
 def load(path):
-    """(worklist, reason). An empty list on anything unreadable — never a partial one."""
+    """(worklist, reason). An empty list on anything unreadable — never a partial one. What could not
+    be read stays beside it under another name: the next save writes over the file, and the films and
+    their switches were chosen by hand."""
     try:
         with open(path) as f:
             doc = json.load(f)
-    except (OSError, ValueError) as e:
+    except OSError as e:
         return new_list(), "starting empty: %s" % e
+    except ValueError as e:
+        return new_list(), "starting empty: %s%s" % (e, _keep(path))
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
-        return new_list(), "not a work list"
+        return new_list(), "not a work list%s" % _keep(path)
     if doc.get("schema") != SCHEMA_VERSION:
-        return new_list(), "schema %s (expected %s)" % (doc.get("schema"), SCHEMA_VERSION)
+        return new_list(), "schema %s (expected %s)%s" % (doc.get("schema"), SCHEMA_VERSION, _keep(path))
     return doc, "loaded"

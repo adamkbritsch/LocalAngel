@@ -265,5 +265,29 @@ class DecideFirstTests(unittest.TestCase):
         self.assertEqual(worklist.awaiting_decision(wl, _maps(fa="awaiting_review")), [])
 
 
+class UnreadableListTests(unittest.TestCase):
+    """The films and their switches are chosen by hand and are in no other file."""
+
+    def test_a_list_that_cannot_be_read_is_kept_when_the_next_one_is_written(self):
+        for text in ('{"items": [{"remote_path": "/m/Drive', '{"schema": 99, "items": []}', "[]", ""):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "queue.json")
+                with open(path, "w") as f:
+                    f.write(text)
+                for _again in range(2):                  # asked for twice, kept once
+                    wl, _why = worklist.load(path)
+                self.assertEqual(wl["items"], [])
+                worklist.save(wl, path)
+                kept = [n for n in os.listdir(d) if n != "queue.json"]
+                self.assertEqual(len(kept), 1, kept)
+                with open(os.path.join(d, kept[0])) as f:
+                    self.assertEqual(f.read(), text)
+                self.assertEqual(worklist.load(path)[1], "loaded")
+
+    def test_no_list_yet_leaves_nothing_behind(self):
+        with tempfile.TemporaryDirectory() as d:
+            worklist.load(os.path.join(d, "queue.json"))
+            self.assertEqual(os.listdir(d), [])
+
 if __name__ == "__main__":
     unittest.main()
