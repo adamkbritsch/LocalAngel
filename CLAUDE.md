@@ -997,6 +997,13 @@ tail (0.6 s, never into the next word), and starts at the word before it but at 
   alone 13, with 4 s and the loudness evened 17, the voice alone 16 (3 of them new), 10 s 13.
   A film heard in cuts has most of them already: the second listen then adds 2.
 
+**A word the list does not know is never muted, never listened for again, and the tag VidAngel has
+for it silences its whole slot** (`lexicon.DEFAULT_ENTRIES`, extended 2026-12-28: 47 spellings, found
+by asking the list about words instead of waiting for a film to say them). Pulp Fiction had three
+the old list let through: "Motherfuck!", "Negro" (VidAngel marks it with leaf 97) and "wanker". Left
+out on purpose: "tit" (a bird, "tit for tat") and "wop" ("doo-wop" reads as it). A word added there
+needs its silly word in `sillyword.py`: `test_lineword.py` asks for every one.
+
 **A listed word that is read and never heard is muted wherever it can be** (`subtitles.reach`,
 the row's `within`). Until 2026-12-28 it got half a second at a GUESS, and Pulp Fiction had 44.
 - From the heard word before it to the one after it, else its whole line and 0.5 s either side

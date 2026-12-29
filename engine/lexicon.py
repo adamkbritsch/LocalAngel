@@ -82,20 +82,31 @@ DEFAULT_ENTRIES = [
     ("cracker",     "slur",      4, ["crackers"]),
     ("honky",       "slur",      4, ["honkies", "honkey"]),
     ("gypsy",       "slur",      4, ["gypsies", "gyp", "gypped"]),
+    # VidAngel marks it with the word above it (leaf 97; Pulp Fiction 2:01:30, 2026-12-28).
+    ("negro",       "slur",      4, ["negroes", "negros"]),
+    ("beaner",      "slur",      5, ["beaners"]),
+    ("dago",        "slur",      5, ["dagos", "dagoes"]),
+    ("injun",       "slur",      5, ["injuns"]),
     ("damn",        "profanity", 1, ["dammit", "damnit", "damned", "damning"]),
-    ("goddamn",     "deity",     3, ["goddammit", "goddamnit", "god-damn", "goddamned"]),
+    ("goddamn",     "deity",     3, ["goddammit", "goddamnit", "god-damn", "goddamned", "goddam",
+                                     "goddamit"]),
     ("hell",        "profanity", 1, []),
     ("crap",        "crude",     1, ["crappy"]),
     ("god",         "deity",     1, ["gods"]),
     ("jesus",       "deity",     2, []),
     ("christ",      "deity",     2, []),
-    ("ass",         "crude",     2, ["asses", "asshole", "assholes", "dumbass", "jackass"]),
+    ("ass",         "crude",     2, ["asses", "asshole", "assholes", "dumbass", "dumbasses",
+                                     "jackass", "jackasses", "badass", "badasses", "smartass",
+                                     "smartasses", "asswipe", "asswipes", "asshat", "fatass"]),
     ("bastard",     "profanity", 2, ["bastards"]),
     ("bitch",       "profanity", 2, ["bitches", "bitching", "bitchy", "sonofabitch"]),
-    ("piss",        "crude",     2, ["pissed", "pissing"]),
+    ("piss",        "crude",     2, ["pissed", "pissing", "pisses"]),
     ("shit",        "crude",     3, ["shits", "shitty", "shitting", "bullshit", "horseshit",
-                                     "dipshit", "shithead"]),
-    ("dick",        "sexual",    3, ["dicks", "dickhead"]),
+                                     "dipshit", "dipshits", "shithead", "shitheads", "chickenshit",
+                                     "batshit", "apeshit", "shithole", "shitholes", "shitless",
+                                     "shitload", "shitface", "shitfaced", "bullshitting",
+                                     "bullshitter"]),
+    ("dick",        "sexual",    3, ["dicks", "dickhead", "dickheads"]),
     # "pricks" was missing (review 2026-12-27, Pulp Fiction: "any of you fucking pricks move" —
     # VidAngel tags it, the transcript had it, and the list only knew the singular).
     ("prick",       "sexual",    3, ["pricks"]),
@@ -110,8 +121,19 @@ DEFAULT_ENTRIES = [
     # heard AND read and matched nothing; the tag for it silenced 7.5 s of the scene).
     ("fuck",        "profanity", 4, ["fucks", "fucked", "fucking", "fuckin", "fucker", "fuckers",
                                      "motherfucker", "motherfuckers", "motherfucking",
-                                     "clusterfuck", "fuckup", "fuckhead", "fuckheads"]),
+                                     "clusterfuck", "fuckup", "fuckhead", "fuckheads", "fuckups",
+                                     "motherfucka", "motherfuckas", "mothafucka", "mothafuckas",
+                                     "muthafucka", "muthafuckas", "mothafucker", "mothafuckers",
+                                     "motherfuck", "fuckface", "fuckwit", "mindfuck"]),
     ("cunt",        "profanity", 5, ["cunts"]),
+    # Asked of the list and missing, 2026-12-28. "tit" alone is left out (a bird, and "tit for
+    # tat"), and so is "wop" ("doo-wop" would be read as it: see _compound).
+    ("cock",        "sexual",    3, ["cocks", "cocksucker", "cocksuckers", "cocksucking"]),
+    ("tits",        "sexual",    3, ["titties", "titty"]),
+    ("blowjob",     "sexual",    3, ["blowjobs", "handjob", "handjobs"]),
+    ("twat",        "sexual",    3, ["twats"]),
+    ("wanker",      "crude",     3, ["wankers", "wanking"]),
+    ("arse",        "crude",     2, ["arses", "arsehole", "arseholes"]),
 ]
 
 _PUNCT = re.compile(r"[^\w\s']", re.UNICODE)

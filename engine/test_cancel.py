@@ -220,15 +220,35 @@ class ProcsTests(unittest.TestCase):
                 procs.unfreeze()
                 t.join(10)
 
+    @staticmethod
+    def _standing():
+        """Are all of procs' live children stopped, as the system sees them?"""
+        with procs._LIVE_LOCK:
+            pids = [str(p.pid) for p in procs._LIVE]
+        got = subprocess.run(["ps", "-o", "stat=", "-p", ",".join(pids)], stdout=subprocess.PIPE,
+                             text=True).stdout.split()
+        return bool(got) and all(x.startswith("T") for x in got)
+
     def test_a_captured_child_that_does_not_use_the_card_is_only_stopped(self):
         """The child ends when a file appears, so it can end only by running: stopped, it does not
         see the file. (A child that slept 0.6 s was over before the pause on a busy machine.)"""
         with tempfile.TemporaryDirectory() as tmp:
-            go = os.path.join(tmp, "go")
-            t, got = self._captured("import os, time\nwhile not os.path.exists(%r): time.sleep(0.02)\n"
-                                    "print('whole')" % go)
+            go, here = os.path.join(tmp, "go"), os.path.join(tmp, "here")
+            t, got = self._captured("import os, time\nopen(%r, 'w').close()\n"
+                                    "while not os.path.exists(%r): time.sleep(0.02)\n"
+                                    "print('whole')" % (here, go))
+            # Python on a Mac starts itself a second time, and a stop that lands in that moment
+            # is lost (1 run in 20 on a busy machine): not before the child's own code runs.
+            until = time.monotonic() + 10
+            while not os.path.exists(here) and time.monotonic() < until:
+                time.sleep(0.01)
             try:
                 self.assertEqual(procs.freeze(), 1)
+                # The signal is sent, and the child stops when it is next looked at: on a machine
+                # with forty things to do it had time to see the file first.
+                until = time.monotonic() + 10
+                while not self._standing() and time.monotonic() < until:
+                    time.sleep(0.02)
                 open(go, "w").close()
                 t.join(1.0)
                 self.assertTrue(t.is_alive(), "it should be standing still")

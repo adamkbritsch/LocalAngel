@@ -110,7 +110,7 @@ LEAF_WORDS = {
     81: ("goddamn", "god", "damn"),
     55: ("bitch",),
     62: ("hell",),
-    97: ("nigger",),
+    97: ("nigger", "negro"),
     79: ("jesus", "christ"),
     80: ("jesus", "christ"),
     152: ("piss",),

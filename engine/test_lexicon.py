@@ -2,6 +2,7 @@
 import unittest
 
 import lexicon
+import slotfit
 
 
 class TestNormalize(unittest.TestCase):
@@ -185,6 +186,49 @@ class DriveWordsTests(unittest.TestCase):
         self.assertEqual(lx.match("pussies")[2], "pussy")
         self.assertEqual(lx.match("whorehouse")[2], "whore")
         self.assertIsNone(lx.match("pussycat"))
+
+
+class MissingWordTests(unittest.TestCase):
+    """The list asked what it does with real words, 2026-12-28 (it was how the empty slur list was
+    found). A word it does not know is never muted, never looked for on a second listen, and the
+    VidAngel tag for it silences its whole slot."""
+
+    def setUp(self):
+        self.lx = lexicon.load(None)[0]
+
+    def base(self, w):
+        return (self.lx.match(w) or (None, None, None))[2]
+
+    def test_the_spellings_of_words_it_has(self):
+        for base, words in (
+                ("goddamn", "goddam Goddam,"),
+                ("fuck", "motherfucka mothafucka muthafuckas mothafucker motherfuck fuckface mindfuck"),
+                ("shit", "chickenshit batshit shithole shitless shitfaced bullshitting dipshits"),
+                ("ass", "badass smartass dumbasses jackasses asswipe"),
+                ("piss", "pisses"), ("dick", "dickheads")):
+            for w in words.split():
+                self.assertEqual(self.base(w), base, w)
+
+    def test_words_no_family_film_says(self):
+        for w in ("cock", "cocks", "cocksucker", "cocksucking", "tits", "titties", "blowjob", "wanker",
+                  "twat", "beaner", "dago", "injuns"):
+            hit = self.lx.match(w)
+            self.assertIsNotNone(hit, w)
+            for tier in ("G", "PG"):
+                self.assertGreaterEqual(hit[1], lexicon.TIERS[tier][hit[0]], "%s at %s" % (w, tier))
+
+    def test_the_british_spelling_is_the_same_word_at_every_level(self):
+        self.assertEqual(self.lx.match("arsehole")[:2], self.lx.match("asshole")[:2])
+
+    def test_the_word_vidangel_marks_with_the_other_one(self):
+        """Pulp Fiction 2:01:30: VidAngel's leaf 97 stands on "Negro"; 7.5 s went silent for it."""
+        self.assertEqual(self.lx.match("Negro,")[0], "slur")
+        self.assertIn("negro", slotfit.kinds_for(97))
+
+    def test_innocent_neighbours_are_left_alone(self):
+        for w in ("peacock", "cocktail", "cockpit", "Hancock", "tit", "title", "class", "assist", "Arsenal",
+                  "doo-wop", "pisces", "Dickens", "shiitake", "bass", "harass", "Montenegro"):
+            self.assertIsNone(self.lx.match(w), w)
 
 
 if __name__ == "__main__":
