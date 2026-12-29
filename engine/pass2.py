@@ -50,6 +50,7 @@ import dialogue
 import edgeqc
 import framepipe
 import lexicon
+import lineword
 import maskqc
 import muteqc
 import probe
@@ -545,7 +546,10 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 # 7: a RE-ENCODED stretch is the source's own frames, each once (render.build_seg_decode_command,
 #    2026-12-28). Before this ffmpeg could repeat one early in a stretch; the count was right
 #    and every gate passed, so nothing else tells such a stretch from a good one.
-PICTURE_REV = 7
+# 8: what is said behind a silent black screen is worded for the level, or left out at it
+#    (lineword.py, the same day). An edition's identity does not hold its lines, so without
+#    this one already made would be taken for the one this makes.
+PICTURE_REV = 8
 
 
 def x265_error(text):
@@ -1591,9 +1595,10 @@ def spoken_for(sm, track_list, rate, scan_dir):
     """([row], info): the film's own captions for its black screens WHOSE SOUND IS OFF
     (spoken.where_silent, spoken.lines), from what the scan left in `scan_dir`. A black screen
     that keeps its sound gets none: the line is heard (user-dictated 2026-12-27: "the
-    subtitles shouldn't appear on blacked blocks that still have sound"). Never raises and
-    never fails a render: with nothing to read the answer is ([], {"why": ...}) and a black
-    screen is as it was."""
+    subtitles shouldn't appear on blacked blocks that still have sound"). Each line is worded
+    for the map's level, or left out at it (lineword.fit). Never raises and never fails a
+    render: with nothing to read the answer is ([], {"why": ...}) and a black screen is as it
+    was."""
     try:
         quiet = spoken.where_silent(track_list, silent_frames(sm))
         if not quiet:
@@ -1607,6 +1612,13 @@ def spoken_for(sm, track_list, rate, scan_dir):
                                   spoken.hush(sm.get("moments"), rate, lx))
         if not rows and not info.get("muted"):
             info["why"] = "nothing is said during this film's silent black screens"
+            return rows, info
+        # Last, so that whatever is shown or spoken of these lines is at the edition's level.
+        rows, worded = lineword.fit(rows, sm.get("moments"), rate, sm.get("tier"))
+        info.update(worded, shown=len(rows))
+        if not rows and worded["left_out"]:
+            info["why"] = ("every line said during this film's silent black screens is left "
+                           "out at its level")
         return rows, info
     except Exception as e:  # noqa: BLE001 - a caption must never be what fails a render
         return [], {"why": "the film's captions could not be read: %s" % e, "shown": 0}

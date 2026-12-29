@@ -1867,6 +1867,36 @@ class SpokenWiringTests(unittest.TestCase):
     def test_segments_with_lines_on_sound_kept_black_screens_are_never_resumed(self):
         self.assertGreaterEqual(pass2.PICTURE_REV, 6)
 
+    def test_the_lines_are_worded_for_the_films_own_level(self):
+        """The hub, 2026-12-28: sexual lines were printed word for word at PG. The one rule is
+        lineword.fit, and the render's lines come through it at the map's own tier."""
+        d = self._scan([{"track": "s1", "role": "full", "start_cs": 1200, "end_cs": 1400,
+                         "text": "Will you give me oral pleasure?"}])
+        said = {}
+        for tier in ("PG-13", "PG", "G"):
+            rows, info = pass2.spoken_for(dict(self.SM, tier=tier), self.TRACKS, self.RATE, d)
+            said[tier] = [r["text"] for r in rows]
+            want, _ = pass2.lineword.fit(
+                [{"id": "say0001", "start_frame": 288, "end_frame": 336,
+                  "text": "Will you give me oral pleasure?"}],
+                self.SM["moments"], self.RATE, tier)
+            self.assertEqual(said[tier], [r["text"] for r in want], tier)
+            self.assertIn("left_out", info)
+        self.assertEqual([said[t] for t in ("PG-13", "PG", "G")],
+                         [["Will you make love to me?"], ["Will you kiss me?"],
+                          ["Will you kiss me?"]])
+
+    def test_a_scene_whose_every_line_is_left_out_says_why(self):
+        d = self._scan([{"track": "s1", "role": "full", "start_cs": 1200, "end_cs": 1400,
+                         "text": "Oh, yes! Don't stop!"}])
+        rows, info = pass2.spoken_for(self.SM, self.TRACKS, self.RATE, d)
+        self.assertEqual(rows, [])
+        self.assertEqual(info["left_out"], 1)
+        self.assertIn("left out", info["why"])
+
+    def test_segments_with_a_line_worded_for_no_level_are_never_reused(self):
+        self.assertGreaterEqual(pass2.PICTURE_REV, 8)
+
     def test_a_film_with_nothing_to_read_is_a_reason_and_never_an_error(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)

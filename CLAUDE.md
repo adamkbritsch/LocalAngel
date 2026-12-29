@@ -700,6 +700,24 @@ is).
   word is on the list now. Do not read "what was muted" off the transcript's word times:
   they run up to 1.6 s a word and overlap.
 - **A scene's own mute hides nothing.** That is the case the rule was dictated for.
+- **But each line is worded for the edition's level** (`engine/lineword.py`, the last thing
+  `pass2.spoken_for` does, 2026-12-28), so what is printed and what a voice may speak are the
+  same rows. Until then Pulp Fiction's sexual lines and the shouts of its assault were
+  printed word for word at PG. One function, `lineword.fit`, pure:
+  - A sexual line is reworded (PG-13 may say have sex or make love, PG make love, G kiss) or,
+    where nothing decent stands for it, left out; a line that only answers one left out goes
+    too, and the same reworded line twice running is shown once.
+  - Urging in a sexual scene is left out at every level. A "Yes." that answers a question
+    stays, and so does a line that broke off ("It's...").
+  - In an assault, shouts of four words or fewer are left out at every level and calm lines
+    stay. At G a line about holding somebody down goes too.
+  - A line under a stretch VidAngel takes for what it SAYS (a sound-only tag under Sex) is
+    shown only if something in it was reworded. Under violence that kind of tag is a noise,
+    and the lines over it are shown.
+  - A muted word's dash is closed only where grammar alone does it ("Shut the — up"). No
+    clean word is chosen for a swear word: which one stands for which is Adam's.
+  - MEASURED on Pulp Fiction's 76 lines: 67 stay at PG-13 and 66 at PG and G, 9 or 10 of them
+    reworded, every change read. Drive's silent black screens have nobody speaking.
 - **Placement** (`captions.layout`): two lines at most, 4% of the picture's height, between
   82.5% and 96% of it, under the gate's lower samples at 80%. `GateTests` covers the band.
 - **The summary gives way to them.** They are read, not heard, so the sentence in the middle
@@ -709,7 +727,7 @@ is).
   black screen as it was, with a line in the report (`captions.spoken`).
 - They are part of the picture's identity (`spoken.digest` in the segment manifest,
   `captions.FORMAT` 3, `pass2.PICTURE_REV` 4; 6 since they left the black screens that keep
-  their sound).
+  their sound; 8 since they are worded for the level: `render_digest` does not hold them).
 
 ## What a muted word leaves behind: the fill (engine/soundfill.py)
 
