@@ -117,7 +117,7 @@ def word_marks(sm, words, rate):
     import timing
     r = timing.parse_rate(rate)
     fps = float(r) if r else 24.0
-    mids = [((float(w["start_cs"]) + min(float(w["end_cs"]), float(w["start_cs"]) + asr.MAX_WORD_CS))
+    mids = [((max(float(w["start_cs"]), float(w["end_cs"]) - asr.MAX_WORD_CS) + float(w["end_cs"]))
              / 200.0) * fps for w in words or []]
     # And by what the moment SAYS it covers, when it says: a hand or AI mute carries its exact word
     # range, and a lexicon moment carries the flagged text — so only the words that match it are

@@ -76,6 +76,14 @@ class MarkTests(unittest.TestCase):
         self.assertEqual(sorted(tr.word_marks(sm, words, "24/1")), [3],
                          "a padded span reaching back over 'little' still marks only 'sex'")
 
+    def test_a_word_stretched_over_a_pause_is_marked_by_the_mute_on_its_end(self):
+        """The mute of a word over 2.5 s keeps its end (asr.mute_span_cs), so the mark looks there."""
+        words = [_w("well", 1000, 1040), _w("Fuck!", 1040, 2540), _w("no", 2600, 2640)]
+        a, b = tr.phrase_frames(words, 1, 1, "24/1")
+        sm = dict(SM, moments=[{"id": "m1", "category": "language", "label": "profanity",
+                                "start_frame": a, "end_frame": b, "decision": "mute", "text": "Fuck!"}])
+        self.assertEqual(sorted(tr.word_marks(sm, words, "24/1")), [1])
+
     def test_a_hand_mute_marks_exactly_its_words(self):
         sm = dict(SM, moments=[{"id": "inn1", "category": "language", "label": "innuendo",
                                 "start_frame": 0, "end_frame": 100000, "decision": "mute",

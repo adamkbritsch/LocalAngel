@@ -221,14 +221,21 @@ class ProcsTests(unittest.TestCase):
                 t.join(10)
 
     def test_a_captured_child_that_does_not_use_the_card_is_only_stopped(self):
-        t, got = self._captured("import time; time.sleep(0.6); print('whole')")
-        try:
-            self.assertEqual(procs.freeze(), 1)
-            t.join(1.5)
-            self.assertTrue(t.is_alive(), "it should be standing still")
-        finally:
-            procs.unfreeze()
-            t.join(10)
+        """The child ends when a file appears, so it can end only by running: stopped, it does not
+        see the file. (A child that slept 0.6 s was over before the pause on a busy machine.)"""
+        with tempfile.TemporaryDirectory() as tmp:
+            go = os.path.join(tmp, "go")
+            t, got = self._captured("import os, time\nwhile not os.path.exists(%r): time.sleep(0.02)\n"
+                                    "print('whole')" % go)
+            try:
+                self.assertEqual(procs.freeze(), 1)
+                open(go, "w").close()
+                t.join(1.0)
+                self.assertTrue(t.is_alive(), "it should be standing still")
+            finally:
+                open(go, "w").close()
+                procs.unfreeze()
+                t.join(10)
         self.assertEqual((got[0].returncode, got[0].stdout.strip(), got[0].gave_way),
                          (0, "whole", False))
 

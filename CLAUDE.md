@@ -245,7 +245,7 @@ every black screen sat 27 frames apart on the two and one could show the end of 
   Drive's counts ran 47, 46, 47, 47, 47, 47 and the lone first bin was taken, 0.9 s early.
   Adding one word to the list that afternoon moved the answer by that much.
 - The offset itself comes from the EXACT words (`slotfit._refine`): heard, not read in a
-  subtitle (that word has its line's time), and no longer than a second (whisper stretches a
+  subtitle (that word has its line's time), and no longer than a second (whisper stretched a
   word across the silence beside it; 18 of Drive's 50 listed words ran over a second).
   MEASURED: Mac +10.15 s, Ally +10.25 s, each known to about 0.4 to 0.5 s.
 - `offset_lo` / `offset_hi` ride on the fit and the map. `slotfit.slot_window` starts a scene
@@ -952,6 +952,52 @@ on the handheld's own graphics chip there; two minutes on the Mac) with the page
 "Transcribe" and nothing else. whisper.cpp is run with `-pp` and `procs.run_capture(on_line=)`
 hands a child's stderr over a line at a time while it runs, still returning the whole of it.
 A new long step gets a readout the same way.
+
+## How a film is listened to (asr.transcribe, rebuilt 2026-12-28)
+
+Adam, 2026-12-28: "try to get it to recognize more speech so more speech is able to be replaced".
+- **The film is heard in cuts of 14 to 28 s, split at its quietest points** (`asr.cut_spans`),
+  each a listen of its own and each made equally loud first (`cut_wav(even=True)`). Heard in one
+  run, whisper carried its place over from one half minute to the next: it lost it in music and
+  then looped one line for minutes, or wrote nothing. MEASURED, first listen, share of the
+  subtitles' own words heard: Drive 66% -> 91%, Pulp Fiction 79% -> 90%; lines with nothing
+  heard near them 318 -> 18 and 303 -> 49; looped sound 3,025 s -> 138 s and 3,529 -> 1,340 s.
+- **What is finished is kept** (`<out>.cuts/`, one answer a cut, `cuts.json` says whose they
+  are): an AI session or a stopped engine costs the cut being heard, not the film. The folder
+  goes once `transcript.json` is whole. A cut with no answer fails the step, loudly.
+- **A nearly silent cut is not asked about**, and whisper.cpp ABORTS (exit 134) on a line under
+  about 0.15 s when word marks are on. A cut that ends it so is heard once more, alone, without
+  marks. Never drop that: one such cut otherwise costs the whole film.
+- **The listening stops 10 s after the picture does** (`pass1.SOUND_PAST_PICTURE_S`): Pulp
+  Fiction's sound file runs 932 s past its last frame.
+- `asr.CUT_REV` is part of the step's identity. A film heard the old way is heard again at its
+  next Start; bump it when the way of cutting changes.
+
+**When a word is said** (`asr.words_from_tokens`): whisper's mark (`t_dtw`) sits near a word's END,
+about 0.1 s before the sound stops. A word therefore ends at the mark of its last letter plus a
+tail (0.6 s, never into the next word), and starts at the word before it but at most 1.2 s back.
+- Until 2026-12-28 it started at the word before it however long ago that was, and a word over
+  2.5 s was then cut to its FIRST 2.5 s: after a pause the mute was over before the word came.
+  Over-long words sit in the last 2.5 s of their old span 674 times against 41 in the first
+  (Pulp Fiction, by the subtitle's line). `mute_span_cs` and `transcript.word_marks` keep the END.
+- Four or more words with their marks on the same instant (`stacked_runs`) mean whisper lost its
+  place there, mostly a line it made up over music. They are heard again like a loop, and take
+  whisper's rougher offsets meanwhile.
+- A repair replaces words only INSIDE the bad stretch, never the real ones it needed for context.
+- A second listen for a marked word (`vidalign.rehear`) hears 4 s either side of the slot and
+  counts only a word that starts inside it. MEASURED on Pulp Fiction's 71 unfound tags: the slot
+  alone 13, with 4 s and the loudness evened 17, the voice alone 16 (3 of them new), 10 s 13.
+  A film heard in cuts has most of them already: the second listen then adds 2.
+
+**A listed word that is read and never heard is muted wherever it can be** (`subtitles.reach`,
+the row's `within`). Until 2026-12-28 it got half a second at a GUESS, and Pulp Fiction had 44.
+- From the heard word before it to the one after it, else its whole line and 0.5 s either side
+  (98 to 99 of 100 heard listed words lie inside that). Not where the transcript has a hole:
+  whisper mostly wrote something ELSE there ("Shut up" for "Clean this shit up").
+- Every such line is listened to again first (`REFINE_MAX`, 60 until then: the last nine of
+  Pulp Fiction's were never tried). Found there, it is a word's mute like any other.
+- "Goddamn" heard as "God damn" IS heard (`subtitles._joined`), and the other way round.
+- Left like that after all this: 20 words on Pulp Fiction (39 s) and 2 on Drive (5 s).
 
 ## A stretch of sound heard once is not heard again (asr.WindowMemory)
 

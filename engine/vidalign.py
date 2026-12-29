@@ -88,6 +88,8 @@ UNVERIFIED_PAD_S = 15.0
 REHEAR_MAX = 400
 # A re-heard word is only trusted with a word's own timing (subtitles.ANCHOR_MAX_CS's rule).
 REHEAR_WORD_MAX_CS = 250
+# Heard with this much either side of the slot, so whisper has the line the word was said in.
+REHEAR_CONTEXT_CS = 400
 
 
 def title_year_from_path(path):
@@ -676,11 +678,12 @@ def unheard_rows(join, lx, tier):
 
 
 def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, limit=REHEAR_MAX):
-    """Hear each unheard slot again, alone. `hear(lo_cs, hi_cs, n)` -> [word dicts] or None (the
-    test seam for asr.transcribe_window). A word of the tag's own kind, with a word's timing,
-    not on the window's first sample (that one is an artefact of the decoder) and not a word
-    already known at that instant, PINS the tag. One hearing per distinct slot, shared by every
-    tag in it. Returns {row index: word dict}; rows that still found nothing are simply absent."""
+    """Hear each unheard slot again, with REHEAR_CONTEXT_CS either side of it.
+    `hear(lo_cs, hi_cs, n)` -> [word dicts] or None (the test seam for asr.transcribe_window). A
+    word of the tag's own kind, with a word's timing, that STARTS IN THE SLOT and is not a word
+    already known at that instant, PINS the tag: the context is there to be understood, not to be
+    searched. One hearing per distinct slot, shared by every tag in it. Returns {row index: word
+    dict}; rows that still found nothing are simply absent."""
     by_win = {}
     for i in unheard:
         by_win.setdefault(rows[i]["window"], []).append(i)
@@ -692,7 +695,7 @@ def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, li
             break
         lo_cs, hi_cs = max(0.0, lo * 100.0), hi * 100.0
         try:
-            got = hear(lo_cs, hi_cs, n)
+            got = hear(max(0.0, lo_cs - REHEAR_CONTEXT_CS), hi_cs + REHEAR_CONTEXT_CS, n)
         except Exception:  # noqa: BLE001 — one bad window must not cost the rest
             got = None
         if on_progress:
@@ -710,7 +713,7 @@ def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, li
                     continue
                 if not hit or (kinds is not None and hit[2] not in kinds):
                     continue
-                if b - a > REHEAR_WORD_MAX_CS or a <= lo_cs + 1 or a > hi_cs:
+                if b - a > REHEAR_WORD_MAX_CS or a < lo_cs or a > hi_cs:
                     continue
                 j = bisect.bisect_left(known, a / 100.0 - 0.4)
                 if j < len(known) and known[j] <= a / 100.0 + 0.4:

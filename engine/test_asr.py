@@ -1,4 +1,5 @@
 """Tests for asr.py. The DTW guard tests encode a MEASURED silent failure."""
+import json
 import unittest
 
 import asr
@@ -54,7 +55,7 @@ class TestTranscribeCommand(unittest.TestCase):
                      "output_json: saving output to 'out.json'", "progress = 250%", "", None):
             self.assertIsNone(asr.progress_percent(line), line)
 
-    def test_progress_reaches_the_caller_while_whisper_runs(self):
+    def test_a_failure_brings_back_what_whisper_said(self):
         import os
         import tempfile
         tmp = tempfile.mkdtemp()
@@ -68,10 +69,14 @@ class TestTranscribeCommand(unittest.TestCase):
                     "echo 'whisper_print_progress_callback: progress =  80%' 1>&2\n"
                     "exit 3\n")
         os.chmod(fake, 0o755)
-        seen = []
+        import wave
+        with wave.open(os.path.join(tmp, "a.wav"), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x20" * 16000)
         words, why = asr.transcribe(os.path.join(tmp, "a.wav"), os.path.join(tmp, "out"),
-                                    model=model, whisper=fake, on_progress=seen.append)
-        self.assertEqual(seen, [25, 80])
+                                    model=model, whisper=fake)
         self.assertIsNone(words)
         self.assertIn("whisper failed", why)
         self.assertIn("progress =  80%", why)        # stderr still comes back whole
@@ -119,14 +124,6 @@ class TestWordAssembly(unittest.TestCase):
         words = asr.words_from_tokens(toks)
         self.assertEqual([w["text"] for w in words], ["unbelievable", "yes"])
 
-    def test_span_is_the_union_of_offsets_and_dtw(self):
-        """MEASURED: t_dtw sits ~20-30 ms AFTER offsets.to, so it marks roughly the token end and
-        neither signal alone is a reliable span. The union over-covers, which is the right bias."""
-        toks = [tok(" fuck", 50, 380, 480)]
-        w = asr.words_from_tokens(toks)[0]
-        self.assertLessEqual(w["start_cs"], 38.0)
-        self.assertGreaterEqual(w["end_cs"], 50.0)
-
     def test_end_never_precedes_start(self):
         toks = [tok(" a", 5, 900, 950)]
         w = asr.words_from_tokens(toks)[0]
@@ -134,6 +131,94 @@ class TestWordAssembly(unittest.TestCase):
 
     def test_blank_words_are_dropped(self):
         self.assertEqual(asr.words_from_tokens([tok("  ", 10, 0, 10)]), [])
+
+
+class WordTimingTests(unittest.TestCase):
+    """Where a word is, from whisper's own token rows (Pulp Fiction, 2026-12-28). The rule before
+    this one took the widest span any signal gave, let the full stop lengthen the word, and kept
+    the FIRST 2.5 s of what came out: of the 1,332 words it capped, the subtitle line's own
+    estimate lay in the last 2.5 s alone 674 times and in the first 2.5 s alone 41 times. A mute
+    cut from the wrong end is over before the word is said."""
+
+    def _word(self, rows, text):
+        return next(w for w in asr.words_from_tokens([tok(*r) for r in rows]) if w["text"] == text)
+
+    def test_a_word_carries_the_mark_it_was_timed_by(self):
+        """Where the sound of it ends, without the tail: a word that was only read lies between its
+        neighbours' marks (subtitles.py)."""
+        rows = [(" Get", 1000, 960, 1010, 0.9), (" out", 1160, 1100, 1170, 0.9), (".", 1300, 1170, 1180, 0.9)]
+        self.assertEqual([w.get("mark_cs") for w in asr.words_from_tokens(rows)], [1000.0, 1160.0])
+
+    def test_a_pause_before_a_word_is_not_part_of_it(self):
+        w = self._word([(" right", 245456, 2452320, 2453220), (".", 245624, 2453220, 2453780),
+                        (" God", 246376, 2461780, 2461780), ("damn", 246402, 2461780, 2461780),
+                        (",", 246416, 2461780, 2461780), (" it", 246420, 2461780, 2461780)], "Goddamn,")
+        lo, hi = asr.mute_span_cs(w)
+        self.assertGreater(lo, 246402 - 150)
+        self.assertLess(lo, 246376 - 20)
+        self.assertGreaterEqual(hi, 246402)
+
+    def test_offsets_that_lag_the_sound_do_not_move_the_word(self):
+        w = self._word([(" What", 205650, 2050780, 2051900), (" the", 205652, 2051900, 2052740),
+                        (" fuck", 205672, 2053340, 2053860), (" is", 205686, 2053860, 2054420)], "fuck")
+        lo, hi = asr.mute_span_cs(w)
+        self.assertGreater(lo, 205672 - 60)
+        self.assertGreaterEqual(hi, 205672)
+
+    def test_a_full_stop_does_not_make_the_word_longer(self):
+        w = self._word([(" smiling", 128606, 1286040, 1286160), (" motherfucker", 128670, 1286450, 1288970),
+                        (".", 128870, 1288970, 1289680), (" Thing", 128990, 1289680, 1290470)],
+                       "motherfucker.")
+        self.assertLessEqual(w["start_cs"], 128610)
+        self.assertGreaterEqual(w["end_cs"], 128670)
+        self.assertLessEqual(w["end_cs"], 128670 + asr.WORD_TAIL_CS)
+
+    def test_a_word_said_before_a_pause_keeps_a_tail(self):
+        """MEASURED on 50 words that stand alone: the mark sits 0.1 s before the sound's end, and
+        up to 0.9 s before it on a word drawn out."""
+        w = self._word([(" oh", 1000, 9900, 10000), (" shit", 1040, 10000, 10400),
+                        (" anyway", 1400, 13500, 14000)], "shit")
+        self.assertEqual(w["end_cs"], 1040 + asr.WORD_TAIL_CS)
+
+    def test_but_never_into_the_word_after_it(self):
+        w = self._word([(" oh", 1000, 9900, 10000), (" shit", 1040, 10000, 10400),
+                        (" anyway", 1080, 10400, 10800)], "shit")
+        self.assertEqual(w["end_cs"], 1080 - asr.WORD_GAP_CS)
+
+    def test_a_word_is_never_shorter_than_it_can_be_said(self):
+        """The mark of the word before can be late, which left this one 20 ms."""
+        w = self._word([(" the", 1038, 10000, 10200), (" fucking", 1040, 10200, 10400),
+                        (" car", 1070, 10400, 10700)], "fucking")
+        self.assertLessEqual(w["start_cs"], 1040 - asr.WORD_LEAST_CS)
+
+    def test_a_word_without_a_mark_falls_back_to_its_offsets(self):
+        w = self._word([(" oh", 1000, 9900, 10000), (" shit", -1, 10100, 10400),
+                        (" yes", 1100, 10700, 11000)], "shit")
+        self.assertEqual((w["start_cs"], w["end_cs"]), (1010.0, 1040.0))
+
+    STACK = [(" prepared", 423062, 4221700, 4222030), (" to", 423082, 4222030, 4222110),
+             (" we", 423256, 4224310, 4224370), (" find", 423256, 4224460, 4224590),
+             (" out", 423256, 4224590, 4224680), (" for", 423256, 4224680, 4224770),
+             (" goddamn", 423256, 4224770, 4224990), (" sure", 423256, 4224990, 4225120),
+             (" If", 423306, 4232580, 4232740)]
+
+    def test_words_stacked_on_one_instant_are_not_timed_by_it(self):
+        """whisper lost its place and put a whole sentence on the last instant of its window. The
+        mark says nothing there; the offsets at least spread the words."""
+        w = self._word(self.STACK, "goddamn")
+        self.assertEqual((w["start_cs"], w["end_cs"]), (422477.0, 422499.0))
+
+    def test_quick_speech_is_not_a_stack(self):
+        rows = [(" and", 1000, 9900, 10000), (" what", 1010, 10000, 10100), (" he", 1020, 10100, 10200),
+                (" said", 1032, 10200, 10320), (" was", 1044, 10320, 10440)]
+        self.assertEqual(asr.stacked_runs([tok(*r) for r in rows]), [])
+
+    def test_the_stack_is_named_so_it_can_be_heard_again(self):
+        runs = asr.stacked_runs([tok(*r) for r in self.STACK])
+        self.assertEqual(len(runs), 1)
+        lo, hi = runs[0]
+        self.assertLessEqual(lo, 422431)
+        self.assertGreaterEqual(hi, 423256)
 
 
 class TestMuteSpan(unittest.TestCase):
@@ -192,7 +277,7 @@ class LoopRepairTests(unittest.TestCase):
     def _doc(self, texts, step_ms=3000):
         return {"transcription": [
             {"text": t, "offsets": {"from": i * step_ms, "to": (i + 1) * step_ms},
-             "tokens": [{"text": " " + t, "t_dtw": i * step_ms // 10, "p": 0.9,
+             "tokens": [{"text": " " + t, "t_dtw": (i + 1) * step_ms // 10 - 10, "p": 0.9,
                          "offsets": {"from": i * step_ms, "to": (i + 1) * step_ms}}]}
             for i, t in enumerate(texts)]}
 
@@ -218,8 +303,8 @@ class LoopRepairTests(unittest.TestCase):
 
         def hear(wav, a, b, prefix, prompt=None, max_context=None, abort=None):
             calls.append(max_context)
-            return [{"text": "real", "start_cs": a + 50, "end_cs": a + 90, "prob": 0.9},
-                    {"text": "dialogue", "start_cs": a + 100, "end_cs": a + 150, "prob": 0.9}], "ok"
+            return [{"text": "real", "start_cs": a + 150, "end_cs": a + 190, "prob": 0.9},
+                    {"text": "dialogue", "start_cs": a + 200, "end_cs": a + 250, "prob": 0.9}], "ok"
         words, rep = asr.repair_loops(doc, "/a.wav", "/tmp/r", transcribe=hear)
         texts = [w["text"] for w in words]
         self.assertIn("real", texts)
@@ -232,6 +317,27 @@ class LoopRepairTests(unittest.TestCase):
         words, rep = asr.repair_loops(doc, "/a.wav", "/tmp/r", transcribe=lambda *a, **k: (None, "x"))
         self.assertEqual(rep["failed"], 1)
         self.assertEqual([w["text"] for w in words].count("see you"), 1, "the loop's head stays")
+
+    def test_a_stretch_with_its_words_on_one_instant_is_heard_again_too(self):
+        """Pulp Fiction, 2026-12-28: 1,405 words outside any loop sat on 82 instants, 29 of them
+        swear words, each muted wherever the instant happened to be."""
+        doc = self._doc(["before", "one", "two", "three", "four", "after"], step_ms=1000)
+        for seg in doc["transcription"][1:5]:
+            seg["tokens"][0]["t_dtw"] = 480
+        asked = []
+
+        def hear(wav, a, b, prefix, prompt=None, max_context=None, abort=None):
+            asked.append((a, b))
+            return ([{"text": "Before,", "start_cs": 60.0, "end_cs": 100.0, "prob": 0.9}]
+                    + [{"text": t, "start_cs": 120.0 + 80 * i, "end_cs": 150.0 + 80 * i, "prob": 0.9}
+                       for i, t in enumerate(("one", "two", "three", "four"))]
+                    + [{"text": "after", "start_cs": 505.0, "end_cs": 545.0, "prob": 0.9}]), "ok"
+        words, rep = asr.repair_loops(doc, "/a.wav", "/tmp/r", transcribe=hear)
+        self.assertEqual((rep["regions"], rep["stacked"], rep["reheard"]), (1, 1, 1))
+        (a, b), = asked
+        self.assertTrue(a <= 100 and b >= 480, asked)
+        self.assertEqual([w["text"] for w in words], ["before", "one", "two", "three", "four", "after"])
+        self.assertEqual(words[2]["start_cs"], 200.0)
 
     def test_no_loop_no_whisper(self):
         words, rep = asr.repair_loops(self._doc(["a", "b"]), "/a.wav", "/tmp/r",
@@ -274,12 +380,13 @@ class SessionTests(unittest.TestCase):
             w.setnchannels(1)
             w.setsampwidth(2)
             w.setframerate(16000)
-            w.writeframes(b"\x00\x00" * 16000 * 10)
+            w.writeframes(b"\x00\x20" * 16000 * 10)
         # The first run says it has begun and hangs; every later one answers.
         self.whisper = self.d + "/whisper"
         with open(self.whisper, "w") as f:
             f.write("""#!/bin/sh
-while [ $# -gt 0 ]; do [ "$1" = -of ] && out="$2"; shift; done
+while [ $# -gt 0 ]; do [ "$1" = -of ] && out="$2"; [ "$1" = -f ] && in="$2"; shift; done
+out="${out:-$in}"
 echo run >> %s/runs
 [ $(wc -l < %s/runs) -gt 1 ] || { touch %s/begun; exec sleep 30; }
 cat > "$out.json" <<'J'
@@ -289,6 +396,9 @@ J
 """ % (self.d, self.d, self.d))
         os.chmod(self.whisper, 0o755)
         # card.take without the real card: it waits while the engine is paused, like the real one.
+        import threading
+        self.held = threading.Event()
+        self.held.set()
         self.asked = []
         real = _TAKE
         self.addCleanup(setattr, card, "take", card.take)
@@ -302,8 +412,10 @@ J
         self.addCleanup(asr.procs.unfreeze)
 
     def unpause(self):
+        # Never while freeze() is still at work in the other thread: the engine calls the two
+        # from one, and a child started in between would be stopped with nobody to continue it.
         self.paused_for = getattr(self, "paused_for", 0) + 1
-        if self.paused_for >= 3:
+        if self.paused_for >= 3 and self.held.wait(20):
             asr.procs.unfreeze()
 
     def runs(self):
@@ -313,11 +425,14 @@ J
     def pause_once_it_has_begun(self):
         import os, threading, time
 
+        self.held.clear()
+
         def go():
-            until = time.monotonic() + 10
+            until = time.monotonic() + 20
             while not os.path.exists(self.d + "/begun") and time.monotonic() < until:
                 time.sleep(0.02)
             asr.procs.freeze()
+            self.held.set()
         t = threading.Thread(target=go)
         t.start()
         self.addCleanup(t.join)
@@ -353,6 +468,251 @@ J
         self.assertEqual(asr.transcribe(self.wav, self.d + "/out", model=self.model,
                                         whisper=self.whisper, abort=gone),
                          (None, asr.cancel.REASON))
+
+
+class CutTests(unittest.TestCase):
+    """The film is heard in cuts, each on its own (2026-12-28). In one run whisper carries what it
+    wrote into the next half minute, and on two films it lost its place for 50 and 60 minutes: one
+    line written over and over, or a sentence with every word on one instant. Drive's subtitle
+    words heard: 66% in one run, 89% in cuts."""
+
+    RATE = 16000
+
+    def setUp(self):
+        import os, shutil, tempfile
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.model = self.d + "/m.bin"
+        open(self.model, "w").close()
+        # Answers "hello" for every -f it is given, and says so. Told to, it hangs after the first.
+        self.whisper = self.d + "/whisper"
+        with open(self.whisper, "w") as f:
+            f.write("""#!/bin/sh
+echo "$@" >> %(d)s/asked
+while [ $# -gt 0 ]; do
+  if [ "$1" = -f ]; then
+    echo "$2" >> %(d)s/heard
+    cat > "$2.json" <<'J'
+{"transcription": [{"text": "hello", "offsets": {"from": 0, "to": 800}, "tokens": [
+ {"text": " hello", "t_dtw": 60, "p": 0.9, "offsets": {"from": 0, "to": 800}}]}]}
+J
+    echo 'whisper_print_progress_callback: progress = 100%%' 1>&2
+    if [ -e %(d)s/hang ]; then rm %(d)s/hang; touch %(d)s/begun; exec sleep 30; fi
+  fi
+  shift
+done
+""" % {"d": self.d})
+        os.chmod(self.whisper, 0o755)
+
+    def _wav(self, seconds, quiet=()):
+        """A steady tone with a dip of 0.4 s at each second in `quiet`."""
+        import wave
+        import numpy as np
+        t = np.arange(int(seconds * self.RATE))
+        x = 8000 * np.sin(2 * np.pi * 220 * t / float(self.RATE))
+        for q in quiet:
+            x[int((q - 0.2) * self.RATE):int((q + 0.2) * self.RATE)] = 0
+        path = self.d + "/a.wav"
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(self.RATE)
+            w.writeframes(x.astype("<i2").tobytes())
+        return path
+
+    def _hear(self, wav, **kw):
+        return asr.transcribe(wav, self.d + "/out", model=self.model, whisper=self.whisper,
+                              timeout=20, **kw)
+
+    def _lines(self, name):
+        with open(self.d + "/" + name) as f:
+            return f.read().splitlines()
+
+    def _once_begun(self, do):
+        """Let whisper hang after its first cut, and call `do` when it does."""
+        import os, threading, time
+        open(self.d + "/hang", "w").close()
+
+        def go():
+            until = time.monotonic() + 20
+            while not os.path.exists(self.d + "/begun") and time.monotonic() < until:
+                time.sleep(0.02)
+            do()
+        t = threading.Thread(target=go)
+        t.start()
+        self.addCleanup(t.join)
+
+    def test_the_cuts_cover_the_film_and_fall_where_it_is_quiet(self):
+        spans = asr.cut_spans(self._wav(70, quiet=(22, 47)))
+        self.assertEqual(spans[0][0], 0.0)
+        self.assertAlmostEqual(spans[-1][1], 7000.0, delta=2)
+        for (_a, b, _l), (c, _d, _m) in zip(spans, spans[1:]):
+            self.assertEqual(b, c)
+        self.assertAlmostEqual(spans[0][1], 2200, delta=20)
+        self.assertAlmostEqual(spans[1][1], 4700, delta=20)
+        self.assertLessEqual(max(b - a for a, b, _l in spans), asr.CUT_MAX_CS + 2)
+
+    def test_a_film_shorter_than_a_cut_is_one(self):
+        self.assertEqual(len(asr.cut_spans(self._wav(9))), 1)
+
+    def test_words_come_back_on_the_films_clock(self):
+        words, why = self._hear(self._wav(70, quiet=(22, 47)))
+        self.assertEqual([w["text"] for w in words or []], ["hello"] * 3, why)
+        for w, at in zip(words, (0, 2200, 4700)):
+            self.assertAlmostEqual(w["end_cs"], at + 60 + asr.WORD_TAIL_CS, delta=20)
+        with open(self.d + "/out.json") as f:
+            doc = json.load(f)
+        self.assertEqual(asr.words_from_doc(doc)[0], words)
+
+    def test_nothing_is_carried_from_one_cut_into_the_next(self):
+        self._hear(self._wav(70))
+        for line in self._lines("asked"):
+            args = line.split()
+            self.assertEqual(args[args.index("-mc") + 1], "0")
+            self.assertIn("-nfa", args)
+
+    def test_sound_after_the_last_frame_is_not_heard(self):
+        """Pulp Fiction's sound runs a quarter of an hour past its picture."""
+        words, _why = self._hear(self._wav(120, quiet=(22, 47)), until_cs=4600)
+        self.assertEqual(len(words), 2)
+
+    def test_it_says_how_far_it_has_got(self):
+        seen = []
+        self._hear(self._wav(70, quiet=(22, 47)), on_progress=seen.append)
+        self.assertEqual(seen[-1], 100)
+        self.assertEqual(seen, sorted(seen))
+        self.assertGreater(len(set(seen)), 2)
+
+    def test_a_session_costs_the_cut_it_ended_and_not_the_film(self):
+        import time
+        self.addCleanup(asr.procs.unfreeze)
+
+        def session():
+            asr.procs.freeze()
+            asr.procs.unfreeze()
+        waited = []
+
+        def take(_need, **_k):          # the real one waits here until the session is over
+            while asr.procs.frozen():
+                waited.append(1)
+                time.sleep(0.02)
+            return card.Hold(), ""
+        self.addCleanup(setattr, card, "take", card.take)
+        card.take = take
+        self._once_begun(session)
+        words, why = self._hear(self._wav(70, quiet=(22, 47)))
+        self.assertEqual(len(words or []), 3, why)
+        self.assertEqual(len(self._lines("asked")), 2)
+        heard = self._lines("heard")
+        self.assertEqual(len(heard), len(set(heard)), "a cut already heard was heard again")
+
+    def test_a_run_that_was_killed_goes_on_where_it_stopped(self):
+        import threading
+        wav, gone = self._wav(70, quiet=(22, 47)), threading.Event()
+        self._once_begun(gone.set)
+        self.assertEqual(self._hear(wav, abort=gone), (None, asr.cancel.REASON))
+        words, why = self._hear(wav)
+        self.assertEqual(len(words or []), 3, why)
+        heard = self._lines("heard")
+        self.assertEqual(len(heard), len(set(heard)))
+
+    def test_but_never_from_another_films_cuts(self):
+        import threading
+        gone = threading.Event()
+        self._once_begun(gone.set)
+        self._hear(self._wav(70, quiet=(22, 47)), abort=gone)
+        words, _why = self._hear(self._wav(71, quiet=(22, 47)))
+        self.assertEqual(len(words), 3)
+        self.assertEqual(len(self._lines("heard")), 4)
+
+    def test_a_cut_that_breaks_whisper_is_heard_without_the_marks(self):
+        """MEASURED 2026-12-28 on whisper.cpp 1.9.4: a line it takes for under 0.15 s ("Thank you."
+        over a silent studio logo) aborts the process inside its own DTW filter, and with it every
+        cut that was still to come."""
+        with open(self.whisper) as f:
+            body = f.read()
+        with open(self.whisper, "w") as f:
+            f.write(body.replace('  if [ "$1" = -f ]; then\n',
+                                 '  if [ "$1" = -f ]; then\n'
+                                 '    case "$2 $all" in *c00001*" -dtw "*) echo ASSERT 1>&2; exit 134;; esac\n')
+                    .replace("while [ $# -gt 0 ]", 'all=" $* "; while [ $# -gt 0 ]', 1))
+        words, why = self._hear(self._wav(70, quiet=(22, 47)))
+        self.assertEqual(len(words or []), 3, why)
+        heard = self._lines("heard")
+        self.assertEqual(len(heard), len(set(heard)))
+
+    def test_every_cut_is_as_loud_as_the_next(self):
+        """Drive, 1,184 subtitle lines: 37 had nothing heard near them as mixed, 18 with every
+        cut brought to the same peak."""
+        import wave
+        import numpy as np
+        wav = self._wav(10)
+        with wave.open(wav, "rb") as r:
+            quiet = (np.frombuffer(r.readframes(r.getnframes()), "<i2") // 20).astype("<i2")
+        with wave.open(wav, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(self.RATE)
+            w.writeframes(quiet.tobytes())
+        at = asr.cut_wav(wav, self.d + "/b.wav", 200, 400, even=True)
+        with wave.open(self.d + "/b.wav", "rb") as r:
+            got = np.abs(np.frombuffer(r.readframes(r.getnframes()), "<i2").astype(int))
+        self.assertEqual((at, len(got)), (200.0, 2 * self.RATE))
+        self.assertGreater(got.max(), 9000)
+        self.assertLess(got.max(), 32767)
+
+    def test_a_stretch_heard_again_is_as_loud_too(self):
+        import wave
+        import numpy as np
+        wav = self._wav(10)
+        asr.transcribe_window(wav, 200, 400, self.d + "/w", model=self.model, whisper=self.whisper)
+        with wave.open(self.d + "/w.wav", "rb") as r:
+            got = np.abs(np.frombuffer(r.readframes(r.getnframes()), "<i2").astype(int))
+        self.assertGreater(got.max(), 28000)
+
+    def test_a_cut_with_no_sound_in_it_is_not_asked_about(self):
+        """Made louder, the hiss of an empty stretch comes back as "Thank you."."""
+        import wave
+        with wave.open(self._wav(10), "rb") as r:
+            tone = r.readframes(r.getnframes())
+        with wave.open(self.d + "/a.wav", "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(self.RATE)
+            w.writeframes(b"\x03\x00" * self.RATE * 20 + tone)
+        words, why = self._hear(self.d + "/a.wav")
+        n = len(asr.cut_spans(self.d + "/a.wav"))
+        self.assertGreater(n, 1, why)
+        self.assertEqual(len(self._lines("heard")), n - 1)
+        self.assertEqual(len(words), n - 1)
+
+    def test_a_transcript_heard_in_one_run_is_not_taken_over(self):
+        """A film scanned before the cuts is heard again: its transcript is the one with the loops."""
+        import os
+        import pass1
+        wav = self._wav(70, quiet=(22, 47))
+        self._hear(wav)
+        path = self.d + "/out.json"
+        self.assertTrue(pass1._transcript_on_disk(path, wav))
+        with open(path) as f:
+            doc = json.load(f)
+        del doc["cuts"]
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        self.assertFalse(pass1._transcript_on_disk(path, wav))
+
+    def test_nothing_is_left_behind(self):
+        import os
+        self._hear(self._wav(70))
+        self.assertEqual([n for n in os.listdir(self.d) if "cut" in n], [])
+
+    def test_a_cut_with_no_answer_fails_the_transcript(self):
+        """Half a minute of a film with no words in it must never pass for a silent one."""
+        with open(self.whisper, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        words, why = self._hear(self._wav(70))
+        self.assertIsNone(words)
+        self.assertIn("cut", why)
 
 
 class WindowMemoryTests(unittest.TestCase):
@@ -599,11 +959,11 @@ class ImpossibleWordTimingTests(unittest.TestCase):
         lo, hi = asr.mute_span_cs(self._w("God.", 48058, 49558))
         self.assertLessEqual(hi - lo, asr.MAX_WORD_CS + asr.PAD_BEFORE_CS + asr.PAD_AFTER_CS)
 
-    def test_the_cap_is_anchored_at_the_START_not_centred(self):
-        """A word begins when the aligner says it begins; it is the END that drifts, because DTW
-        stretches an uncertain alignment forward into the next confident anchor."""
-        lo, _hi = asr.mute_span_cs(self._w("God.", 48058, 49558))
-        self.assertAlmostEqual(lo, 48058 - asr.PAD_BEFORE_CS)
+    def test_the_cap_keeps_the_END_of_the_word(self):
+        """whisper marks where a word ENDS, and an uncertain alignment reaches back over the pause
+        before it. See WordTimingTests for the count that settled which end is kept."""
+        _lo, hi = asr.mute_span_cs(self._w("God.", 48058, 49558))
+        self.assertAlmostEqual(hi, 49558 + asr.PAD_AFTER_CS)
 
     def test_an_ordinary_word_is_untouched(self):
         lo, hi = asr.mute_span_cs(self._w("damn", 1000, 1045))
@@ -616,13 +976,13 @@ class ImpossibleWordTimingTests(unittest.TestCase):
         self.assertAlmostEqual(hi, 1200 + asr.PAD_AFTER_CS)
 
     def test_capping_can_only_ever_mute_less(self):
-        """The risk it carries is leaving the tail of a long word audible. The risk it removes is
+        """The risk it carries is leaving the front of a long word audible. The risk it removes is
         silencing whole conversations."""
         w = self._w("x", 100, 5000)
         capped = asr.mute_span_cs(w)
         uncapped = asr.mute_span_cs(w, cap=None)
-        self.assertLess(capped[1], uncapped[1])
-        self.assertEqual(capped[0], uncapped[0])
+        self.assertGreater(capped[0], uncapped[0])
+        self.assertEqual(capped[1], uncapped[1])
 
     def test_over_long_words_reports_the_alignment_quality(self):
         """So a film whose transcript is largely mis-timed can be recognised as such, rather than

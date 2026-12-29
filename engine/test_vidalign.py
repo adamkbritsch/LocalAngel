@@ -666,7 +666,41 @@ class LanguageJoinTests(unittest.TestCase):
         self.assertEqual(c["sources"], ["asr", "vidangel"])
         self.assertLess(c["end_frame"] - c["start_frame"], 24)   # a word, not a slot
 
-    def test_a_second_listen_ignores_the_wrong_word_a_known_word_and_the_first_sample(self):
+    def test_the_second_listen_has_the_line_around_the_word(self):
+        """Heard as the six seconds alone, a stretch began and ended inside a line and whisper had
+        nothing to go by (Pulp Fiction, 2026-12-28: 52 marked words muted as whole stretches)."""
+        missing = [e for e in self.ev if e["base"] == "shit"][:1]
+        heard = [e for e in self.ev if e not in missing]
+        j, _s = _join(self.tags, heard)
+        rows, unheard = vidalign.unheard_rows(j, LX, "PG")
+        lo, hi = rows[unheard[0]]["window"]
+        asked = []
+
+        def hear(lo_cs, hi_cs, n):
+            asked.append((lo_cs, hi_cs))
+            return []
+        vidalign.rehear(rows, unheard, LX, hear, known=heard)
+        self.assertEqual(asked, [(max(0.0, lo * 100 - vidalign.REHEAR_CONTEXT_CS),
+                                  hi * 100 + vidalign.REHEAR_CONTEXT_CS)])
+
+    def test_only_a_word_that_starts_in_the_slot_answers_for_it(self):
+        """The context is there to be understood, not to be searched: a word of the kind before or
+        after the slot is another tag's, or nobody's."""
+        missing = [e for e in self.ev if e["base"] == "shit"][:1]
+        heard = [e for e in self.ev if e not in missing]
+        j, _s = _join(self.tags, heard)
+        rows, unheard = vidalign.unheard_rows(j, LX, "PG")
+        lo, hi = (x * 100 for x in rows[unheard[0]]["window"])
+
+        def at(start):
+            return vidalign.rehear(rows, unheard, LX, lambda *_a: [
+                {"text": "shit", "start_cs": start, "end_cs": start + 30, "prob": 0.9}])
+        self.assertEqual(at(lo - 20), {})
+        self.assertEqual(at(hi + 20), {})
+        self.assertEqual(list(at(hi - 20)), unheard)        # it may end after the slot
+        self.assertEqual(list(at(lo + 0.5)), unheard)
+
+    def test_a_second_listen_ignores_the_wrong_word_and_a_known_word(self):
         missing = [e for e in self.ev if e["base"] == "shit"][:1]
         heard = [e for e in self.ev if e not in missing]
         j, _s = _join(self.tags, heard)
@@ -675,9 +709,8 @@ class LanguageJoinTests(unittest.TestCase):
         near = [e for e in heard if lo <= e["start"] <= hi]
 
         def hear(lo_cs, hi_cs, n):
-            out = [{"text": "shit", "start_cs": lo_cs, "end_cs": lo_cs + 20},      # first sample
-                   {"text": "bitch", "start_cs": lo_cs + 100, "end_cs": lo_cs + 130},  # wrong word
-                   {"text": "shit", "start_cs": lo_cs + 200, "end_cs": lo_cs + 900}]   # no timing
+            out = [{"text": "bitch", "start_cs": lo * 100 + 100, "end_cs": lo * 100 + 130},  # wrong word
+                   {"text": "shit", "start_cs": lo * 100 + 200, "end_cs": lo * 100 + 900}]   # no timing
             out += [{"text": e["text"], "start_cs": e["start"] * 100, "end_cs": e["end"] * 100}
                     for e in near]
             return out

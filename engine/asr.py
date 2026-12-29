@@ -15,6 +15,7 @@ exists so that can never pass silently.
 import json
 import os
 import re
+import shutil
 import subprocess
 
 import cancel
@@ -37,18 +38,40 @@ PAD_AFTER_CS = 12                  # 120 ms
 # orders of magnitude below what DTW actually produced on a real film.
 MAX_WORD_CS = 250
 
+# Where a word is, around whisper's mark for the end of its last letter (words_from_tokens).
+# MEASURED 2026-12-28 on the 50 words of two films that stand alone in quiet: the mark sits 0.1 s
+# before the sound ends, up to 0.9 s before it on a word drawn out. With these the front of none
+# was left audible and the tail of 6, against 16 under the rule before, and the listed words of
+# Pulp Fiction came to 227 s of mute instead of 444.
+WORD_LEAD_CS = 120                 # a word starts at the mark before it, but no further back
+WORD_LEAST_CS = 16                 # and is never shorter than this
+WORD_TAIL_CS = 60                  # its end where a pause follows
+WORD_GAP_CS = 15                   # but this far short of the next word's first mark
+# Four words with their marks within 0.06 s of each other were not spoken there: whisper lost its
+# place and put the rest of its window on one instant (stacked_runs).
+STACK_STEP_CS = 6
+STACK_WORDS = 4
+
 
 def build_transcribe_command(whisper, model, wav, out_prefix, language="en",
                              dtw_preset=DTW_PRESET, threads=None, prompt=None, max_context=None):
     """PURE. `-nfa` is NOT optional — see the module docstring. `-ojf` gives the full JSON with
     per-token t_dtw; plain `-oj` does not. `prompt` primes the decoder (the subtitle refinement
-    passes the cue's text, so a short window is heard as the line the subtitles say it is)."""
-    cmd = [whisper, "-m", model, "-f", wav,
-           "-dtw", dtw_preset,
-           "-nfa",                      # MANDATORY with -dtw: flash attention silently kills t_dtw
+    passes the cue's text, so a short window is heard as the line the subtitles say it is).
+    `wav` may be a list: each file is answered beside itself (<file>.json) when `out_prefix` is
+    None, and none is primed with the one before it (-mc 0 is the caller's to give)."""
+    files = [wav] if isinstance(wav, str) else list(wav)
+    cmd = [whisper, "-m", model]
+    for path in files:
+        cmd += ["-f", path]
+    if dtw_preset:
+        cmd += ["-dtw", dtw_preset]
+    cmd += ["-nfa",                     # MANDATORY with -dtw: flash attention silently kills t_dtw
            # -pp: how far it has got, a line on stderr every few percent (progress_percent).
            # MEASURED 2026-12-27 on whisper.cpp 1.9.x: -np silences the log and leaves these.
-           "-ojf", "-np", "-pp", "-l", language, "-of", out_prefix]
+           "-ojf", "-np", "-pp", "-l", language]
+    if out_prefix is not None:
+        cmd += ["-of", out_prefix]
     if threads:
         cmd += ["-t", str(threads)]
     if prompt:
@@ -211,55 +234,98 @@ def require_dtw(tokens):
     return True, "%d tokens with DTW timestamps" % len(usable)
 
 
+def _marks_of(rows):
+    """PURE. (first, last) DTW mark in cs of one word's tokens, letters only where there are any:
+    a full stop is marked where the pause after the word ends. (None, None) without a mark."""
+    marks = [(d, any(c.isalnum() for c in t)) for t, d, _f, _to, _p in rows if d is not None and d >= 0]
+    said = [d for d, letters in marks if letters] or [d for d, _l in marks]
+    return (said[0], said[-1]) if said else (None, None)
+
+
+def _by_word(tokens):
+    """PURE. The token rows of each word: a leading space starts a new one."""
+    out = []
+    for row in tokens:
+        if row[0].startswith(" ") or not out:
+            out.append([])
+        out[-1].append(row)
+    return out
+
+
+def _stacks(marks):
+    """PURE. [(first, last)] word indices of every run whose end marks sit on one instant."""
+    out, i = [], 0
+    while i < len(marks):
+        j = i
+        while (j + 1 < len(marks) and marks[j][1] is not None and marks[j + 1][1] is not None
+               and abs(marks[j + 1][1] - marks[j][1]) <= STACK_STEP_CS):
+            j += 1
+        if j - i + 1 >= STACK_WORDS:
+            out.append((i, j))
+        i = j + 1
+    return out
+
+
+def _offsets_cs(rows):
+    lo = [f / 10.0 for _t, _d, f, _to, _p in rows if f is not None]
+    hi = [t / 10.0 for _t, _d, _f, t, _p in rows if t is not None]
+    return (min(lo) if lo else None), (max(hi) if hi else None)
+
+
+def stacked_runs(tokens):
+    """PURE. [(start_cs, end_cs)] of the stretches whose words whisper put on one instant: it lost
+    its place, and where each word was said is not known. The stretch reaches from the first place
+    any signal gives its words to the last."""
+    words = _by_word(tokens)
+    marks = [_marks_of(w) for w in words]
+    out = []
+    for i, j in _stacks(marks):
+        seen = [marks[k][1] for k in range(i, j + 1)]
+        for k in range(i, j + 1):
+            seen += [x for x in _offsets_cs(words[k]) if x is not None]
+        out.append((float(min(seen)), float(max(seen))))
+    return out
+
+
 def words_from_tokens(tokens):
-    """PURE. Merge sub-word tokens into words with a conservative [start_cs, end_cs].
+    """PURE. Merge sub-word tokens into words with the [start_cs, end_cs] each was said in.
 
-    whisper's BPE splits words, and a leading space marks a word start. Timing takes the UNION of
-    both signals available per token: the segment offsets (milliseconds) and t_dtw (centiseconds).
-    MEASURED: t_dtw sits ~20-30 ms after offsets.to, i.e. it marks roughly the token END, so
-    neither alone is a reliable span. The union over-covers, which is the correct bias for a mute."""
-    words, cur = [], None
-    prev_dtw = 0
-    for text, dtw, off_from, off_to, prob in tokens:
-        starts_word = text.startswith(" ") or cur is None
-        lo_ms = off_from if off_from is not None else None
-        hi_ms = off_to if off_to is not None else None
-        d_cs = dtw if (dtw is not None and dtw >= 0) else None
+    whisper's BPE splits words, and a leading space marks a word start. THE DTW MARK SAYS WHERE A
+    TOKEN ENDS, and the mark before it where the last one did; the offsets are whisper's own guess,
+    spread along the line. MEASURED 2026-12-28 against the subtitle lines of two films: the union
+    of the two (the rule until then) began listed words 0.4 s early on the median and 1.5 s early
+    one time in ten, because the pause before a word and the full stop after it counted as the
+    word. A mute capped at its first 2.5 s was then over before the word was said.
 
-        # Candidate bounds in centiseconds, from whichever signals exist.
-        lo = []
-        hi = []
-        if lo_ms is not None:
-            lo.append(lo_ms / 10.0)
-        if hi_ms is not None:
-            hi.append(hi_ms / 10.0)
-        if d_cs is not None:
-            hi.append(float(d_cs))
-            lo.append(float(prev_dtw))
-        if d_cs is not None:
-            prev_dtw = d_cs
-
-        if starts_word and cur is not None:
-            words.append(cur)
-            cur = None
-        if cur is None:
-            cur = {"text": text.strip(),
-                   "start_cs": min(lo) if lo else 0.0,
-                   "end_cs": max(hi) if hi else 0.0,
-                   "prob": prob}
+    So: it ends at the mark of its last LETTER, with a tail where nothing follows; it starts at the
+    mark before it, but no further back than a word is long. Only a word with no mark, or in a
+    stack (see stacked_runs), takes its offsets."""
+    words = _by_word(tokens)
+    marks = [_marks_of(w) for w in words]
+    lost = {k for i, j in _stacks(marks) for k in range(i, j + 1)}
+    out, before = [], 0.0
+    for k, rows in enumerate(words):
+        first, last = marks[k]
+        lo, hi = _offsets_cs(rows)
+        if last is None or (k in lost and lo is not None and hi is not None and hi > lo):
+            start, end = lo or 0.0, hi or 0.0
         else:
-            cur["text"] += text
-            if lo:
-                cur["start_cs"] = min(cur["start_cs"], min(lo))
-            if hi:
-                cur["end_cs"] = max(cur["end_cs"], max(hi))
-    if cur is not None:
-        words.append(cur)
-    for w in words:
-        w["text"] = (w["text"] or "").strip()
-        if w["end_cs"] < w["start_cs"]:
-            w["end_cs"] = w["start_cs"]
-    return [w for w in words if w["text"]]
+            start = min(max(before, last - WORD_LEAD_CS), last - WORD_LEAST_CS)
+            after = next((marks[n][0] for n in range(k + 1, len(words)) if marks[n][0] is not None), None)
+            end = last + WORD_TAIL_CS
+            if after is not None:
+                end = max(last, min(end, after - WORD_GAP_CS))
+        seen = [d for _t, d, _f, _to, _p in rows if d is not None and d >= 0]
+        if seen:
+            before = float(seen[-1])
+        text = "".join(r[0] for r in rows).strip()
+        if text:
+            w = {"text": text, "start_cs": max(0.0, float(start)),
+                 "end_cs": max(0.0, float(start), float(end)), "prob": rows[0][4]}
+            if last is not None and k not in lost:
+                w["mark_cs"] = float(last)      # where its sound ends, without the tail
+            out.append(w)
+    return out
 
 
 def mute_span_cs(word, pad_before=PAD_BEFORE_CS, pad_after=PAD_AFTER_CS, cap=MAX_WORD_CS):
@@ -271,19 +337,25 @@ def mute_span_cs(word, pad_before=PAD_BEFORE_CS, pad_after=PAD_AFTER_CS, cap=MAX
     flagged word was "God.", and muting it as timed would have silenced fifteen seconds of film for
     one syllable, taking the dialogue around it with it.
 
-    Anchored at the START rather than centred or scaled. A word begins when the aligner says it
-    begins — the start timestamps in that passage were ordered correctly and plausible — and it is
-    the END that drifts, because DTW stretches an uncertain alignment forward into the next
-    confident anchor. Clamping forward keeps the muted region over the word that was actually
-    spoken.
+    THE END IS KEPT (2026-12-28; the start was, until then). words_from_tokens no longer makes a
+    word this long, so this is for the words of a film scanned before: of 1,332 such words on Pulp
+    Fiction with a subtitle line to check them by, the line's estimate lay in the last 2.5 s alone
+    674 times and in the first 2.5 s alone 41 times. The aligner marks where a word ends, and an
+    uncertain one reaches BACK over the pause before it.
 
     Capping can only ever mute LESS than the timestamps claim, so the risk it carries is leaving the
-    tail of a genuinely long word audible, at 2.5 seconds. The risk it removes is silencing whole
-    conversations."""
+    front of a genuinely long word audible, at 2.5 seconds. The risk it removes is silencing whole
+    conversations.
+
+    A word nobody could place (`within`, subtitles.reach: read in a line and never heard) is muted
+    wherever it can be, uncapped: those edges are the line's own, with their margin in them."""
+    if word.get("within"):
+        lo, hi = word["within"]
+        return (max(0.0, float(lo)), float(hi))
     start = float(word["start_cs"])
     end = float(word["end_cs"])
     if cap and end - start > cap:
-        end = start + cap
+        start = end - cap
     return (max(0.0, start - pad_before), end + pad_after)
 
 
@@ -304,54 +376,192 @@ def _listen(cmd, timeout=None, abort=None, on_line=None):
     frozen by the pause it still held 1.9 GB, and the chat stopped mid-answer. Nothing of an
     ended run is kept (whisper.cpp writes its answer once, at the end), so it starts over.
     card.take is asked for the wait alone: on the Ally whisper runs on the handheld's own chip,
-    not on the card the lock is for."""
+    not on the card the lock is for. `cmd` may be a function that says what is left to run."""
     while True:
         hold, why = card.take(0, abort=abort, patience=0, free=lambda: None)
         if hold is not None:
             hold.release()
         elif why == cancel.REASON:
             return procs.Result(None, "", "", aborted=True)
-        r = procs.run_capture(cmd, timeout=timeout, abort=abort, on_line=on_line, card=True)
+        r = procs.run_capture(cmd() if callable(cmd) else cmd, timeout=timeout, abort=abort,
+                              on_line=on_line, card=True)
         if not r.gave_way:
             return r
 
 
-def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
-               language="en", threads=None, timeout=None, abort=None, on_progress=None):
-    """Run whisper.cpp. Returns (words, reason); words is None on failure.
+# THE FILM IS HEARD IN CUTS, EACH ON ITS OWN (2026-12-28). In one run whisper feeds what it wrote
+# into the next half minute, and starts that half minute where it thinks the last line ended: one
+# wrong guess over music and it repeats a line for ten minutes, or loses its place and puts a whole
+# sentence on one instant. MEASURED on Drive (2011), first listen alone: in one run 66% of the
+# subtitles' words were heard, 318 lines had nothing, 50 minutes were looped; in cuts 89%, 37 lines
+# and 3 minutes. whisper hears 30 s at a time whatever it is given, so a cut is as long as fits,
+# and ends where the sound is lowest so it does not end inside a word.
+CUT_MAX_CS = 2800
+CUT_MIN_CS = 1400
+CUT_HOP_CS = 2                     # the level is taken every 20 ms,
+CUT_SMOOTH = 11                    # and averaged over 0.22 s, so a stop inside a word is not quiet
+# EVERY CUT IS BROUGHT TO ONE LOUDNESS: a whispered scene is heard as well as a shouted one. On the
+# same film 91% then, and 18 lines with nothing. Never by more than thirty times, and a cut whose
+# loudest sample is under SILENT_PEAK (-60 dB) is not asked about at all: made loud, the hiss of a
+# studio logo came back as "Thank you.".
+EVEN_PEAK = 29000.0
+EVEN_MOST = 30.0
+SILENT_PEAK = 33
+# Bump when the cutting or the command changes: cuts heard under another revision are not kept.
+CUT_REV = 1
 
-    `on_progress(percent)` is called as whisper reports how far it has got. Live-caught
-    2026-12-27: on the Ally the model runs on the handheld's own graphics chip and a film took
-    over a quarter of an hour with nothing on the page to say it was moving.
+
+def cut_spans(wav, until_cs=None):
+    """[(start_cs, end_cs, loudest sample)] from the start of a 16-bit mono WAV to its end, or to
+    `until_cs`."""
+    import wave
+    import numpy as np
+    with wave.open(wav, "rb") as r:
+        rate, n = r.getframerate(), r.getnframes()
+        if until_cs is not None:
+            n = min(n, max(0, int(float(until_cs) / 100.0 * rate)))
+        x = np.frombuffer(r.readframes(n), dtype="<i2").reshape(-1, r.getnchannels())[:, 0]
+    hop = max(1, rate * CUT_HOP_CS // 100)
+    k = len(x) // hop
+    end = len(x) * 100.0 / rate
+    if not k:
+        return [(0.0, end, int(np.abs(x.astype(int)).max()))] if len(x) else []
+    level = np.array([np.sqrt(np.mean(np.square(part.astype(np.float64)), axis=1))
+                      for part in np.array_split(x[:k * hop].reshape(k, hop), max(1, k // 5000))
+                      ], dtype=object)
+    level = np.convolve(np.concatenate(list(level)).astype(np.float64),
+                        np.ones(CUT_SMOOTH) / CUT_SMOOTH, "same")
+    lo, hi = CUT_MIN_CS // CUT_HOP_CS, CUT_MAX_CS // CUT_HOP_CS
+    at = [0]
+    while k - at[-1] > hi:
+        a = at[-1]
+        at.append(a + lo + int(np.argmin(level[a + lo:a + hi])))
+    points = [float(i * CUT_HOP_CS) for i in at] + [end]
+    edges = [i * hop for i in at] + [len(x)]
+    loud = [int(max(-int(x[a:b].min()), int(x[a:b].max()))) for a, b in zip(edges, edges[1:])]
+    return list(zip(points, points[1:], loud))
+
+
+def _cut_answer(path):
+    """What whisper said of one cut, or None: a run ended while it wrote leaves half a file."""
+    try:
+        with open(path + ".json") as f:
+            doc = json.load(f)
+        return doc if isinstance(doc.get("transcription"), list) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _on_the_films_clock(seg, offset_cs):
+    """One segment of a cut's answer, moved to where the cut lies in the film."""
+    def moved(row):
+        row = {k: v for k, v in row.items() if k != "timestamps"}   # the same times, as text
+        off = row.get("offsets") or {}
+        row["offsets"] = {k: (int(round(v + offset_cs * 10.0)) if v is not None else None)
+                          for k, v in off.items()}
+        return row
+    out = moved(seg)
+    out["tokens"] = []
+    for t in seg.get("tokens") or []:
+        t = moved(t)
+        if t.get("t_dtw") is not None and t["t_dtw"] >= 0:
+            t["t_dtw"] = int(round(t["t_dtw"] + offset_cs))
+        out["tokens"].append(t)
+    return out
+
+
+def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
+               language="en", threads=None, timeout=None, abort=None, on_progress=None,
+               until_cs=None):
+    """Hear a film's WAV in cuts (see CUT_MAX_CS). Returns (words, reason); words is None on failure.
+    What whisper said is left at `out_prefix`.json, in whisper's own shape, on the film's clock.
+
+    `until_cs` is where the picture ends: sound past it is not heard (Pulp Fiction's runs a quarter
+    of an hour on). `on_progress(percent)` is called as cuts are finished. Live-caught 2026-12-27:
+    on the Ally the model runs on the handheld's own graphics chip and a film took over a quarter
+    of an hour with nothing on the page to say it was moving.
+
+    A CUT HEARD IS NOT HEARD AGAIN: a run ended for a local AI session, or killed with the engine,
+    goes on with the cuts that have no answer yet. They lie beside the transcript until it is
+    written.
 
     `abort` is a threading.Event; a cancelled transcription reports cancel.REASON so the caller can
     tell "this film left the queue" from "whisper refused this audio".
 
     Fails loudly when the DTW timestamps are missing rather than returning untimed words that
-    would silently produce wrong mute ranges."""
+    would silently produce wrong mute ranges, and when any cut has no answer."""
     if not os.path.exists(model):
         return None, "whisper model not found at %s" % model
-    cmd = build_transcribe_command(whisper, model, wav, out_prefix, language, threads=threads)
-    heard = None
-    if on_progress is not None:
-        def heard(line):
-            pct = progress_percent(line)
-            if pct is not None:
-                on_progress(pct)
+    folder = out_prefix + ".cuts"
+    ident = {"rev": CUT_REV, "wav": _file_identity(wav), "until": until_cs, "language": language,
+             "model": _file_identity(model), "whisper": _file_identity(whisper)}
     try:
-        r = _listen(cmd, timeout=timeout, abort=abort, on_line=heard)
-    except (subprocess.SubprocessError, OSError) as e:
-        return None, "whisper failed to start: %s" % e
-    if r.aborted:
-        return None, cancel.REASON
-    if r.returncode != 0:
-        return None, "whisper failed: " + "\n".join((r.stderr or "").splitlines()[-4:])
-    path = out_prefix + ".json"
+        spans = cut_spans(wav, until_cs)
+        note = os.path.join(folder, "cuts.json")
+        try:
+            with open(note) as f:
+                same = json.load(f) == ident
+        except (OSError, ValueError):
+            same = False
+        if not same:
+            shutil.rmtree(folder, ignore_errors=True)
+            os.makedirs(folder)
+            with open(note, "w") as f:
+                json.dump(ident, f)
+        cuts = []
+        for n, (a, b, loud) in enumerate(spans):
+            path = os.path.join(folder, "c%05d.wav" % n)
+            cuts.append((path, cut_wav(wav, path, a, b, even=True)))
+            if loud < SILENT_PEAK:
+                with open(path + ".json", "w") as f:
+                    json.dump({"transcription": []}, f)
+    except (OSError, EOFError, ValueError) as e:
+        return None, "could not cut the sound: %s" % e
+
+    def left():
+        return [path for path, _at in cuts if _cut_answer(path) is None]
+
+    def heard(line):
+        if progress_percent(line) is not None:
+            done = sum(1 for name in os.listdir(folder) if name.endswith(".wav.json"))
+            on_progress(int(100.0 * done / max(1, len(cuts))))
+
+    marks = DTW_PRESET
+    while left():
+        # ONE CUT CAN BREAK WHISPER (MEASURED 2026-12-28, whisper.cpp 1.9.4: its DTW filter aborts
+        # the process on a line under 0.15 s long). The cut it stopped on is heard by itself
+        # without the marks, so its words take their offsets, and the rest goes on.
+        before = left()
+        ask = (lambda: left()) if marks else (lambda: left()[:1])
+        try:
+            r = _listen(lambda: build_transcribe_command(whisper, model, ask(), None, language,
+                                                         dtw_preset=marks, threads=threads,
+                                                         max_context=0),
+                        timeout=timeout, abort=abort,
+                        on_line=heard if on_progress is not None else None)
+        except (subprocess.SubprocessError, OSError) as e:
+            return None, "whisper failed to start: %s" % e
+        if r.aborted:
+            return None, cancel.REASON
+        if r.returncode == 0 and marks:
+            break
+        if marks is None and left() == before:
+            return None, "whisper failed: " + "\n".join((r.stderr or "").splitlines()[-4:])
+        marks = None if marks else DTW_PRESET
+    answers = [(_cut_answer(path), at) for path, at in cuts]
+    silent = sum(1 for doc, _at in answers if doc is None)
+    if silent or not answers:
+        return None, "whisper gave no answer for %d of %d cuts of the film" % (silent, len(cuts))
+    doc = {"result": answers[0][0].get("result"),
+           "cuts": [[round(a, 1), round(b, 1)] for a, b, _loud in spans],
+           "transcription": [_on_the_films_clock(seg, at) for got, at in answers
+                             for seg in got["transcription"]]}
     try:
-        with open(path) as f:
-            doc = json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
-        return None, "whisper json unreadable: %s" % e
+        with open(out_prefix + ".json.part", "w") as f:
+            json.dump(doc, f)
+        os.replace(out_prefix + ".json.part", out_prefix + ".json")
+    except OSError as e:
+        return None, "the transcript could not be written: %s" % e
     # LOOPS COME OUT BEFORE THE WORDS GO IN — leaving them in risks muting audio that never contained
     # the word the transcript claims it did. (pass1 re-reads the words with words_from_doc once the
     # subtitles are known, so a copy the subtitles corroborate is kept.)
@@ -360,6 +570,9 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
     ok, why = require_dtw(tokens)
     if not ok:
         return None, why
+    shutil.rmtree(folder, ignore_errors=True)
+    if on_progress is not None:
+        on_progress(100)
     if dropped:
         why = ("%s; dropped %d looped segment(s) (%s)"
                % (why, dropped, ", ".join("%dx %r" % (n, p[:32]) for p, n in phrases[:3])))
@@ -398,18 +611,19 @@ def words_from_doc(doc, keep=None):
 # cluster fix: 40.8-46.2 min kept 11 words where the subtitles carry 206. The same stretch heard again
 # on its own with the decoder's context reset (-mc 0) came back as 214 words, 38 distinct lines and no
 # loop, in 14 s. Each looped stretch is re-heard that way and its words replace whatever was there.
-LOOP_REGION_PAD_CS = 100        # a little either side, so the first and last words are whole
+LOOP_REGION_PAD_CS = 100        # heard with a little either side, so the first and last words are whole
+LOOP_REGION_EDGE_CS = 30        # of which this much may still hold a word of the stretch
 LOOP_REGION_MERGE_CS = 500      # stretches this close are heard as one
 LOOP_REGION_MAX_CS = 60000      # longest single window handed to whisper (10 min)
 
 
-def loop_regions(segs, clusters):
-    """PURE. [(start_cs, end_cs)] covering each loop cluster from its head to its last copy, padded,
-    merged where they touch and split where longer than LOOP_REGION_MAX_CS."""
-    spans = []
+def loop_regions(segs, clusters, stacks=()):
+    """PURE. [(start_cs, end_cs)] covering each loop cluster from its head to its last copy, and each
+    of `stacks` (stacked_runs), merged where they come close and split where longer than
+    LOOP_REGION_MAX_CS."""
+    spans = [(float(a), float(b)) for a, b in stacks]
     for _key, cluster in clusters or []:
-        spans.append((_seg_cs(segs[cluster[0]]) - LOOP_REGION_PAD_CS,
-                      _seg_cs(segs[cluster[-1]], end=True) + LOOP_REGION_PAD_CS))
+        spans.append((_seg_cs(segs[cluster[0]]), _seg_cs(segs[cluster[-1]], end=True)))
     spans.sort()
     merged = []
     for a, b in spans:
@@ -431,9 +645,15 @@ def _mid(w):
     return (float(w["start_cs"]) + float(w["end_cs"])) / 2.0
 
 
+def _same_word(a, b):
+    def bare(w):
+        return "".join(c for c in str(w.get("text") or "").lower() if c.isalnum())
+    return bare(a) == bare(b) and abs(_mid(a) - _mid(b)) <= LOOP_REGION_PAD_CS
+
+
 def repair_loops(doc, wav, work_prefix, keep=None, transcribe=None, abort=None, on_region=None):
     """(words, report). The transcript's words with every looped stretch heard again (see
-    LOOP_REGION_PAD_CS). Regions come from the loop clusters BEFORE `keep` rescues any copy, so a copy
+    LOOP_REGION_PAD_CS), and every stretch whose words were put on one instant (stacked_runs). Regions come from the loop clusters BEFORE `keep` rescues any copy, so a copy
     the subtitles vouched for is re-heard with the rest of its stretch rather than left to merge with
     the head into one long mute (review 2026-10-07); `keep` only matters where a re-hearing fails, and
     then the filtered words — with the rescued copies — stand. `transcribe` is injectable for tests."""
@@ -441,8 +661,10 @@ def repair_loops(doc, wav, work_prefix, keep=None, transcribe=None, abort=None, 
     segs = list((doc or {}).get("transcription") or [])
     clusters = loop_clusters(segs)
     words, dropped = words_from_doc(doc, keep=keep)
-    regions = loop_regions(segs, clusters)
-    report = {"dropped": dropped, "regions": len(regions), "reheard": 0, "failed": 0,
+    # Of what is left once the copies are out: a loop is mostly stacks, and is a region already.
+    stacks = stacked_runs(parse_tokens(drop_hallucinated_loops(doc)[0]))
+    regions = loop_regions(segs, clusters, stacks)
+    report = {"dropped": dropped, "regions": len(regions), "stacked": len(stacks), "reheard": 0, "failed": 0,
               "words_before": len(words), "seconds": 0.0}
     if not regions:
         report["words_after"] = len(words)
@@ -452,16 +674,21 @@ def repair_loops(doc, wav, work_prefix, keep=None, transcribe=None, abort=None, 
     for n, (a, b) in enumerate(regions):
         if cancel.stopped(abort):
             break
-        got, _why = transcribe(wav, a, b, "%s.loop%02d" % (work_prefix, n), max_context=0, abort=abort)
+        got, _why = transcribe(wav, max(0.0, a - LOOP_REGION_PAD_CS), b + LOOP_REGION_PAD_CS,
+                               "%s.loop%02d" % (work_prefix, n), max_context=0, abort=abort)
         if on_region:
             on_region(n + 1, len(regions))
         if not got:
             report["failed"] += 1
             continue
-        # BY MIDPOINT: a word's start can reach back to the previous token's DTW time (the union in
-        # words_from_tokens), which left the loop's kept head outside its own region and in the film.
-        got = [w for w in got if a <= _mid(w) < b]
-        words = [w for w in words if not (a <= _mid(w) < b)] + got
+        # ONLY INSIDE THE STRETCH: what is heard in the padding was heard well the first time. By
+        # midpoint. Two hearings never put a word at quite the same place, so one just past the
+        # edge is taken too, unless it is the word that is still there.
+        words = [w for w in words if not (a <= _mid(w) < b)]
+        near = [w for w in words if a - LOOP_REGION_PAD_CS <= _mid(w) < b + LOOP_REGION_PAD_CS]
+        words += [w for w in got if a - LOOP_REGION_EDGE_CS <= _mid(w) < b + LOOP_REGION_EDGE_CS
+                  and (a <= _mid(w) < b
+                       or not any(_same_word(w, x) for x in near))]
         report["reheard"] += 1
     words.sort(key=lambda w: float(w["start_cs"]))
     report["words_after"] = len(words)
@@ -469,9 +696,10 @@ def repair_loops(doc, wav, work_prefix, keep=None, transcribe=None, abort=None, 
     return words, report
 
 
-def cut_wav(src, dst, start_cs, end_cs):
-    """Copy [start_cs, end_cs) of a PCM WAV to `dst` (standard library `wave`). Returns the true start
-    in cs (clamped at 0) — the offset to add back to every word time read from the cut."""
+def cut_wav(src, dst, start_cs, end_cs, even=False):
+    """Copy [start_cs, end_cs) of a 16-bit PCM WAV to `dst` (standard library `wave`). Returns the
+    true start in cs (clamped at 0) — the offset to add back to every word time read from the cut.
+    `even` brings the cut to the same loudness as any other (EVEN_PEAK)."""
     import wave
     with wave.open(src, "rb") as r:
         rate, n = r.getframerate(), r.getnframes()
@@ -480,6 +708,11 @@ def cut_wav(src, dst, start_cs, end_cs):
         r.setpos(a)
         data = r.readframes(b - a)
         params = r.getparams()
+    if even:
+        import numpy as np
+        x = np.frombuffer(data, dtype="<i2").astype(np.float64)
+        gain = min(EVEN_MOST, EVEN_PEAK / max(1.0, float(np.abs(x).max()) if len(x) else 1.0))
+        data = np.round(x * gain).astype("<i2").tobytes()
     tmp = dst + ".part"
     with wave.open(tmp, "wb") as w:
         w.setparams(params)
@@ -497,8 +730,8 @@ def cut_wav(src, dst, start_cs, end_cs):
 # flag, and (the file's identity) the WAV, the model and the whisper binary. Kept RAW, as
 # whisper wrote it: the loop filter and the word timing are applied to it afresh each time, so
 # a change to either needs no new listen. A failed or cancelled listen is never kept.
-# Bump WINDOW_REV when the command that asks changes.
-WINDOW_REV = 1
+# Bump WINDOW_REV when the command that asks, or the sound it is asked about, changes.
+WINDOW_REV = 2
 
 
 def window_key(start_cs, end_cs, prompt, max_context, language="en", dtw_preset=DTW_PRESET):
@@ -590,7 +823,7 @@ def transcribe_window(wav, start_cs, end_cs, work_prefix, prompt=None, model=DEF
             return None, "whisper model not found at %s" % model
         cut = work_prefix + ".wav"
         try:
-            offset = cut_wav(wav, cut, start_cs, end_cs)
+            offset = cut_wav(wav, cut, start_cs, end_cs, even=True)
         except (OSError, EOFError) as e:
             return None, "could not cut the window: %s" % e
         cmd = build_transcribe_command(whisper, model, cut, work_prefix, prompt=prompt,

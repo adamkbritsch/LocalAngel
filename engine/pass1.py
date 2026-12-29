@@ -61,6 +61,9 @@ MAX_DETAIL_WINDOWS = 120
 # Fewer transcript words than this and there is nothing to check a version against: the film is
 # "cannot tell", never "wrong version".
 MIN_WORDS_TO_CHECK = 200
+# The sound is listened to this far past the last frame (the two clocks can differ by a little).
+# Pulp Fiction's runs 932 s past it, a tenth of the listening, with not one listed word in it.
+SOUND_PAST_PICTURE_S = 10.0
 
 
 def _cancelled():
@@ -126,7 +129,7 @@ def _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate,
 
 
 def _transcript_on_disk(tpath, wav):
-    """A whisper transcript of THIS wav: newer than it, readable, and DTW-timed."""
+    """A whisper transcript of THIS wav: newer than it, readable, heard in cuts, and DTW-timed."""
     try:
         if not (os.path.exists(tpath) and os.path.exists(wav)):
             return False
@@ -135,7 +138,7 @@ def _transcript_on_disk(tpath, wav):
         with open(tpath) as f:
             doc = json.load(f)
         ok, _why = asr.require_dtw(asr.parse_tokens(doc))
-        return bool(ok)
+        return bool(ok and doc.get("cuts"))
     except Exception:  # noqa: BLE001
         return False
 
@@ -318,7 +321,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     raw_doc = None
     if not skip_asr and aidx is not None and os.path.exists(wav):
         t0, _load0 = time.time(), batch.load_average()
-        params_t = {"model": os.path.basename(asr.DEFAULT_MODEL), "audio_index": aidx}
+        # "cuts": a film heard in one run, as every film was until 2026-12-28, is heard again.
+        params_t = {"model": os.path.basename(asr.DEFAULT_MODEL), "audio_index": aidx,
+                    "cuts": asr.CUT_REV}
         tpath = os.path.join(out_dir, "transcript.json")
         reuse_t = resume.reusable(out_dir, fp, "transcribe", params_t) and os.path.exists(tpath)
         if not reuse_t and _transcript_on_disk(tpath, wav):
@@ -335,6 +340,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             film_min = max(1, int(round(film_s / 60.0)))
             words0, why = asr.transcribe(
                 wav, os.path.join(out_dir, "transcript"), abort=abort,
+                until_cs=(film_s + SOUND_PAST_PICTURE_S) * 100.0 if film_s else None,
                 on_progress=lambda pct: progress.progress(
                     "transcribe", int(round(film_min * pct / 100.0)), film_min, "minutes"))
             if words0 is not None:

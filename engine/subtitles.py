@@ -38,6 +38,8 @@ WINDOW_CS = 150
 EST_WORD_CS = 40
 # Hits on two tracks (plain and SDH) for the same word within this are one hit.
 DEDUPE_CS = 150
+LINE_EDGE_CS = 50          # a line is said this much before or after it is shown, at most
+NEXT_WORD_CS = 15          # the shortest the heard word after a missing one can be
 
 
 # ---- which tracks ---------------------------------------------------------------------------------
@@ -254,6 +256,53 @@ def _estimate_raw(k, cue, cue_toks, anchors, words):
     return s, min(float(cue["end_cs"]), s + max(EST_WORD_CS, span / n)), "position in the subtitle"
 
 
+def reach(k, cue, anchors, words):
+    """PURE. [lo_cs, hi_cs]: everywhere cue token k can be, when the transcript does not carry it.
+    Between the marks of the heard words either side of it, and never outside its line (LINE_EDGE_CS
+    of slack: 98 to 99 of 100 listed words heard on two films start and end inside that). Neighbours
+    with no room for a word between them say nothing, and neither does a line with none: the line."""
+    lo, hi = max(0.0, float(cue["start_cs"]) - LINE_EDGE_CS), float(cue["end_cs"]) + LINE_EDGE_CS
+    before = [j for j in anchors if j < k]
+    after = [j for j in anchors if j > k]
+    a, b = lo, hi
+    if before:
+        w = words[anchors[max(before)]]
+        a = max(lo, float(w.get("mark_cs") if w.get("mark_cs") is not None else w["start_cs"]))
+    if after:
+        w = words[anchors[min(after)]]
+        b = min(hi, float(w["mark_cs"]) - NEXT_WORD_CS if w.get("mark_cs") is not None else float(w["end_cs"]))
+    return [round(a, 1), round(b, 1)] if b - a >= EST_WORD_CS else [round(lo, 1), round(hi, 1)]
+
+
+def _filtered(text, lx, thresholds):
+    hit = lx.match(text)
+    return bool(hit and thresholds.get(hit[0]) is not None and hit[1] >= thresholds[hit[0]])
+
+
+def _joined(k, toks, words, idxs, near_cs, taken, lexicon_mod):
+    """PURE. (transcript indices, cue tokens) when read token k was heard written another way: one
+    word as two ("Goddamn", heard "God damn") or two as one. The nearest to `near_cs`; none -> None."""
+    def norm(t):
+        return _norm(t, lexicon_mod)
+
+    def near(js):
+        return abs(float(words[js[0]]["start_cs"]) - near_cs)
+    here = norm(toks[k])
+    if not here:
+        return None
+    apart = [(i, j) for i, j in zip(idxs, idxs[1:]) if j == i + 1 and i not in taken and j not in taken
+             and norm(words[i].get("text")) and norm(words[j].get("text"))
+             and norm(words[i].get("text")) + norm(words[j].get("text")) == here]
+    if apart:
+        return list(min(apart, key=near)), [k]
+    if k + 1 < len(toks) and norm(toks[k + 1]):
+        whole = [(i,) for i in idxs if i not in taken
+                 and norm(words[i].get("text")) == here + norm(toks[k + 1])]
+        if whole:
+            return list(min(whole, key=near)), [k, k + 1]
+    return None
+
+
 def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
     """PURE. The two readings compared, for every listed word the subtitles carry at this tier.
 
@@ -282,7 +331,10 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
         anchors = _anchors(toks, words, idxs, lexicon_mod) if idxs else {}
         taken = claimed.setdefault(cue.get("track"), set())
         cue_words = [{"text": t} for t in toks]
+        answered = set()                        # the second half of a word heard as one
         for k, t in enumerate(toks):
+            if k in answered:
+                continue
             hit = lx.match_any(t)
             if not hit:
                 continue
@@ -299,6 +351,23 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
                 j = None
             if j is None:
                 est = _estimate(k, cue, toks, anchors, words)[0]
+                other = _joined(k, toks, words, idxs, est, taken, lexicon_mod)
+                if other is not None:
+                    js, ks = other
+                    taken.update(js)
+                    answered.update(ks)
+                    if all(_filtered(words[i].get("text"), lx, thresholds) for i in js):
+                        for i in js:
+                            corroborated.setdefault(i, cue_ref)
+                        continue
+                    # Its place is measured, but the words it was heard as are not all on the list.
+                    read_only.append({"text": t, "base": base, "category": cat, "severity": int(sev),
+                                      "start_cs": round(float(words[js[0]]["start_cs"]), 1),
+                                      "end_cs": round(float(words[js[-1]]["end_cs"]), 1),
+                                      "how": "heard, written apart", "refined": True, "reheard": False,
+                                      "prob": min(float(words[i].get("prob") or 0.0) for i in js),
+                                      "reverent": False, "censored": False, "cue": cue_ref})
+                    continue
                 used = taken | set(v for kk, v in anchors.items() if kk != k)
                 same = [i for i in idxs
                         if i not in used
@@ -315,6 +384,7 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
             reverent = cat == "deity" and lexicon_mod.reverent_use(cue_words, k)
             read_only.append({"text": t, "base": base, "category": cat, "severity": int(sev),
                               "start_cs": round(s, 1), "end_cs": round(e, 1), "how": how,
+                              "within": reach(k, cue, anchors, words),
                               "reverent": bool(reverent),
                               "censored": bool(len(hit) > 3 and hit[3]), "cue": cue_ref})
     # The same line on two TRACKS is one word; two utterances on one track are two (the first version
@@ -337,7 +407,7 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
 
 
 REFINE_PAD_CS = 100        # heard with a second either side of the cue
-REFINE_MAX = 60            # windows per film; beyond this the estimates stand
+REFINE_MAX = 400           # lines per film. It was 60, and Pulp Fiction had more (2026-12-28)
 
 
 def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE_MAX, on_progress=None):
@@ -349,6 +419,8 @@ def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE
     returns `read_only`."""
     by_cue = {}
     for h in read_only:
+        if h.get("refined"):
+            continue                    # its place is known already (_joined)
         c = h["cue"]
         by_cue.setdefault((c["start_cs"], c["end_cs"], c["text"]), []).append(h)
     items = sorted(by_cue.items())
@@ -467,6 +539,8 @@ def flagged_with_sources(words, xref, lx, tier="PG"):
              "sources": ["subtitle"], "unheard": True,
              "subtitle": dict(h["cue"], how=h.get("how"), refined=refined, reheard=h.get("reheard"),
                               censored=bool(h.get("censored")), agreed=False)}
+        if h.get("within") and not refined:
+            w["within"] = list(h["within"])     # not a measurement: muted wherever it can be
         row = (None, w, h["category"], int(h["severity"]))
         out.append(row + (True,) if h.get("reverent") else row)
     return out

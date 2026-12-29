@@ -7,7 +7,9 @@ import shutil
 import tempfile
 import unittest
 
+import asr
 import lexicon
+import moments
 import subtitles as st
 
 
@@ -195,6 +197,15 @@ class RefineTests(unittest.TestCase):
         st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([W("oh", 1010, 1030)], "ok"))
         self.assertEqual((hits[0]["start_cs"], hits[0]["refined"]), (est, False))
 
+    def test_every_line_with_a_word_nobody_heard_is_listened_to(self):
+        """Pulp Fiction had 79 such words and the cap was 60: the last nine, a robbery full of
+        shouting, were never listened for (2026-12-28)."""
+        cues = [cue(1000 * n, 1000 * n + 200, "Oh hell no %d" % n) for n in range(1, 131)]
+        hits = st.cross_reference([], cues, LX, lexicon, "G")["read_only"]
+        st.refine(hits, "/a.wav", "/tmp/x", LX,
+                  lambda wav, a, b, *r, **k: ([W("oh", a + 110, a + 130), W("hell", a + 150, a + 180)], "ok"))
+        self.assertEqual((len(hits), sum(1 for h in hits if h["refined"])), (130, 130))
+
     def test_timing_that_is_not_a_words_is_not_accepted_as_measured(self):
         """Review 2026-10-07: a window's first word starts on its first sample, and was once taken as
         a measurement that stretched a mute a second before its line."""
@@ -231,6 +242,89 @@ class FlaggedRowsTests(unittest.TestCase):
         self.assertEqual(by_text["crap"][0], None)
         self.assertEqual(by_text["crap"][1]["sources"], ["subtitle"])
         self.assertFalse(by_text["crap"][1]["subtitle"]["agreed"])
+
+
+class WrittenApartTests(unittest.TestCase):
+    """whisper writes "God damn it" where the subtitles say "Goddamn it". Five of Pulp Fiction's 25
+    words "never heard" had been heard, and muted, as two (2026-12-28)."""
+
+    def test_one_read_word_heard_as_two_is_heard(self):
+        words = [W("God", 1010, 1030), W("damn", 1030, 1060), W("it,", 1062, 1080)]
+        x = st.cross_reference(words, [cue(1000, 1200, "Goddamn it, hold his arm.")], LX, lexicon, "G")
+        self.assertEqual((sorted(x["corroborated"]), x["read_only"]), ([0, 1], []))
+
+    def test_two_read_words_heard_as_one_are_heard(self):
+        words = [W("Goddamn", 1010, 1060), W("it,", 1062, 1080)]
+        x = st.cross_reference(words, [cue(1000, 1200, "God damn it, hold his arm.")], LX, lexicon, "G")
+        self.assertEqual((sorted(x["corroborated"]), x["read_only"]), ([0], []))
+
+    def test_said_twice_and_heard_once_still_leaves_one_unheard(self):
+        words = [W("God", 1010, 1030), W("damn", 1030, 1060), W("it,", 1062, 1080)]
+        x = st.cross_reference(words, [cue(1000, 1400, "Goddamn it, goddamn it!")], LX, lexicon, "G")
+        self.assertEqual([h["base"] for h in x["read_only"]], ["goddamn"])
+
+    def test_a_half_the_level_keeps_does_not_answer_for_the_whole(self):
+        """Heard as "ass hole", and "hole" is on no list: its place is known, so the whole word is
+        muted there, and not the line."""
+        words = [W("you", 1000, 1008), W("ass", 1010, 1040), W("hole", 1041, 1090)]
+        x = st.cross_reference(words, [cue(1000, 1300, "You asshole, come here")], LX, lexicon, "G")
+        rows = [r for r in st.flagged_with_sources(words, x, LX, "G") if r[0] is None]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0][1]["start_cs"], rows[0][1]["end_cs"]), (1010.0, 1090.0))
+        self.assertNotIn("within", rows[0][1])
+
+
+class NobodyKnowsWhereTests(unittest.TestCase):
+    """A listed word that is read in the line and not heard, not even on a second listen, was muted
+    for about half a second at a guess. 44 of Pulp Fiction's were (2026-12-28). A wrong guess leaves
+    the word in the film, so the mute covers wherever it can be."""
+
+    def mute(self, words, line, refine=None):
+        x = st.cross_reference(words, [line], LX, lexicon, "G")
+        if refine:
+            st.refine(x["read_only"], "/a.wav", "/tmp/x", LX, refine)
+        rows = [r for r in st.flagged_with_sources(words, x, LX, "G") if r[1].get("unheard")]
+        self.assertEqual(len(rows), 1)
+        return asr.mute_span_cs(rows[0][1])
+
+    def test_with_nothing_heard_in_the_line_the_whole_line_is_muted(self):
+        lo, hi = self.mute([], cue(1000, 1310, "What the hell are you doing? Move!"))
+        self.assertLessEqual(lo, 950)
+        self.assertGreaterEqual(hi, 1360)
+        self.assertLess(hi - lo, 450, "the line, not the scene")
+
+    def test_a_long_line_is_not_cut_to_a_words_length(self):
+        lo, hi = self.mute([], cue(1000, 1460, "Hey, you, throw those bags! Hell yes! Move! Move!"))
+        self.assertTrue(lo <= 950 and hi >= 1510, (lo, hi))
+
+    def test_heard_neighbours_say_where_it_can_be(self):
+        words = [dict(W("get", 1000, 1075), mark_cs=1015), dict(W("the", 1015, 1085), mark_cs=1025),
+                 dict(W("out", 1040, 1220), mark_cs=1160), dict(W("now", 1160, 1230), mark_cs=1190)]
+        lo, hi = self.mute(words, cue(990, 1300, "Get the hell out now"))
+        self.assertTrue(1000 <= lo <= 1025, "from the end of 'the': %s" % lo)
+        self.assertTrue(1130 <= hi <= 1175, "to the beginning of 'out': %s" % hi)
+
+    def test_neighbours_without_a_mark_give_all_they_may_cover(self):
+        words = [W("the", 1015, 1085), W("out", 1090, 1220)]
+        lo, hi = self.mute(words, cue(990, 1300, "Get the hell out now"))
+        self.assertTrue(lo <= 1015 and hi >= 1200, (lo, hi))
+
+    def test_a_gap_too_small_for_a_word_is_not_believed(self):
+        """The recogniser wrote the words either side of it back to back: where it is, nobody knows."""
+        words = [dict(W("the", 1015, 1030), mark_cs=1030), dict(W("out", 1030, 1050), mark_cs=1050)]
+        lo, hi = self.mute(words, cue(990, 1300, "Get the hell out now"))
+        self.assertTrue(lo <= 940 and hi >= 1350, (lo, hi))
+
+    def test_found_on_the_second_listen_it_is_a_words_mute(self):
+        lo, hi = self.mute([], cue(1000, 1310, "What the hell are you doing?"),
+                           refine=lambda *a, **k: ([W("the", 1040, 1060), W("hell", 1061, 1098, 0.8)], "ok"))
+        self.assertEqual((lo, hi), asr.mute_span_cs(W("hell", 1061, 1098)))
+
+    def test_the_moment_covers_it_too(self):
+        x = st.cross_reference([], [cue(2400, 2860, "Hey, you, throw those bags! Hell yes! Move!")], LX, lexicon, "G")
+        ms = moments.language_moments(st.flagged_with_sources([], x, LX, "G"), "24/1", [])
+        self.assertEqual(len(ms), 1)
+        self.assertTrue(ms[0]["start_frame"] <= 564 and ms[0]["end_frame"] >= 698, ms[0])
 
 
 class KeepAndStandInTests(unittest.TestCase):
