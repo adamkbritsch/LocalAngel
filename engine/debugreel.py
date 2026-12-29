@@ -64,6 +64,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import textwrap
 
 import starred
 import timing
@@ -88,6 +89,7 @@ CARD_MORE_S = 1.0      # and this much longer for each moment it names past the 
 CARD_MAX_S = 8.0
 CARD_MEMBERS = 5       # moments named on one card; the rest are counted
 CARD_FONT = 0.036      # of the reel's height: read from a sofa, and a card has the room
+CARD_LETTER = 0.5      # a letter's width in heights (MEASURED 0.41, and room at the sides): past it a line goes on
 KINDS = ("stretch", "read", "second listen", "listed", "heard")
 
 WHY = {
@@ -424,6 +426,19 @@ def card_frames(clip, rate):
     return max(1, int(round(seconds * num / float(den))))
 
 
+def wrapped(lines, size):
+    """PURE. A card's lines, each one too long for the picture (`size`) as two or three of about one length:
+    the caption worker shrinks a line until it fits, and a long mute's could not be read any more."""
+    room = int(size[0] / (size[1] * CARD_FONT) / CARD_LETTER)
+    out = []
+    for line in lines:
+        rows, wide = -(-len(line) // room), 0
+        if rows > 1:
+            wide = next((w for w in range(len(line) // rows, room) if len(textwrap.wrap(line, w)) <= rows), room)
+        out += textwrap.wrap(line, wide) if wide else [line]
+    return out
+
+
 def card_layout(lines, drawn, size):
     """PURE. [(text, x, y)]: the lines centred as a block on a (w, h) picture, a wider gap
     under the two lines that say what the reel is. `drawn` is {text: (w, h, font size)}; a
@@ -724,7 +739,7 @@ def make_cards(plan, rate, size, transfer, work, say=print):
     import deps  # noqa: F401 — numpy, from the engine's own site-packages
     import framepipe
     import pass2
-    lines = [card_lines(i, plan, rate) for i in range(len(plan))]
+    lines = [wrapped(card_lines(i, plan, rate), size) for i in range(len(plan))]
     texts = dict(("t%05d" % k, t) for k, t in enumerate(sorted(set(t for ls in lines for t in ls))))
     drawn, why = pass2.draw_captions(texts, (size[0], size[1], 0, 0), os.path.join(work, "cards"),
                                      size=max(18, int(round(size[1] * CARD_FONT))))

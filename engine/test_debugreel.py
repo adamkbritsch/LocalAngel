@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Tests for engine/debugreel.py — a finished edition cut down to what was changed (2026-12-27).
 Only the planning is tested: the encode is ffmpeg's."""
+import tempfile
 import unittest
 
 import debugreel
@@ -301,6 +302,28 @@ class CardTests(unittest.TestCase):
         lines = debugreel.card_lines(0, got, RATE)
         self.assertEqual(len(lines), 3 + debugreel.CARD_MEMBERS + 1)
         self.assertEqual(lines[-1], "and %d more in this clip" % (9 - debugreel.CARD_MEMBERS))
+
+    def test_a_long_line_goes_on_in_the_next_one(self):
+        """The caption worker shrinks a line until it fits: a long mute's line was too small to read."""
+        long = 'muted "%s" (a made voice says "%s"): heard, and on VidAngel\'s list, at 0:22:01 in the film' % (
+            " ".join(["seven"] * 12), " ".join(["words"] * 12))
+        got = debugreel.wrapped(["short", long, "last"], (1920, 800))
+        self.assertEqual((got[0], got[-1]), ("short", "last"))
+        self.assertEqual(" ".join(got[1:-1]), long)
+        self.assertEqual(len(got), 4)
+        self.assertLess(abs(len(got[1]) - len(got[2])), 12, "two halves, not a line and a word")
+
+    def test_and_every_line_is_drawn_at_the_cards_own_size(self):
+        import pass2
+        long = "muted stretch (the background goes on): %s, at 0:31:36 in the film (m0017)" % debugreel.WHY["stretch"]
+        for height, rows in ((800, 2), (1080, 2)):
+            lines, size = debugreel.wrapped([long], (1920, height)), int(round(height * debugreel.CARD_FONT))
+            with tempfile.TemporaryDirectory() as d:
+                drawn, why = pass2.draw_captions(dict(("t%d" % i, t) for i, t in enumerate(lines)),
+                                                 (1920, height, 0, 0), d, size=size)
+            if why:
+                self.skipTest(why)
+            self.assertEqual([v[3] for v in drawn.values()], [size] * rows)
 
     def test_a_card_stays_longer_the_more_it_has_to_say_up_to_a_limit(self):
         one = {"members": [1]}
