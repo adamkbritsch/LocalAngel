@@ -2,9 +2,12 @@
 are OURS, in the shape theirs have: this repository is public and their list is not in it. What the
 rules do to theirs is counted and read outside it (CLAUDE.md, "comes first")."""
 
+import re
 import shutil
+import signal
 import tempfile
 import unittest
+from unittest import mock
 
 import captions
 import describe
@@ -245,6 +248,20 @@ class ReadOverAThousandListsTests(unittest.TestCase):
         ):
             self.assertEqual(self.say(s), want, s)
 
+    def test_every_sentence_comes_to_an_end(self):
+        """"Boys' heads" went round for good in whodoes.mend, and a film with such a line stood still (2026-12-29)."""
+        self.assertEqual(self.say("A cook uses his ladle to hit two boys' heads and one boy's arm.")[2], "A cook hurts two boys and one boy.")
+        for whose in ("boys'", "boys\u2019", "boy's", "boys',", "boys's", "boys''"):
+            for level in ("PG-13", "PG", "G"):
+                told.line("A man hits two %s heads and hurts two %s" % (whose, whose), ["graphic violence"], level)
+        # And whatever else is found one day costs its line, never the film.
+        with mock.patch.object(whodoes, "_nobodys", lambda t: t):
+            self.assertIsNone(whodoes.mend("A cook hurts two boys' heads"))
+
+    def test_one_word_is_no_sentence_and_no_crash(self):
+        for s in ("Hurts", "A", "Hurts,", ""):
+            whodoes.mend(s)
+
     def test_who_is_to_hurt_himself(self):
         for s in ("A man orders a woman to commit suicide.", "A man convinces a woman to commit suicide."):
             for line in self.say(s)[1:]:
@@ -276,6 +293,38 @@ class ReadOverAThousandListsTests(unittest.TestCase):
         self.assertEqual(self.say("A man is pistol whipped.")[1:], ("A man is hit with a gun.", "A man is hurt."))
         self.assertEqual(self.say("A man takes off a woman's coat and dress and they kiss.", ("nudity",))[2], "A man and a woman kiss.")
         self.assertEqual(self.say("A woman packs a suitcase with her back to the camera.")[0], "A woman packs a suitcase.")
+
+
+class PatternTests(unittest.TestCase):
+    def test_no_pattern_takes_for_ever(self):
+        """A pattern that can read one text in many ways tries them all: "drags an animal with its front feet bound"
+        took 0.6 s, a word more took seconds. Counted in the processor's time, so a busy machine fails nothing."""
+        found, heaps = {}, ("A man drags an animal with its front feet bound behind", "two men and two women and two boys and",
+                            "word, word, word, word,", "is seen as a man is seen as", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                            "his arms and his legs and his feet and his hands")
+
+        def walk(o):
+            if isinstance(o, re.Pattern):
+                found[o.pattern] = o
+            elif isinstance(o, (dict, tuple, list)):
+                for v in o.values() if isinstance(o, dict) else o:
+                    walk(v)
+        for m in (told, describe, whodoes):
+            for v in vars(m).values():
+                walk(v)
+        self.assertGreater(len(found), 200)
+
+        def late(*_a):
+            raise AssertionError("takes for ever")
+        before = signal.signal(signal.SIGVTALRM, late)
+        self.addCleanup(signal.signal, signal.SIGVTALRM, before)
+        self.addCleanup(signal.setitimer, signal.ITIMER_VIRTUAL, 0)
+        for text, pattern in found.items():
+            with self.subTest(text[:80]):
+                signal.setitimer(signal.ITIMER_VIRTUAL, 1.0)
+                for heap in heaps:
+                    pattern.search(" ".join([heap] * 3) + " zzqx")
+                signal.setitimer(signal.ITIMER_VIRTUAL, 0)
 
 
 class FilmsNobodyReadTests(unittest.TestCase):

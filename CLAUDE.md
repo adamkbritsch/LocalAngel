@@ -680,7 +680,7 @@ span that says nothing new shows nothing (`describe.notes`, below). MEASURED on
 Drive: 127 spans, 111 to 114 shown a tier, the longest up 4.96 s. **Never a gate:** no model, no proxy or a
 dropped sentence leaves the reason alone and a line in the report.
 
-- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 24,
+- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 25,
   2026-12-29). Their sentence says WHAT happens ("A man holds another man under in a lake", where the model
   had seen somebody swim out to sea); the model adds only what it leaves out (who, where, how it ends), and where the
   two disagree VidAngel is right (`describe.notes(told=)`). No model is needed for theirs.
@@ -705,6 +705,8 @@ dropped sentence leaves the reason alone and a line in the report.
     dead, burned alive and a head that explodes (`_shot_down`, `_whose_head`), not a plane that is shot down.
   - **Whose head, arm or blood it is** (2026-12-29): "she hits her head on a wall" is her own (`describe._their_own`, the
     model's lines too), somebody who looks at blood is not hurt, and somebody held by the throat is, at G.
+  - **No sentence may hold a film up** (2026-12-29): "two boys' heads" went round in `whodoes.mend` for good, and one
+    pattern tried every way to cut up a line's words. The loop has a count, `test_told.PatternTests` times the patterns.
   - **Who is looked after is plot too** (`whodoes.tended`, 2026-12-29): surgery, stitches, a bullet taken out.
     PG "A man treats another man's wound.", G "A man helps another man, who is hurt."; at G nearly every such
     line had been nothing (Drive: 26 s with the reason alone). A knife pulled out of somebody says they are hurt.

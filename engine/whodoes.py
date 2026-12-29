@@ -778,6 +778,11 @@ def _clauses_end(ts, i):
     return i
 
 
+def _nobodys(t):
+    """PURE. "cook" of "cook's", "cooks" of "cooks'"; what stands behind it (a comma) stays."""
+    return re.sub(r"['\u2019]s?(?=\W*$)", "", t)
+
+
 def mend(text):
     """PURE. A finished line, put right where a word taken out of it left it no sentence; None where what
     is left cannot be one. Without its full stop."""
@@ -824,8 +829,13 @@ def mend(text):
         ns = named(ws)
         lead = together(ws, ns, 0, True)
     # Nobody is hurt in a direction, nor twice in one breath.
-    i = 0
+    # EVERY TURN goes on a word or takes something away, so four a word are plenty. A turn that did neither ("two
+    # boys' heads", 2026-12-29) went round for good, and the film with it: past the count the line is left out.
+    i, turns = 0, 4 * len(ts) + 8
     while i < len(ts):
+        turns -= 1
+        if turns < 0:
+            return None
         if _plain(ts[i]) not in _HURT_WORDS:
             i += 1
             continue
@@ -836,7 +846,7 @@ def mend(text):
         if to and ws[end - 1].own:
             if end < len(ts) and ws[end].w in _PARTS:
                 del ts[end]
-            ts[end - 1] = ts[end - 1].replace("'s", "")
+            ts[end - 1] = _nobodys(ts[end - 1])
             continue
         if end == i + 1 and i + 1 < len(ts) and _plain(ts[i]) != "hurt":
             i += 1
@@ -888,6 +898,11 @@ def mend(text):
         # "hurts two men and spoons", "hurts one man and one man"
         if to and j + 1 < len(ts) and _plain(ts[j]) == "and" and to[0].split()[-2:-1] and j == end:
             ws = words(" ".join(ts))
+            whose = next((n["end"] for n in named(ws) if n["start"] == j + 1 and n["own"]), len(ws))
+            if whose < len(ws) and ws[whose].w in _PARTS:       # "hurts two cooks and one cook's hand"
+                ts[whose - 1] = _nobodys(ts[whose - 1]) + ("," if ts[whose].endswith(",") else "")
+                del ts[whose]
+                continue
             two = together(ws, named(ws), j + 1, True)
             if not two and _clauses_end(ts, j + 1) == j + 2 and _plain(ts[j + 1]) not in FOLK | DO | DOES and not _has_a_verb(ws, j, "is") \
                     and _plain(ts[j + 1]) not in ("falls", "fall", "runs", "leaves", "escapes", "laughs", "screams", "cries"):
@@ -1017,7 +1032,7 @@ def mend(text):
     # What a line without its last words cannot say.
     if low_[-1] == "hurt" and low_[-2] not in _BE | {"be", "badly", "lies", "lie", "not", "himself", "themselves", "seriously"}:
         return None
-    if low_[-1] in ("either", "focused") or low_[-2] == "either" or "focused" in low_ and "on" not in low_[low_.index("focused"):][1:2]:
+    if low_[-1] in ("either", "focused") or low_[-2:-1] == ["either"] or "focused" in low_ and "on" not in low_[low_.index("focused"):][1:2]:
         return None
     if low_[-2:] in (["his", "hand"], ["her", "hand"]) and low_[-3] in ("holds", "hold") and len(low_) < 6:
         return None

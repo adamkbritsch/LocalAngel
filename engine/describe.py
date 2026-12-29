@@ -118,7 +118,8 @@ MANIFEST_SCHEMA = 1
 #     is said (whodoes.tended); a line of the model's says where somebody is, never which way they go (stands).
 # 23: a line has to name somebody or something no line of its black screen had yet (all_known).
 # 24: whose head, arm or blood it is; the number after "and is seen"; the other of two; held by the throat is hurt at G.
-WORDING = 24
+# 25: "two boys' heads" and "one cook's hand" at the end of a list are people too (and no longer go round for good).
+WORDING = 25
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the

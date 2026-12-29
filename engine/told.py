@@ -844,10 +844,13 @@ _HALF = re.compile(
 # WHAT A CUT LEFT THAT IS NO SENTENCE, asked in general (2026-12-29): somebody "tells" another and nobody hears what, something
 # "is as", a thing is moved along nothing, a word that wants "with" stands at the end.
 _TOLD_WHAT = re.compile(r"\b(tells?|telling) ((?:%s )?(?:\w+[- ]){0,2}?%s(?: of (?:\w+[- ]){0,2}?%s)?(?: and (?:\w+[- ]){0,2}?%s)?|him|her|them)(?=$|,| (?:while|as|then)\b| and (?!(?:\w+[- ]){0,2}?%s\b))" % (_WHO, _FOLK, _FOLK, _FOLK, _FOLK), re.I)
+# Whole words, one way to read them: "(\w+ ?)*" tried every way to cut the words up, and a few more of them took
+# minutes (2026-12-29). test_told.PatternTests asks it of every pattern here.
 _NO_SENTENCE = re.compile(
     r"\b(?:is|are) (?:while|when|because|as (?:he|she|it|they|an?|the|another|two|his|her|their))\b|"
     r"\b(?:runs?|slides?|moves?|draws?|drags?|traces?|glides?) (?:the|an?|his|her|their) (?:(?!into|onto|over|across|along|down|up|through|"
-    r"against|under|toward|towards|to|from|on|in|off|out|back|away|around|at|by|behind)\w+ ?)*(?:blade|tip|edge|point|knife|razor|sword|finger|fingers|hand|hands)"
+    r"against|under|toward|towards|to|from|on|in|off|out|back|away|around|at|by|behind)\w+ )*(?:(?!into|onto|over|across|along|down|up|through|"
+    r"against|under|toward|towards|to|from|on|in|off|out|back|away|around|at|by|behind)\w+?)??(?:blade|tip|edge|point|knife|razor|sword|finger|fingers|hand|hands)"
     r"(?: of (?:the|an?|his|her|their) (?:\w+ )?\w+)?(?=$|,| (?:and|as|while)\b)", re.I)
 _WANTS_WITH = re.compile(r"\b(an? (?:\w+ )?\w+) (?:laced|spiked|filled|covered|mixed|soaked|coated|smeared|stuffed|loaded|lined|topped|poisoned)$", re.I)
 def _hurt_once(text):
