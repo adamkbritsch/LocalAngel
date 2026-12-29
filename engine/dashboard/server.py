@@ -1811,7 +1811,12 @@ class Listener(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
+    # ONE REQUEST A CONNECTION (2026-12-29), which is what HTTP/1.0 means to the library. With 1.1 the
+    # connection was kept, and what a refused request carried was still on it: read as the next request,
+    # which then came from this machine and was let in. The relay hands everybody's requests over on the
+    # connections it has, so one visitor's leftovers were answered before the next one's question. Never
+    # back to 1.1; opening a connection from the relay to here costs nothing.
+    protocol_version = "HTTP/1.0"
 
     def log_message(self, fmt, *args):
         pass                                # the poll would otherwise write a line every 1.5 s
@@ -1819,6 +1824,20 @@ class Handler(BaseHTTPRequestHandler):
     def _authorized(self):
         return may_enter((self.client_address or ("",))[0], self.headers, self.command, self.path,
                          read_remote_token())
+
+    def _drop_the_rest(self):
+        """Read and forget what a refused request carries, some of it and not for long: a connection closed
+        with something unread on it is cut off, and the answer is lost with it."""
+        try:
+            left = min(int(self.headers.get("Content-Length") or 0), 1 << 20)
+            self.connection.settimeout(2)
+            while left > 0:
+                piece = self.rfile.read1(min(left, 65536))
+                if not piece:
+                    break
+                left -= len(piece)
+        except (ValueError, OSError):
+            pass
 
     def _page(self):
         """The web page and its files. A page kept by the browser is asked about each time and
@@ -2025,10 +2044,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self._authorized():
+            self._drop_the_rest()
             self._json({"error": "unauthorized"}, 403)
             return
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if n < 0:
+                raise ValueError("a length below nothing")
             body = json.loads(self.rfile.read(n) or b"{}")
         except (ValueError, TypeError):
             self._json({"error": "bad json"}, 400)

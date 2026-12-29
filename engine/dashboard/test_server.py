@@ -1903,6 +1903,48 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(self._ask("/api/gone", ours, "POST", "{}")[0], 404)
         self.assertEqual(self._ask("/api/gone", {}, "POST", "{}")[0], 404, "a program of this machine's")
 
+    def test_what_a_request_carries_is_never_taken_for_the_next_request(self):
+        """The relay uses one connection to the engine for everybody. What was left unread of a refused
+        request was read as the next one, and that one came from this machine: past every rule."""
+        import socket
+        inner = b"GET /api/state HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        size = "Content-Length: %d" % len(inner)
+        site = "Origin: https://evil.example"
+        for what, first, lines, sent in (
+                ("refused", "POST /api/gone", [site, size], inner),
+                ("refused, in pieces", "POST /api/gone", [site, "Transfer-Encoding: chunked"], b"0\r\n\r\n" + inner),
+                ("let in, in pieces", "POST /api/gone", ["Origin: https://box.tail1.ts.net", "Transfer-Encoding: chunked"],
+                 b"\r\n" + inner),
+                ("a read that carries something", "GET /gone.js", [size], inner),
+                ("no such length", "POST /api/gone", ["Origin: https://box.tail1.ts.net", "Content-Length: x"], inner),
+                ("less than nothing", "POST /api/gone", ["Origin: https://box.tail1.ts.net", "Content-Length: -1"], inner),
+                ("no such method", "PUT /api/gone", [size], inner)):
+            head = [first + " HTTP/1.1"] + ["%s: %s" % kv for kv in self.RELAYED.items()] + lines
+            with socket.create_connection(self.srv.server_address, timeout=5) as s:
+                s.sendall("\r\n".join(head).encode() + b"\r\n\r\n" + sent)
+                got = b""
+                try:
+                    for piece in iter(lambda: s.recv(65536), b""):
+                        got += piece
+                except ConnectionResetError:
+                    pass                    # closed with something unread on it: that is an end too
+                except socket.timeout:
+                    self.fail("%s: the connection was left open" % what)
+            self.assertLessEqual(got.count(b"HTTP/1."), 1, (what, got[:200]))
+            self.assertNotIn(b"xxxx", got, what)
+            self.assertNotIn(b" 200 ", got[:20], what)
+
+    def test_a_refused_request_is_told_so_however_much_it_carries(self):
+        """A connection closed with something unread on it is cut off, and the answer goes with it."""
+        for size in (2, 60000, 3000000):
+            for _again in range(5):
+                bad = dict(self.RELAYED, Origin="https://evil.example")
+                try:
+                    code = self._ask("/api/gone", bad, "POST", b"x" * size)[0]
+                except (BrokenPipeError, ConnectionResetError):
+                    code = 403 if size > 1 << 20 else "cut off"        # a caller that sends without end
+                self.assertEqual(code, 403, size)
+
     def test_this_machines_own_programs_need_nothing(self):
         self.assertEqual(self._ask("/api/state")[0], 200)
         self.assertEqual(self._ask("/api/state", {"Origin": "https://evil.example"})[0], 403)
