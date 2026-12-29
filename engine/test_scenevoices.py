@@ -484,6 +484,29 @@ class TakenBackTests(unittest.TestCase):
         self.assertEqual(soundfill.voice_summary(rec)["spoken"], 0)
         self.assertEqual([b["filled"] for b in rec["beds"]], [False, False])
 
+    def test_of_two_lines_over_one_piece_neither_is_left_half_said(self):
+        """The later line takes a piece back to the film that the earlier one is said over too."""
+        rec = self.rec(beds=[(0, 300), (300, 600), (600, 1000)], on=True)
+        lines = [{"id": n, "lo": a, "hi": b, "offset": 0, "ok": True, "replaces": [[a, b]]}
+                 for n, a, b in (("first", 100, 400), ("second", 500, 700))]
+        soundfill.say(self.pcm, rec, {"sound": self.path("v.f32"), "lines": lines}, [(0, self.N)])
+        soundfill.unfill(self.pcm, rec, [2])
+        self.assertTrue(np.allclose(self.now(), 0.3), "the film's own of both, from end to end")
+        self.assertEqual([bool(l["why"]) for l in rec["lines"]], [True, True])
+
+    def test_a_voice_that_is_taken_back_is_not_counted_as_heard(self):
+        self.write("pcm.f32", np.zeros((9000, 1)))
+        self.write("v.f32", np.full((5000, 1), 0.5))
+        rec = self.rec(gaps=[(1000, 6000)])
+        rec["scenes"], rec["gaps"][0]["filled"], rec["gaps"][0]["why"] = [], False, "x"
+        soundfill.say(self.pcm, rec, {"sound": self.path("v.f32"), "lines": [
+            {"id": "a", "lo": 1000, "hi": 6000, "offset": 0, "ok": True}]}, [(1000, 6000)])
+        self.assertEqual(soundfill.mute_summary(rec)["voice"], 1)
+        soundfill.unfill(self.pcm, rec, [1])
+        self.assertFalse(self.now().any())
+        self.assertEqual((soundfill.voice_summary(rec)["spoken"], soundfill.mute_summary(rec)["voice"],
+                          soundfill.mute_summary(rec)["silent"]), (0, 0, 1))
+
     def test_a_line_where_the_films_own_sound_is_on_touches_nothing(self):
         """Not left to the gate: what it takes back is silence, and here the film is playing."""
         rec = self.rec()

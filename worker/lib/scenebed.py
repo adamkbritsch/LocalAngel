@@ -396,8 +396,9 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY, bed=True):
             bed[:, a:b] = fill
     # Heard once more as it will play. Where somebody is heard in the room put back and what the
     # model left together, the emptier of the two between its sounds is not the background, and
-    # goes. If that does not help, the room is left out. What still sounds like somebody goes
-    # silent, no further try: the texture was made from the background round it, so that has it too.
+    # goes. If that does not help, or somebody is heard only then, the room is left out. What still
+    # sounds like somebody goes silent, no further try: the texture was made from the background
+    # round it, so that has it too.
     back = _room_lost(x, bed, (lo, hi), words, rate, seed, key)
     faded(back, merged(holes), rate)
     still = heard(back)
@@ -413,6 +414,7 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY, bed=True):
                     bed[:, at:at + was.shape[1]] = was
                 else:
                     still.remove((a, b))
+            still = merged(still + again)
         still = heard(faded(back, still, rate)) if still else []
     bed = bed + back
     holes += still

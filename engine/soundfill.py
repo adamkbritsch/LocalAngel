@@ -24,9 +24,9 @@ scene whose sound goes was plain silence. For the scenes pass2.remade_scenes nam
 those alone, the same decode writes a third file: the film's own sound of the scene and three
 seconds either side, THROUGH THE WORD MUTES, so a swear word said in it is silence there too.
 The worker takes the people out (worker/lib/scenebed.py) and writes what is left into the
-scene's silence; what it cannot clear stays silent. A scene that is not asked for, or cannot
-be made or proven, is silent as before, and a word that overlaps one is left to that silence
-(askable).
+scene's silence; what it cannot clear, and a scene it cannot make, has room tone like any
+other mute. A scene that is made and cannot be proven is silent, and a word that overlaps a
+scene is left to the scene (askable).
 
 A VERY VIOLENT SCENE IS MADE MILDER the same way (decided 2026-12-28: the same mood, less violence;
 worker/lib/softscene.py).
@@ -38,7 +38,8 @@ line that is spoken is no longer printed, so it is heard whatever else could not
 
 NEVER A GATE, EVER A FALLBACK. No model on this machine, a track that is not 48 kHz, a
 decode or a worker that fails: the edition is made with the plain mutes, exactly as before,
-and the report says why. A gap the worker cannot fill stays silent. And a fill is PROVEN
+and the report says why. A gap the worker can make nothing better for gets room tone
+(worker/lib/roomtone.py). And a fill is PROVEN
 on the encoded track, while the plain one can still be made instead (track's `prove`, the
 mute gate's own question): a gap whose fill cannot be proven there goes back to silence by
 itself and the rest keep theirs. So the gate on the finished film, an hour's picture
@@ -84,7 +85,9 @@ import worker
 #    say whether a gun is fired (2026-12-29).
 # 8: a made scene is listened to from four beginnings a second, not one, and a word's fill has at
 #    least the film's own room where nobody pauses beside it (2026-12-29).
-FILL_REV = 8
+# 9: what is left over after a scene's last whole second goes by its last window, and what is
+#    heard only once a leftover is out is acted on (2026-12-29).
+FILL_REV = 9
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
 # What a very violent scene's new sound is made with (worker/lib/softscene.py): the film-sound
@@ -1022,12 +1025,15 @@ def unfill(pcm_path, rec, indexes, why=UNPROVEN):
     on = set(tuple(b["at"]) for b in rec.get("beds") or [] if b.get("filled")
              and b.get("scene") is not None and scenes[b["scene"]].get("on"))
     # Where a line of the film's comes back, the one that says it again goes, all of it, and
-    # all of the film's comes back with it.
-    for l in sorted(lines, key=lambda l: l["lo"]):
-        mine = set(p for p in on if p[0] < l["over"][1] and l["over"][0] < p[1])
-        if mine & gone:
-            l["why"] = why
-            gone |= mine
+    # all of the film's comes back with it: also under a line looked at before it.
+    before = None
+    while before != len(gone):
+        before = len(gone)
+        for l in lines:
+            mine = set(p for p in on if p[0] < l["over"][1] and l["over"][0] < p[1])
+            if mine & gone:
+                l["why"] = why
+                gone |= mine
     plays = on & gone
     pieces = [tuple(b["at"]) for b in rec.get("beds") or [] if tuple(b["at"]) in gone - plays]
     gone |= set(tuple(g["at"]) for g in rec["gaps"] if g.get("filled")
@@ -1050,6 +1056,11 @@ def unfill(pcm_path, rec, indexes, why=UNPROVEN):
         if g.get("filled") and tuple(g["at"]) in gone:
             g["filled"], g["why"] = False, why
     _put(pcm_path, rec, again)
+    # A line whose own sound went is not one that is heard.
+    made = _made(rec)
+    for l in lines:
+        if not l["why"] and any(b - a > SLACK for a, b in _without((l["lo"], l["hi"]), made)):
+            l["why"] = why
     return len(gone)
 
 
@@ -1163,7 +1174,8 @@ def _tracked(source, audio_index, stream, spans, full, out_dir, audio_path, abor
             except (OSError, KeyError, TypeError, ValueError) as e:
                 return None, "an unproven fill could not be taken back: %s" % e
             if not anything(rec):
-                return None, "no fill could be proven once encoded (%d gap(s))" % len(bad)
+                return None, "no fill could be proven once encoded (%d gap(s))" % sum(
+                    r.get("why") == UNPROVEN for r in _rows(rec))
         else:
             return None, "the filled sound could not be proven in %d tries" % PROOF_ROUNDS
         rec = dict((k, v) for k, v in rec.items() if k != "pcm")

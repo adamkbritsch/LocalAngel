@@ -151,7 +151,7 @@ def judge(peaks, wins, limit=SILENT_DB):
 
 def clock(seconds):
     """PURE. h:mm:ss.s, the way a player's scrub bar reads."""
-    s = max(0.0, float(seconds))
+    s = round(max(0.0, float(seconds)), 1)        # first, or 59.96 reads 0:00:60.0
     return "%d:%02d:%04.1f" % (int(s // 3600), int(s % 3600 // 60), s % 60)
 
 

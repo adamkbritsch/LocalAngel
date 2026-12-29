@@ -398,6 +398,31 @@ class MakeTests(unittest.TestCase):
             self.assertGreater(level(c, 23.0, 24.4), 0.0015)
         self.assertGreater(level(4, 30, 40), 0.0015)
 
+    def test_somebody_heard_only_once_the_leftover_beside_is_gone_does_not_stay(self):
+        """What a second listening hears for the first time is acted on like the rest."""
+        bg, v, a, b = room(60, 0.003), talk(60), int(23.6 * SR), int(30.0 * SR)
+        for at, hz in ((a, 3000.0), (b, 4000.0)):
+            bg[2, at:at + 9600] += 0.004 * np.sin(2 * np.pi * hz * np.arange(9600) / SR)
+
+        def masked(mono, rate):                               # the second is heard only without the first
+            m, there = nothing(mono, rate), strength(mono[int(19.5 * rate):int(21.5 * rate)], 3000.0) > 0.00003
+            for k in range(len(m)):
+                two = mono[int(k * rate):int((k + 2) * rate)]
+                if np.sqrt((two ** 2).mean()) > 0.0004 and strength(two, 3000.0 if there else 4000.0) > 0.00003:
+                    m[k, 54] = 0.3
+            return m
+        whole = Model(bg + v, v)
+
+        def model(part, rate, pairs):
+            left, voice = whole(part, rate, pairs)
+            p, f = np.fft.rfft(left, axis=1), np.fft.rfftfreq(left.shape[1], 1.0 / SR)
+            p[:, (abs(f - 3000.0) > 20.0) & (abs(f - 4000.0) > 20.0)] *= 0.05
+            return np.fft.irfft(p, left.shape[1], axis=1), voice
+        bed, _v, _holes, _i = scenebed.make(bg + v, SR, NAMES, (3 * SR, 57 * SR), model, masked)
+        full = [0, 1, 2, 4, 5]
+        last = scenebed.attend(masked, bed[full, 3 * SR:57 * SR].mean(axis=0), SR)
+        self.assertEqual([k / 4.0 + 3 for k in np.flatnonzero(last[:, 54] >= scenebed.HEARD)], [])
+
     def test_music_that_is_heard_as_somebody_with_the_room_stays_and_the_room_goes(self):
         def both(mono, rate):                                 # the music and the room together, never one alone
             m, two = nothing(mono, rate), mono[20 * rate:22 * rate]

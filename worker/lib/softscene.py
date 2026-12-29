@@ -191,9 +191,11 @@ def _kind(row, seconds, armed):
     return "boom" if seconds > BOOM_S and max(row[c] for c in BOOMS) > 2 * gun else "shot"
 
 
-def _spans(rows, rate, lo, hi, hop=scenebed.HOP_S):
-    """PURE. Samples of the scene [lo, hi) that the listener's windows `rows`, `hop` seconds apart, cover."""
-    return scenebed.merged([(lo + int(k * hop * rate), min(hi, lo + int((k * hop + scenebed.WINDOW_S) * rate)))
+def _spans(rows, count, rate, lo, hi, hop=scenebed.HOP_S):
+    """PURE. Samples of the scene [lo, hi) that the listener's windows `rows`, of `count` that are `hop`
+    seconds apart, cover. The last one speaks for what comes after it too: nobody listens to that."""
+    return scenebed.merged([(lo + int(k * hop * rate), hi if k == count - 1 else
+                             min(hi, lo + int((k * hop + scenebed.WINDOW_S) * rate)))
                             for k in rows if lo + int(k * hop * rate) < hi])
 
 
@@ -280,10 +282,10 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
         wordless = [int(k) for k in np.flatnonzero(cry & (m[:, SPEECH] < WORDS_HEARD))]
         loud = np.flatnonzero((m[:, list(SHOUTS)].max(axis=1) >= CRY_HEARD) & (m[:, SPEECH] >= WORDS_HEARD))
         cries += len(wordless)
-        shouted += _spans(loud, rate, lo, hi)
+        shouted += _spans(loud, len(m), rate, lo, hi)
         keep = _spans([k for k in range(len(m)) if k not in wordless and m[k, SPEECH] >= WORDS_HEARD],
-                      rate, lo, hi) if part == "speech" else []
-        went = [p for s in _spans(wordless, rate, lo, hi) for p in scenebed.without(s, keep)]
+                      len(m), rate, lo, hi) if part == "speech" else []
+        went = [p for s in _spans(wordless, len(m), rate, lo, hi) for p in scenebed.without(s, keep)]
         out[part], cried = out[part] + went, cried + went
     shouted = scenebed.merged(shouted)
 
@@ -296,8 +298,8 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
         for a, b in words + silent:
             new[:, a:b] = 0.0
         new[:, :lo], new[:, hi:] = 0.0, 0.0
-        bad = _spans(still_violent(scenebed.attend(tag, new[full, lo:hi].mean(axis=0), rate)), rate, lo, hi,
-                     scenebed.HOP_S / scenebed.STARTS)
+        last = scenebed.attend(tag, new[full, lo:hi].mean(axis=0), rate)
+        bad = _spans(still_violent(last), len(last), rate, lo, hi, scenebed.HOP_S / scenebed.STARTS)
         if not bad:
             break
         if _try == 0:
@@ -323,7 +325,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
     for a, b, row, blown in sorted(hits, key=lambda h: h[0]):
         kind = _kind(row, (b - a) / float(rate), armed)
         for i in blown:
-            if i * step - last.get(kind, -b) >= int(SOFT_APART_S[kind] * rate):
+            if kind not in last or i * step - last[kind] >= int(SOFT_APART_S[kind] * rate):
                 last[kind] = i * step
                 landed.append((i * step, b, float(e[i:min(max(i + 1, b // step), i + 5)].max()), kind))
     events = []
@@ -335,7 +337,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
     for a, _b in scenebed.merged(cried):
         events.append({"at": int(a), "name": "cry", "now": "lost"})
     events.sort(key=lambda v: v["at"])
-    talk = _spans(np.flatnonzero(heard["speech"][:, SPEECH] >= WORDS_HEARD), rate, lo, hi)
+    talk = _spans(np.flatnonzero(heard["speech"][:, SPEECH] >= WORDS_HEARD), len(heard["speech"]), rate, lo, hi)
     unheard = scenebed.merged([(max(a, p), min(b, q)) for a, b in talk for p, q in unsafe if p < b and a < q])
     holes = [(max(lo, a), min(hi, b)) for a, b in off if b > lo and a < hi]
     changed = scenebed.merged([p for v in gone.values() for p in v] + shouted + unsafe)

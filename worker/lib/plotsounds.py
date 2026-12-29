@@ -116,7 +116,7 @@ def bring_back(new, source, rate, names, scene, holes, tag, sounds, never, bed=F
             if any(p < at + int(0.1 * rate) and at < q for p, q in holes):
                 continue
             end = min([end, at + int(LONGEST_S * rate), hi] + [p for p, _q in holes if p > at])
-            if not softened and _own(new, source, full, rate, (lo, hi), at, end, listen, never, ids):
+            if not softened and _own(new, source, full, rate, (lo, hi), at, end, tag, never, ids, holes):
                 row["now"] = "own"
             elif was[k] >= SURE and sounds is not None and sounds.by_kind.get(name):
                 sound = sounds.pick(name, key + at)
@@ -127,17 +127,17 @@ def bring_back(new, source, rate, names, scene, holes, tag, sounds, never, bed=F
     return sorted(events, key=lambda v: v["at"])
 
 
-def _own(new, source, full, rate, scene, at, end, listen, never, ids):
+def _own(new, source, full, rate, scene, at, end, tag, never, ids, holes):
     """The film's own [at, end) put into `new` if, heard there, it is known for what it is and
-    nothing of `never` is heard with it."""
+    nothing of `never` is heard with it, wherever the listener begins (scenebed.attend)."""
     lo, hi = scene
-    a = max(lo, at - int(softscene.BEFORE_S * rate))
+    a = max([lo, at - int(softscene.BEFORE_S * rate)] + [q for _p, q in holes if q <= at])
     w = softscene._ramp(new.shape[1], [(a, end)], rate)
     made = np.array(new)
     made[full] = new[full] * (1.0 - w) + source[full] * w
     mid, reach = (a + end) // 2, int(1.5 * rate)
     p = max(lo, min(mid - reach, hi - 2 * reach))
-    m = listen(made, p, min(hi, max(p + 2 * reach, end)))
+    m = scenebed.attend(tag, made[full, p:min(hi, max(p + 2 * reach, end))].mean(axis=0), rate)
     if m[:, list(never)].max() >= scenebed.HEARD or m[:, list(ids)].max() < AGAIN:
         return False
     new[:] = made

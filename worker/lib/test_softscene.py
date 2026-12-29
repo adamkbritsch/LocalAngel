@@ -265,6 +265,25 @@ class PlotTests(unittest.TestCase):
         self.assertEqual([round(e["at"] / SR, 1) for e in made(f, tag=self.faint())[2]["events"]], [6.0, 6.6, 7.2])
         self.assertEqual(len(made(f)[2]["events"]), 5)                          # shots are counted by who hears them
 
+    def test_a_scream_in_the_last_moment_goes_as_well(self):
+        """A scene is hardly ever whole seconds long, and nobody listens to what is left over: the
+        last window speaks for it (as in scenebed.body_spans)."""
+        f = Film(screams=[(14.0, 15.15)])
+        new, _h, _i = softscene.make(f.x, SR, NAMES, (3 * SR, int(15.15 * SR)), f.parts, hear, soft_sounds())
+        a, b = int(15.01 * SR), int(15.14 * SR)
+        self.assertGreater(strength(f.x[2], 1900, a, b), 0.1)
+        self.assertLess(strength(new[2], 1900, a, b), 0.001)
+
+    def test_a_blow_in_a_films_first_moment_has_its_soft_one(self):
+        def thumps(mono, rate):
+            m = hear(mono, rate)
+            m[:, THUMP], m[:, SHOT] = m[:, SHOT], 0.0
+            return m
+        f = Film(shots=[0.03])
+        _n, _h, info = softscene.make(f.x, SR, NAMES, (0, 12 * SR), f.parts, thumps, soft_sounds())
+        self.assertEqual(info["hits"], 1)
+        self.assertEqual([(e["name"], e["now"]) for e in info["events"]], [("thud", "softer")])
+
     def test_what_is_left_between_two_whole_seconds_is_heard(self):
         """MEASURED on Drive: "Explosion" 0.40 in a scene that had none in windows on whole seconds."""
         def early(mono, rate):                                 # hears a shot in a window's first half second alone

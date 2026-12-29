@@ -344,7 +344,7 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
             if split is None:
                 raise ValueError(NO_MODEL)
             if violent and (parts is None or sounds is None):
-                raise ValueError("the film-sound splitter could not be loaded")
+                raise ValueError("the %s could not be loaded" % ("film-sound splitter" if parts is None else "soft sounds"))
             for lo, hi in scene_parts(row["lo"], row["hi"], rate,
                                       LONGEST_VIOLENT_S if violent else LONGEST_SCENE_S):
                 run_at = silent_part(frames, lo, hi, slack)

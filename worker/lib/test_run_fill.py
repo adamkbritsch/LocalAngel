@@ -785,6 +785,12 @@ class ViolentSceneTests(Job):
         self.assertIn("splitter", scenes[0]["why"])
         self.assertTrue(np.array_equal(self.after(), self.film_))
 
+    def test_with_no_soft_sounds_it_says_that(self):
+        self.film_with_a_shot()
+        self.sounds = None
+        _g, scenes, _b = self.run_it(self.job())
+        self.assertEqual(scenes[0]["why"], "the soft sounds could not be loaded")
+
     def test_a_shot_in_a_sex_scene_goes_with_the_people(self):
         """Where a sex scene and a very violent one overlap, both are taken out."""
         for kind, least, most in (("sex", 0.05, 1.0), ("sex+violent", 0.0, 0.002)):

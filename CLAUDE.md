@@ -1082,7 +1082,9 @@ of dead silence: the music, the room and the street go on, and the people are go
   hangs on where its two-second window begins, and a scene made on whole seconds and checked on the
   same ones hid whispering at 0.32 and talk at 0.29 (MEASURED on 82 s of Pulp Fiction). A piece it cannot vouch for is not handed over. It works in pieces of 8 s
   at most, so one bad piece does not cost the scene. Knocking or thumping that goes on (4 windows
-  of 8) is the bed against the wall and goes with the people (`scenebed.bed_spans`).
+  of 8) is the bed against the wall and goes with the people (`scenebed.bed_spans`). What is left over
+  after a scene's last whole second is heard by nobody and goes by the last window, in a very violent
+  scene too (`softscene._spans`): a scream that ran to the end of one kept its last part of a second.
 - **The room is put back up** (`scenebed._room_lost`). The separator takes much of the room with the
   voices: MEASURED on two scenes of Pulp Fiction, what it left lay 12 dB under the film's own
   room, so the scene sounded switched off. What is missing comes back as steady noise in the

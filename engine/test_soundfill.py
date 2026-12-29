@@ -600,6 +600,13 @@ class RealFfmpeg(unittest.TestCase):
         self.assertIn("no fill could be proven", why)
         self.assertFalse(os.path.exists(self.out))                          # the plain one is made
 
+    def test_how_many_could_not_be_proven_counts_every_try(self):
+        self.refused_twice()
+        bad = [[0], [1, 2]] * 2                                             # asked for, then room tone alone
+        rec, why = self.track(prove=lambda path, rec: ({"bad_indexes": bad.pop(0)}, None))
+        self.assertIsNone(rec)
+        self.assertIn("no fill could be proven once encoded (3 gap(s))", why)
+
     def test_a_proof_that_cannot_be_asked_is_no_track(self):
         rec, why = self.track(prove=lambda path, rec: ({}, "could not listen to the edition: x"))
         self.assertEqual((rec, why), (None, "the filled sound could not be checked: could not "

@@ -105,6 +105,12 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(v["unheard"], 1)
 
 
+class ClockTests(unittest.TestCase):
+    def test_a_time_just_short_of_a_minute_is_the_next_one(self):
+        self.assertEqual([muteqc.clock(s) for s in (59.94, 59.96, 3599.97, 61.2, -1)],
+                         ["0:00:59.9", "0:01:00.0", "1:00:00.0", "0:01:01.2", "0:00:00.0"])
+
+
 class ReadingTests(unittest.TestCase):
     """Forty muted scenes are 233,000 readings: kept as text they were 1.2 GB in the engine, which no AI
     session can take back (2026-12-29)."""

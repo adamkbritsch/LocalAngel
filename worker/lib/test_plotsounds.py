@@ -79,6 +79,21 @@ class BringBackTests(unittest.TestCase):
         self.assertGreater(strength(new[2], RING, a, a + int(0.4 * SR)), 0.01)
         self.assertLess(db(new[2, a:a + SR // 20]), softscene.LOUDEST_DB + 1)
 
+    def test_the_films_own_is_heard_from_more_than_one_beginning_before_it_is_put_back(self):
+        """What the listener names hangs on where its window begins (scenebed.attend)."""
+        def picky(mono, rate):                                # a moan only when it begins 0.2 to 0.45 s in
+            m = hear(mono, rate)
+            m[:, IDS[MOAN]] = 0.0
+            loud = lambda a, b: strength(mono, MOAN, int(a * rate), int(b * rate)) > 0.005
+            for k in range(len(m)):
+                if loud(k + 0.45, k + 0.6) and not loud(k + 0.05, k + 0.2):
+                    m[k, IDS[MOAN]] = 0.6
+            return m
+        source, new = ring(ring(room(), RING, 8.0), MOAN, 8.0, 0.6, 0.05), room(4)
+        events = told(new, source, tag=picky)
+        self.assertEqual([(e["name"], e["now"]) for e in events], [("phone", "made")])
+        self.assertLess(strength(new[2], MOAN, int(8.1 * SR), int(8.5 * SR)), 0.001)
+
     def test_one_that_is_still_there_is_left_alone(self):
         source = ring(room(), RING, 8.0)
         new = source.copy()
@@ -146,6 +161,13 @@ class BringBackTests(unittest.TestCase):
         new[:, hole[0]:hole[1]] = 0.0
         events = told(new, source, holes=[hole])
         self.assertEqual([e["now"] for e in events], ["lost"])
+        self.assertFalse(new[:, hole[0]:hole[1]].any())
+
+    def test_a_silence_that_ends_just_before_it_stays_whole(self):
+        source, new = ring(room(), RING, 8.0), room(4)
+        hole = (int(7.0 * SR), int(7.995 * SR))
+        new[:, hole[0]:hole[1]] = 0.0
+        self.assertEqual([e["now"] for e in told(new, source, holes=[hole])], ["own"])
         self.assertFalse(new[:, hole[0]:hole[1]].any())
 
     def test_without_a_sound_of_its_kind_it_is_named_as_lost(self):
