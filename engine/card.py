@@ -34,6 +34,12 @@ import procs
 # The flock every background worker on the Ally takes for a piece of work on it. Never created
 # here: a machine without the file shares its card with nobody who would look.
 LOCK_PATH = os.path.expanduser("~/.local/state/ally-bg.lock")
+# Who is waiting for the card, by name. The local AI keeps it for ten minutes after its last answer
+# and for one where this names somebody (asked for by its chat, 2026-12-28; Visionary's worker
+# writes it too). A mark over 180 s old says nothing.
+WANTED_PATH = os.path.expanduser("~/.local/state/ally-bg.wanted")
+WANTED_NAME = "Expurgate"
+WANTED_EVERY_SECONDS = 45.0
 # The local AI's systemd user unit there. Only ever read.
 SESSION_UNIT = "llama-server.service"
 CGROUP_ROOT = "/sys/fs/cgroup"
@@ -129,6 +135,37 @@ def try_lock(path=None):
     return Hold(fd)
 
 
+class _Wanted(object):
+    """The mark that this engine waits for the card. `path` None: there is nobody to read one. A
+    mark that cannot be written costs the wait nothing."""
+
+    def __init__(self, path):
+        self._path, self._at = path, None
+
+    def say(self, t):
+        if self._path is None or (self._at is not None and t - self._at < WANTED_EVERY_SECONDS):
+            return
+        self._at = t
+        part = "%s.%d" % (self._path, os.getpid())
+        try:
+            with open(part, "w") as f:
+                f.write(WANTED_NAME + "\n")
+            os.replace(part, self._path)
+        except OSError:
+            pass
+
+    def take_back(self):
+        if self._at is None:
+            return
+        try:
+            with open(self._path) as f:
+                ours = f.readline().strip() == WANTED_NAME      # somebody else may wait by now
+            if ours:
+                os.unlink(self._path)
+        except OSError:
+            pass
+
+
 def _setting_on():
     try:
         import settings
@@ -152,13 +189,23 @@ def _on_page():
 
 
 def take(need_mib, abort=None, patience=PATIENCE_SECONDS, say=None, sleep=None, now=None,
-         in_session=None, lock=None, free=None, setting=None):
+         in_session=None, lock=None, free=None, setting=None, wanted=None):
     """(Hold, "") once the card is ours with `need_mib` free on it, or (None, why).
 
     Waits for a local AI session with no limit (his rule; the Settings switch that turns the
     pause off turns this off too) and for anything else for `patience` seconds. `say(text)` is
-    told what is being waited for, and "" when the wait is over (default: the film's page). A
-    cancel is (None, cancel.REASON)."""
+    told what is being waited for, and "" when the wait is over (default: the film's page), and
+    so is whoever has the card (`wanted`, the mark's path). A cancel is (None, cancel.REASON)."""
+    if wanted is None and lock is None and os.path.exists(LOCK_PATH):
+        wanted = WANTED_PATH
+    mark = _Wanted(wanted)
+    try:
+        return _take(need_mib, abort, patience, say, sleep, now, in_session, lock, free, setting, mark)
+    finally:
+        mark.take_back()
+
+
+def _take(need_mib, abort, patience, say, sleep, now, in_session, lock, free, setting, mark):
     sleep, now, say = sleep or time.sleep, now or time.monotonic, say or _on_page()
     in_session, lock, free = in_session or session_in_use, lock or try_lock, free or free_mib
     setting = setting or _setting_on
@@ -199,4 +246,5 @@ def take(need_mib, abort=None, patience=PATIENCE_SECONDS, say=None, sleep=None, 
                 return None, why
         last = t
         said = tell(why)
+        mark.say(t)
         sleep(POLL_SECONDS)

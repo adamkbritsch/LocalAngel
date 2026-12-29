@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import cancel
 import card
@@ -80,6 +81,19 @@ class LockTests(unittest.TestCase):
         with card.try_lock(self.path):
             self.assertIsNone(card.try_lock(self.path))
         self.assertIsNotNone(card.try_lock(self.path))
+
+
+class _Clock(list):
+    """A test's clock that does something once it is past `at`."""
+
+    def __init__(self, at, then):
+        super(_Clock, self).__init__([0.0])
+        self.at, self.then = at, then
+
+    def __setitem__(self, i, t):
+        super(_Clock, self).__setitem__(i, t)
+        if t >= self.at:
+            self.then()
 
 
 class TakeTests(unittest.TestCase):
@@ -160,6 +174,74 @@ class TakeTests(unittest.TestCase):
         self.assertIsNotNone(hold)
         self.assertEqual(self.locks, ["let go", "let go"])
         self.assertEqual(self.said[0], "the graphics card is full (2.4 GB free, 8.8 needed)")
+
+    def mark(self, free=(15138,), before=None, during=None, **kw):
+        """What stood in the mark at each look at the card, and what stands there afterwards."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path, seen, session = os.path.join(d, "ally-bg.wanted"), [], list(kw.pop("session"))
+
+        def read():
+            try:
+                with open(path) as f:
+                    return f.read(), round(self.t[0] - os.stat(path).st_mtime)
+            except OSError:
+                return None
+        if before:
+            with open(path, "w") as f:
+                f.write(before)
+
+        def in_session():
+            seen.append(read())
+            if during and len(session) == 1:
+                with open(path, "w") as f:
+                    f.write(during)
+            return session.pop(0) if len(session) > 1 else session[0]
+        real = os.replace
+
+        def replace(a, b):                          # a file made now is as old as the test's clock
+            os.utime(a, (self.t[0], self.t[0]))
+            real(a, b)
+        with mock.patch.object(card.os, "replace", replace):
+            answer = card.take(9000, say=self.said.append, now=lambda: self.t[0], lock=card.Hold,
+                               sleep=lambda s: self.t.__setitem__(0, self.t[0] + s),
+                               in_session=in_session, free=lambda: free[0], setting=lambda: True,
+                               wanted=path, **kw)
+        self.assertEqual([x for x in os.listdir(d) if x != "ally-bg.wanted"], [])
+        return answer, seen, read()
+
+    def test_a_wait_says_who_waits_and_goes_on_saying_it(self):
+        """Asked for by the local AI's chat, 2026-12-28: it keeps the card for ten minutes after its
+        last answer, and for one where this mark names somebody. Over 180 s old it says nothing."""
+        (hold, _why), seen, after = self.mark(session=[True] * 200 + [False])
+        self.assertIsNotNone(hold)
+        self.assertIsNone(seen[0])
+        self.assertEqual({x[0] for x in seen[1:]}, {"Expurgate\n"})
+        self.assertLessEqual(max(x[1] for x in seen[1:]), 60)
+        self.assertIsNone(after, "the card is ours: nobody waits")
+
+    def test_the_mark_goes_when_the_wait_is_given_up(self):
+        abort = threading.Event()
+        self.t = _Clock(100.0, abort.set)
+        (hold, why), seen, after = self.mark(session=[True], abort=abort)
+        self.assertEqual((hold, why), (None, cancel.REASON))
+        self.assertEqual(seen[-1][0], "Expurgate\n")
+        self.assertIsNone(after)
+
+    def test_nobody_else_s_mark_is_taken_away(self):
+        for kw in ({"session": [False], "before": "Visionary\n"},
+                   {"session": [True, True, False], "during": "Visionary\n"}):
+            _answer, _seen, after = self.mark(**kw)
+            self.assertEqual(after[0], "Visionary\n")
+
+    def test_a_machine_with_no_such_lock_is_told_nothing(self):
+        missing = os.path.join(tempfile.gettempdir(), "no-such-folder", "ally-bg")
+        with mock.patch.multiple(card, LOCK_PATH=missing + ".lock", WANTED_PATH=missing + ".wanted"):
+            hold, _why = card.take(9000, say=self.said.append, now=lambda: self.t[0],
+                                   sleep=lambda s: self.t.__setitem__(0, self.t[0] + s),
+                                   in_session=iter([True, False]).__next__, free=lambda: None,
+                                   setting=lambda: True)
+        self.assertIsNotNone(hold)
 
     def test_a_cancel_ends_the_wait(self):
         abort = threading.Event()

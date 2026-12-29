@@ -757,6 +757,7 @@ class Supervisor(object):
             self._on_event("error", {"kind": kind, "path": item.get("remote_path"),
                                      "error": self.last_error,
                                      "traceback": traceback.format_exc()[-2000:]})
+            self.last_error = self._in_words(self.last_error)
             self._fail(item, maps, self.last_error)
             self._pipe_crashed(item.get("remote_path"), self.last_error)
             return kind, "failed: %s" % self.last_error
@@ -841,7 +842,7 @@ class Supervisor(object):
         """Count a failed download; park the film after the "Tries before a film is set aside"
         setting in a row (DOWNLOAD_ATTEMPTS by default), saying so on the film's own step so the
         timeline shows what needs doing."""
-        self._try_failed(self._dl_fails, path, step, "download failed", why)
+        self._try_failed(self._dl_fails, path, step, "download failed", self._in_words(why))
 
     def _try_failed(self, fails, path, step, what, why):
         n = fails.get(path, 0) + 1
@@ -893,6 +894,19 @@ class Supervisor(object):
                 return why
             ok, why = diskroom.verdict(free, size, held)
         return None if ok else why
+
+    def _in_words(self, why):
+        """A failure's reason for a person: the disk, when that was it (diskroom.full). Never of an
+        upload: "no space left" is the NAS's there."""
+        import diskroom
+        try:
+            free = self._disk_free(self.scratch) if self._disk_free else None
+        except Exception:  # noqa: BLE001 — what cannot be asked is not known
+            free = None
+        said = diskroom.full(why, free)
+        if said:
+            self._on_event("disk_full", {"error": why, "free_gb": free})
+        return said or why
 
     def _fail(self, item, maps, reason):
         """Record the failure ON THE FILM, so review shows it instead of the queue quietly stalling."""
@@ -1142,7 +1156,9 @@ class Supervisor(object):
         progress.reset_pass(pipe, 1)
         progress.activate(path, pipe, self._pipe_changed)
         stop_lease = self._lease("Pass 1 on %s" % os.path.basename(path))
-        keep_source = False
+        # KEPT UNLESS THERE IS A REASON TO LET IT GO (2026-12-29). It was the other way round, each
+        # failure saying "keep" for itself, and a scan that RAISED said nothing: 46 GB deleted.
+        keep_source = True
         try:
             if self._stopped_first(token) or not self._still_queued(path):
                 return self._cancelled("pass1", path)
@@ -1151,7 +1167,6 @@ class Supervisor(object):
                 progress.step("download", unit="bytes")
                 short = self._no_room(item)
                 if short:
-                    keep_source = True
                     self._set_aside(path, "download", short)
                     return None, short
                 ok, local, why, src = self._fetch(item, token)
@@ -1162,13 +1177,11 @@ class Supervisor(object):
                     if cancel.stopped(token) or not self._still_queued(path):
                         return self._cancelled("pass1", path)
                     if self._moved_meanwhile(item, src):
-                        keep_source = True
                         progress.waiting("the file was renamed on the NAS; following it")
                         return None, "download: the file was renamed on the NAS; following it"
                     # KEPT (review 2026-10-07): transfer.download deletes a copy that fails its
                     # byte check itself, so what is left is good bytes — a whole file whose read-back
                     # hit a blip, or a partial to continue from. Deleting it here undid the resume.
-                    keep_source = True
                     self._download_failed(path, "download", why)
                     # Not marked failed and not reported as work: a download can fail for a reason
                     # that is gone by the next tick, and _loop's sleep is what keeps the retry from
@@ -1204,13 +1217,16 @@ class Supervisor(object):
                 # retried: what fixes it is a DIFFERENT file, and 46 GB of this one helps nobody.
                 keep_source = not report.get("rejected")
                 self._on_event("pass1_failed", {"path": path, "error": report.get("error")})
-                self._pipe_failed(pipe, report.get("error") or "scan failed")
+                why = report.get("error") or "scan failed"
+                if keep_source:
+                    why = self._in_words(why)
+                self._pipe_failed(pipe, why)
                 # ON THE ITEM, because there is no map to carry it. This branch used to write only a
                 # `note`, which state_of does not read — so the film still reported `unscanned`, which
                 # is in PASS1_READY, and it was re-downloaded and re-scanned on every tick while the
                 # rest of the queue never got a turn.
-                self._mark_item_failed(item, report.get("error") or "scan failed")
-                return "pass1", "scan failed: %s" % report.get("error")
+                self._mark_item_failed(item, why)
+                return "pass1", "scan failed: %s" % why
             # The fingerprint is learned here, and it is what ties the film to its map from now on.
             with worklist.LOCK:
                 wl = self.load_list()
@@ -1220,11 +1236,10 @@ class Supervisor(object):
                 self.save_list(wl)
             if self._upload:
                 self._upload("pass1", sm, report)
-            if sm.get("state") == "ready_for_pass_2":
-                # DECIDED UP FRONT: the render is next (worklist.next_work), so the download
-                # stays — deleting it here only to fetch it again for the render was the whole
-                # film over the network twice.
-                keep_source = True
+            # DECIDED UP FRONT: the render is next (worklist.next_work), so the download
+            # stays — deleting it here only to fetch it again for the render was the whole
+            # film over the network twice.
+            keep_source = sm.get("state") == "ready_for_pass_2"
             self._on_event("pass1_done", {"path": path, "counts": segmap.counts_by_bucket(sm)})
             return "pass1", "scanned %s" % os.path.basename(path)
         finally:
@@ -1277,7 +1292,7 @@ class Supervisor(object):
         progress.activate(path, pipe, self._pipe_changed)
         stop_lease = self._lease("Pass 2 on %s" % os.path.basename(path))
         mpath = segmap.map_path(self._maps_dir(), fp)
-        keep_source, report, beside = False, None, None
+        keep_source, report, beside = True, None, None           # see Pass 1
         try:
             if self._stopped_first(token) or not self._still_queued(path):
                 return self._cancelled("pass2", path)
@@ -1286,7 +1301,6 @@ class Supervisor(object):
                 progress.step("fetch", unit="bytes")
                 short = self._no_room(item)
                 if short:
-                    keep_source = True
                     self._set_aside(path, "fetch", short)
                     return None, short
                 ok, local, dwhy, src = self._fetch(item, token)
@@ -1297,10 +1311,8 @@ class Supervisor(object):
                     if cancel.stopped(token) or not self._still_queued(path):
                         return self._cancelled("pass2", path)
                     if self._moved_meanwhile(item, src):
-                        keep_source = True
                         progress.waiting("the file was renamed on the NAS; following it")
                         return None, "download: the file was renamed on the NAS; following it"
-                    keep_source = True              # see Pass 1: the bytes left are good bytes
                     self._download_failed(path, "fetch", dwhy)
                     # Left in ready_for_pass_2 on purpose: a download can fail for a reason that is
                     # gone by the next tick, and the sleep in _loop is what keeps a retry from being
@@ -1336,7 +1348,6 @@ class Supervisor(object):
                 # disk, and what was sent of it is on the NAS to continue from. It gets the tries
                 # a download gets (2026-12-28; it used to fail the film at once, and what had
                 # been sent was deleted, so Start again sent all of it from the first byte).
-                keep_source = True
                 for st in ("pass2_queued", "ready_for_pass_2"):
                     segmap.set_state(sm, st, "its upload failed; it is tried again")
                 segmap.save(sm, mpath, self._now())
@@ -1347,14 +1358,15 @@ class Supervisor(object):
                 # KEPT FOR THE RETRY (2026-12-26, same reasoning as Pass 1): a render failure can be
                 # a bug that a fix changes, and deleting the download here made every retry pay the
                 # full transfer again. Still deleted on success and on removal.
-                keep_source = True
                 self._on_event("pass2_failed", {"path": path, "error": report.get("error")})
-                self._pipe_failed(pipe, report.get("error") or "render failed")
-                ok, _ = segmap.set_state(sm, "failed", (report.get("error") or "")[:400])
+                why = self._in_words(report.get("error") or "render failed")
+                self._pipe_failed(pipe, why)
+                ok, _ = segmap.set_state(sm, "failed", why[:400])
                 if ok:
                     segmap.save(sm, mpath, self._now())
-                return "pass2", "render failed: %s" % report.get("error")
+                return "pass2", "render failed: %s" % why
             self._ul_fails.pop(path, None)
+            keep_source = False
             # AND ADVANCE IT. A successful render used to leave the film in ready_for_pass_2, so the
             # supervisor picked the same film again on the very next tick and re-downloaded and
             # re-rendered it forever — no other queued film's Pass 2 ever ran.

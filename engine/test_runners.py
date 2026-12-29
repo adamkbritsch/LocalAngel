@@ -152,6 +152,49 @@ class Pass1Tests(Harness):
         wl, _w = worklist.load(worklist.list_path(self.tmp))
         self.assertIn("500/21", wl["items"][0]["note"])
 
+    def test_a_scan_or_a_render_that_raised_keeps_its_source_too(self):
+        """2026-12-29: only one that RETURNED its failure did. A fault of ours, or a full disk, went
+        past every line that keeps the download, and 46 GB came over the network again."""
+        def broken(*a, **kw):
+            raise OSError(28, "No space left on device")
+
+        local = os.path.join(self.tmp, "scratch", "in", "a.mkv")
+        for state, kw in (("unscanned", {"scan": broken}), ("ready_for_pass_2", {"render": broken})):
+            self._map("f1", state)
+            self._queue(("/Media/a.mkv", "f1", "PG"))
+            _kind, detail = self._sup(**kw).tick()
+            self.assertIn("is full", detail)
+            self.assertTrue(os.path.exists(local), state)
+            os.unlink(local)
+
+    def test_a_full_disk_is_the_reason_whatever_the_tool_said(self):
+        """2026-12-29: x265 writes half a file on a full disk and says nothing, so the film's page read
+        "90 of 1440 frames"; a mux's read like a page of mkvmerge's greetings."""
+        def said(*a, **kw):
+            return None, {"error": "segment 4: 90 of 1440 frames"}
+
+        def broken(*a, **kw):
+            raise OSError(28, "No space left on device")
+
+        for stage, state in (("scan", "unscanned"), ("render", "ready_for_pass_2")):
+            for fault in (said, broken):
+                self._map("f1", state)
+                self._queue(("/Media/a.mkv", "f1", "PG"))
+                s = self._sup(disk_free=lambda folder: 0.2, **{stage: fault})
+                _kind, detail = s.tick()
+                self.assertIn("is full (0.2 GB free)", detail)
+                self.assertIn("is full", s.pipeline_for("/Media/a.mkv")["error"]["message"])
+                self.assertIn("is full", json.dumps([s.load_list(), s.load_maps()]))
+            s = self._sup(disk_free=lambda folder: 99.0, **{stage: said})
+            self._map("f1", state)
+            self._queue(("/Media/a.mkv", "f1", "PG"))
+            self.assertIn("90 of 1440", s.tick()[1])
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup(disk_free=lambda folder: 0.2,
+                      scan=lambda *a, **kw: (None, {"error": "another cut", "rejected": True}))
+        self.assertIn("another cut", s.tick()[1])
+
     def test_a_failed_scan_keeps_its_source_for_the_retry(self):
         """Live-caught 2026-12-26 on the Ally: a scan failure deleted a 46 GB download, so the retry
         fetched the whole film again. Frames and passes survive a failure — so must the source, and

@@ -19,6 +19,10 @@ GIB = 1024.0 ** 3
 # size of the file. The upper end of what was measured, so a film that is let in fits.
 COPIES = 4
 
+# Under this a failure on the disk the engine works on is a failure for lack of room, whatever the
+# tool said. A piece that failed has taken its own half file away again, so it is not nothing.
+FULL_GB = 2.0
+
 
 def free_gb(path, statvfs=None):
     """GB this user may still write on the volume holding `path`, or None when that cannot be
@@ -94,3 +98,16 @@ def verdict(free, size_bytes, held=0.0):
     return False, ("not enough room: this film is %d GB and a render holds about %d times that, "
                    "so it still needs about %d GB, and the disk Expurgate works on has %d GB free"
                    % (round(size_bytes / GIB), COPIES, int(more) + 1, int(free)))
+
+
+def full(why, free):
+    """PURE. What to tell a person of a failure that was the disk filling up, or "" when it was not.
+    `free` is the disk's room in GB now, or None.
+
+    MEASURED 2026-12-29 on a disk too small for the film: ffmpeg and mkvmerge name it somewhere in
+    their output, Python raises, and x265 writes half a file, says nothing and exits 0, so that
+    one read "90 of 1440 frames". The disk is asked as well as the words."""
+    if "no space left" not in (why or "").lower() and (free is None or free >= FULL_GB or not why):
+        return ""
+    return ("the disk Expurgate works on is full%s. What is made so far is kept: make room there and "
+            "start the film again" % ("" if free is None else " (%.1f GB free)" % free))

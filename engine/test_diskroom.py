@@ -111,5 +111,28 @@ class HeldTests(unittest.TestCase):
         self.assertEqual(diskroom.held_gb(None), 0)
 
 
+class FullTests(unittest.TestCase):
+    """MEASURED 2026-12-29 on a disk too small for the film: ffmpeg and mkvmerge say so in the middle
+    of a page of text, Python raises, and x265 says nothing at all and exits 0 with half a file."""
+
+    def test_a_tool_that_says_so_is_believed(self):
+        for why in ("segment 2 (copy): copy failed: [vost#0:0/copy @ 0xa] Error submitting a packet to "
+                    "the muxer: No space left on device",
+                    "OSError: [Errno 28] No space left on device: '/s/masked.hevc.part'",
+                    "mux failed: Error: An exception occurred when writing the destination file. The drive may "
+                    "be full. Exception details: reading from/writing to the file error; No space left to "
+                    "write to"):
+            said = diskroom.full(why, 9.0)
+            self.assertIn("is full (9.0 GB free)", said)
+            self.assertIn("is kept", said)
+
+    def test_one_that_does_not_is_known_by_the_disk(self):
+        self.assertIn("(0.3 GB free)", diskroom.full("segment 4: 90 of 1440 frames", 0.3))
+        self.assertEqual(diskroom.full("segment 4: 90 of 1440 frames", 60.0), "")
+        self.assertEqual(diskroom.full("segment 4: 90 of 1440 frames", None), "")
+        self.assertIn("is full. What", diskroom.full("No space left on device", None))
+        self.assertEqual(diskroom.full("", 60.0), "")
+
+
 if __name__ == "__main__":
     unittest.main()
