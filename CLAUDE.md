@@ -1266,7 +1266,8 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
     on a word and no word of the first pass has a listed one, 0.25 s away from any that has. That sound is a file
     of its own, silent everywhere else, gone when the step ends; no sample, no listener and no voice
     model gets any of it (`test_run_voice` looks through all they are given). Not sure: nobody speaks.
-    MEASURED on Pulp Fiction at PG: 5 of 59 lines had half a second to be known by, 28 have with it.
+    MEASURED on Pulp Fiction: of 59 lines 5 had half a second to be known by and 28 have with it; the print is
+    sure of 12 (2 without), every one the right person. The rest stand by a swear word or are shouted.
 - **"Fill muted words" switched off** is plain silence in every mute: no clean word, no line of a long one
   (`pass2.mutes_are_said`). The lines behind a silent black screen are said all the same.
 - **Each row also keeps** `times` (of its words, wordplace.py), `shots`, `sha256` and `who` (a voice's number,
