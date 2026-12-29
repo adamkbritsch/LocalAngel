@@ -1565,7 +1565,8 @@ waiting for.
 - **So is whatever holds much of the machine's own memory** (`procs.KEEP_MIB`, 2026-12-29). The AI's start
   asks for 9.5 GB of the handheld's 15 and was refused twice for 1.4 and 1.7 GB held by steps that stood still.
   The pause stops every child first, then ends the heaviest until the rest hold 200 MiB together: small
-  ones count as a sum, and a pair on one pipe (decoder and x265) goes together. Each is asked again once the
+  ones count as a sum, and a pair on one pipe (decoder and x265) goes together. One that does not answer within
+  a second is killed (`AT_ONCE_SECONDS`). Each is asked again once the
   session is over and loses the one piece it was on: a stretch of the picture, a check, a reading.
   `procs.run_capture` asks again by itself, so a command given to it must be one that can be run twice; a worker
   started by hand says `watchdog(again=True)` and its caller looks at `procs.gave_way`. One nobody asks again

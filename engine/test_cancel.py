@@ -280,6 +280,25 @@ class ProcsTests(unittest.TestCase):
             for stop in stops:
                 stop()
 
+    def test_a_session_does_not_wait_for_one_that_cannot_answer(self):
+        """A worker in the middle of a long sum hears a SIGTERM only when it is done with it. The voice worker
+        had five seconds to, and a session asks for its memory once (2026-12-29)."""
+        deaf = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                                 "print(1, flush=True); time.sleep(30)"], stdout=subprocess.PIPE)
+        stop = procs.watchdog(deaf, None, card=True)
+        try:
+            deaf.stdout.readline()
+            t0 = time.monotonic()
+            procs.freeze()
+            self.assertLess(time.monotonic() - t0, 2.0)
+            self.assertIsNotNone(deaf.poll())
+            self.assertTrue(procs.gave_way(deaf))
+        finally:
+            procs.unfreeze()
+            procs.terminate(deaf)
+            deaf.stdout.close()
+            stop()
+
     def test_small_ones_count_together(self):
         """The session sees the sum: four readers of 120 MB each are half a gigabyte."""
         each = [(n, n) for n in range(4)]

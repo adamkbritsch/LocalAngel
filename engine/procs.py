@@ -58,6 +58,11 @@ GAVE_WAY = "gave the graphics card to a local AI session"
 # command: a minute of film, a check, a reading.
 KEEP_MIB = 200
 
+# How long one that has to go for a session may take to answer. What it had finished is on the disk already, and a
+# Python worker in the middle of a long sum hears nothing until it is done with it: the session then waited out all
+# of GRACE_SECONDS for its memory (2026-12-29).
+AT_ONCE_SECONDS = 1.0
+
 
 def gave_way(p):
     """True when freeze() ended this child to free the graphics card."""
@@ -68,13 +73,13 @@ def _let_go(p):
     return bool(_let_all_go([p]))
 
 
-def _let_all_go(kids, grace=GRACE_SECONDS):
+def _let_all_go(kids, patience=AT_ONCE_SECONDS, grace=GRACE_SECONDS):
     """End them all, asked at the same moment: the session is waiting. How many there were."""
     kids = [k for k in kids if k.poll() is None]
     for k in kids:
         k.gave_way = True
         _ask_to_end(k)
-    until = time.monotonic() + grace
+    until = time.monotonic() + patience
     for k in kids:
         _see_it_end(k, max(0.1, until - time.monotonic()), grace)
     return len(kids)
