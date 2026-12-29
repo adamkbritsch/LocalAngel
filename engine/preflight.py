@@ -515,6 +515,21 @@ def check_sound_fill(on=None, model_dir=None, worker_ok=None):
     return rows
 
 
+def check_voices(model_dir=None):
+    """Is the model that says a line or a clean word in a character's own voice on THIS machine?
+    Its weights are out of git, so a fresh checkout has the manifest and nothing it names.
+
+    A WARNING, never a failure: a line keeps its caption and a mute the film's background. But a
+    film made so has no voice in it and nothing else says why."""
+    import voices
+    cid, d = "render:voices", model_dir or voices.MODEL_DIR
+    ok, why = voices.model_ready(d)
+    if ok:
+        return [_check(cid, True, "said by %s" % voices.identity(d), "", severity="warn")]
+    return [_check(cid, False, "no line and no muted word is said again in a character's voice: %s" % why,
+                   voices.FETCH_HINT, severity="warn")]
+
+
 def run_all(deep=False, network=False):
     checks = []
     checks += check_tools()
@@ -526,6 +541,7 @@ def run_all(deep=False, network=False):
     checks += check_captions()
     checks += check_summaries()
     checks += check_sound_fill()
+    checks += check_voices()
     checks += check_engine_deps()
     checks += check_nas_config()
     checks += check_plex()

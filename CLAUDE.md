@@ -1159,7 +1159,8 @@ is black. And what is said there stays with the story: that comes second, right 
 - **As loud as that person usually is** (`_Voice.loud`, the median of their lines), never as the
   sample is: one of two people in a bed was 6 dB under the other for a sample that was murmured.
 - **The weights are out of git** (`worker/voice/`, pinned by `MODEL.json`, 1.4 GB):
-  `worker/lib/fetch_voice.py`, run with the worker's Python where films are rendered.
+  `worker/lib/fetch_voice.py`, run with the worker's Python where films are rendered. Setup says so where it is
+  missing (`render:voices`), since a film made without it has no voice and nothing fails.
 
 ### A clean word in every mute (engine/cleanword.py, worker/lib/gapword.py)
 

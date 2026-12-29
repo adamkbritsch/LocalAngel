@@ -270,6 +270,46 @@ class FillModelTests(unittest.TestCase):
         self.assertIn("check_sound_fill()", inspect.getsource(preflight.run_all))
 
 
+class VoiceModelTests(unittest.TestCase):
+    """The generated voices' model is out of git as well, and a film made without it has no voice in
+    it at all: nothing fails, so Setup has to say so."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_a_machine_with_only_the_manifest_is_warned_and_told_how_to_fetch_the_rest(self):
+        import test_describe
+        d = test_describe.model_folder(os.path.join(self.tmp, "m"))
+        for name in os.listdir(d):
+            if name != "MODEL.json":
+                os.remove(os.path.join(d, name))
+        for folder in (d, os.path.join(self.tmp, "absent")):
+            row = preflight.check_voices(model_dir=folder)[0]
+            self.assertEqual((row["id"], row["ok"], row["severity"]), ("render:voices", False, "warn"))
+            self.assertIn("no line and no muted word is said again", row["detail"])
+            self.assertIn("fetch_voice.py", row["fix"])
+            self.assertEqual(preflight.summarize([row]), (True, 0, 1), "a warning, never a failed setup")
+
+    def test_a_machine_with_the_model_names_it(self):
+        import test_describe
+        row = preflight.check_voices(model_dir=test_describe.model_folder(os.path.join(self.tmp, "m")))[0]
+        self.assertTrue(row["ok"])
+        self.assertIn("Test-VL-1B@abcdef012345", row["detail"])
+
+    def test_setup_asks(self):
+        from unittest import mock
+        with mock.patch.object(preflight, "check_voices", return_value=[{"id": "render:voices"}]) as asked, \
+                mock.patch.multiple(preflight, **{n: mock.DEFAULT for n in dir(preflight)
+                                                  if n.startswith("check_") and n != "check_voices"}) as rest:
+            for m in rest.values():
+                m.return_value = []
+            self.assertEqual(preflight.run_all(), [{"id": "render:voices"}])
+        asked.assert_called_once_with()
+
+
 class SummaryModelTests(unittest.TestCase):
     """The AI summaries' model is out of git, so Setup says when a machine does not have it:
     as a warning, and only while the summaries are switched on."""
