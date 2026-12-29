@@ -222,6 +222,10 @@ class WordsTests(unittest.TestCase):
         self.assertEqual((got["t"], got["u"]), ("Drive (2011), Theatrical", "Up"))
         self.assertEqual(got["s"], "S.W.A.T", "its extension went with the tags")
 
+    def test_a_name_is_found_however_it_is_typed(self):
+        got = run("""out.t = ["Les Mis\\u00e9rables (2012)", " MISERABLES", "Ocean\\u2019s Eleven", null].map(words.typed);""")
+        self.assertEqual(got["t"], ["les miserables (2012)", "miserables", "ocean's eleven", ""])
+
 
 class LevelsTests(unittest.TestCase):
     def test_the_page_says_each_level_there_is(self):

@@ -3,7 +3,7 @@
 
 import { h, icon, toggle, choice, button, spinner } from "./dom.js";
 import { store, draw, settings, save, press, addFilm, browse, check, since, visionaryHere, visionaryPaused, isRunning, auto } from "./store.js";
-import { filmKey, shortTitle, duration, size, plural, timeOfDay, LEVELS, LEVEL_SAYS } from "./words.js";
+import { filmKey, shortTitle, duration, size, plural, timeOfDay, typed, LEVELS, LEVEL_SAYS } from "./words.js";
 import { go } from "./places.js";
 import { outOfDate } from "./titles.js";
 
@@ -116,7 +116,7 @@ async function look(a, path) {
 const parent = (p) => p.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/";
 
 function addPanel(a) {
-  const find = a.find.trim().toLowerCase(), rows = (a.rows || []).filter((r) => (find ? (r.name || "").toLowerCase().includes(find) : !r.mild));
+  const find = typed(a.find), rows = (a.rows || []).filter((r) => (find ? typed(r.name).includes(find) : !r.mild));
   const kindOf = (v) => { const tv = v === "tv"; if (tv === a.tv) return; a.tv = tv; a.rows = null; look(a, tv ? "" : ROOT); };
   const take = async (r) => {
     if (r.dir) return look(a, r.path);

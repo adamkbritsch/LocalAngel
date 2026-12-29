@@ -54,6 +54,9 @@ export const starred = (s) => s.replace(SWEAR, (_all, god, w) => (god || "") + w
 /// A filtered file's name lists its custom filters in its tag. The film's own title stays its own.
 export const starredTag = (name) => name.replace(/\{edition-[^}]*\}/, starred);
 
+/// As a name is typed to find it: "miserables" finds "Les Misérables", and curly apostrophes are straight ones.
+export const typed = (s) => (s || "").normalize("NFD").replace(/\p{M}/gu, "").replace(/[\u2018\u2019]/g, "'").toLowerCase().trim();
+
 // ---- films ----
 
 export const filmKey = (f) => f.remote_path || f.fingerprint || f.source_name || "";
