@@ -31,6 +31,7 @@ class Kit(object):
     def __init__(self):
         self.filled, self.instead, self.heard_calls, self.listened = [], {}, 0, []
         self.lasts = None                                   # sentences said until a stop
+        self.spells = False                                 # is there an aligner?
 
     def prints(self, sounds):
         return [None if not len(x) or np.abs(x).max() < 1e-4 else np.eye(4)[0] for x in sounds]
@@ -40,6 +41,36 @@ class Kit(object):
 
     def talks(self, x):
         return not self.words_in(np.asarray(x), 16000) == ["now"]          # the film's noise
+
+    vocab = dict((c, i) for i, c in enumerate(["<pad>", "|"] + list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")))
+
+    def letters(self, sounds):
+        """Each word's letters, one after the other from where its tone begins, fifty frames a second."""
+        out = []
+        for x in sounds:
+            x, n = np.pad(np.asarray(x), (240, 560)), len(x) // 320
+            y = np.full((n, len(self.vocab)), -14.0)
+            about = np.stack([x[320 * t:320 * t + 800] for t in range(n)])
+            tones = np.abs(np.fft.rfft(about * np.hanning(800), 4000, axis=1)).argmax(axis=1) * 4.0
+            told = [min(PITCH, key=lambda w: abs(PITCH[w] - f)) if loud >= .003 else ""
+                    for f, loud in zip(tones, np.abs(about[:, 300:500]).max(axis=1))]
+            t = 0
+            while t < n:
+                e = t
+                while e < n and told[e] == told[t]:
+                    e += 1
+                y[t:e, 0] = np.log(.94)
+                text = told[t].upper() if e - t > 2 else ""
+                text = "".join(" " + c if c == text[k - 1:k] else c for k, c in enumerate(text))    # two of one letter
+                step = 2 if e - t > 2 * len(text) else (e - t) / float(max(1, len(text)))
+                for k, c in enumerate(text):
+                    if c != " ":
+                        at = t + int(k * step)
+                        y[at] = -14.0
+                        y[at, self.vocab[c]] = np.log(.94)
+                t = e
+            out.append(y)
+        return out if self.spells else [None] * len(sounds)
 
     @staticmethod
     def words_in(x, rate):
@@ -84,6 +115,7 @@ class Kit(object):
 
 
 class WordsTests(unittest.TestCase):
+    spells = False
     talk = []
     told = None                                     # the mutes the worker is told, if not the film's
     anew = {}
@@ -95,6 +127,7 @@ class WordsTests(unittest.TestCase):
         self.say(10.0, "put out the fucking cigarette im eating")
         self.never = [[11.5, 12.0]]
         self.kit = Kit()
+        self.kit.spells = self.spells
         self.asked = [{"id": "w0001", "a": 9.8, "b": 13.8, "line": LINE, "gaps": [self.gap("w0001a", 11.5, 12.0, "flipping")]}]
 
     def say(self, at, text):
@@ -574,7 +607,7 @@ class WordsTests(unittest.TestCase):
         with mock.patch.object(rv, "AT_ONCE", 3):           # three takes at most between two saves
             for _ in range(30):
                 self.kit = Kit()
-                self.kit.instead, self.kit.lasts = instead, 3
+                self.kit.spells, self.kit.instead, self.kit.lasts = self.spells, instead, 3
                 try:
                     got = self.run_it()
                 except Stopped:
@@ -611,6 +644,118 @@ class WordsTests(unittest.TestCase):
         said = []
         self.run_it(on_progress=lambda n, t: said.append((n, t)))
         self.assertEqual((said[0], said[-1]), ((0, 1), (1, 1)))
+
+
+class LetterTests(WordsTests):
+    """The same with an aligner that tells the letters, and what only that can do."""
+    spells = True
+
+    def listener(self, **says):
+        """A listener who writes down what he likes: `says` of "put_out_the" for that piece."""
+        real = self.kit.hear
+        says = dict((k.replace("_", " "), v) for k, v in says.items())
+        self.kit.hear = lambda sounds: [says.get(t, t) for t in real(sounds)]
+
+    def test_what_a_listener_made_up_is_not_given_to_the_voice(self):
+        """Drive, 0:04:58: a question word nobody says stood in the first pass, a second too early, and came out of the
+        mute instead of the subtitle's."""
+        self.film[int(11.0 * FILM):int(11.5 * FILM)] = 0
+        self.never = [[11.0, 12.0]]
+        self.asked[0]["gaps"] = [self.gap("w0001a", 11.0, 12.0, "flipping")]
+        self.asked[0]["heard"] = [["Put", 10.0, 10.3], ["out", 10.3, 10.6], ["now", 10.6, 10.8], ["we", 10.8, 10.95]]
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["said"]), (True, "the flipping"))
+        self.assertEqual(self.kit.filled[0][2], LINE)
+
+    def test_what_the_film_says_beside_a_mute_is_not_said_again(self):
+        """Pulp Fiction, 0:34:16: the film says it, a listener makes something else of it."""
+        self.listener(put_out_the="Thank you.")
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["said"]), (True, "flipping"))
+        self.assertEqual(self.kit.filled[0][2], LINE)
+
+    def test_a_word_the_listener_only_expects_is_no_word(self):
+        """He writes down the "the" that should be there; its letters are not."""
+        self.never = [[11.0, 12.0]]
+        self.asked[0]["gaps"] = [self.gap("w0001a", 11.0, 12.0, "flipping")]
+        self.kit.instead["the"] = "now"
+        self.listener(put_out_now_flipping_cigarette_im_eating="put out the flipping cigarette im eating",
+                      now_flipping="the flipping")
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["said"], got["info"]["round"]), (True, "flipping", 3))
+        self.assertTrue(min(got["info"]["letters"]) > rv.CLEAR, got["info"])
+
+    def test_a_word_that_is_barely_to_be_heard_is_said_again_and_the_clearest_is_kept(self):
+        real = self.kit.letters
+
+        def mumbled(takes):
+            """The first `takes` said are mumbled."""
+            def letters(sounds):
+                out = real(sounds)
+                for y in out if 1 <= len(self.kit.filled) <= takes else []:
+                    y[:, 1:] -= 3
+                    y[:, 0] = np.log(.94)
+                return out
+            return letters
+        self.kit.letters = mumbled(1)
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["round"], got["info"]["letters"]), (True, 1, [0.0]))
+        self.setUp()
+        real = self.kit.letters                                          # and if there is no clearer one, that one
+        self.kit.letters = mumbled(9)
+        got, = self.run_it()
+        self.assertEqual((got["ok"], len(self.kit.filled)), (True, 3))
+        self.assertTrue(rv.CLEAR < got["info"]["letters"][0] < rv.WELL, got["info"])
+
+    def test_a_clean_word_whose_letters_are_not_there_is_none(self):
+        self.kit.instead["flipping"] = "shrimp"
+        self.listener(put_out_the_shrimp_cigarette_im_eating=LINE, shrimp="flipping")
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["why"]), (False, rv.UNCLEAR))
+
+    def test_a_take_is_not_refused_for_the_films_own_words_beside_it(self):
+        """What the subtitle leaves out is told to the model when its letters are there: no word is too many then."""
+        self.asked[0]["line"] = "Put out the flipping."
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["heard"], "alone" in got["info"]), (True, "flipping", False))
+        self.assertEqual(self.kit.filled[0][2], "Put out the flipping. cigarette im eating")
+
+    def test_an_oh_beside_the_mute_is_told_to_the_model(self):
+        """Not one that has no letters, whoever heard it."""
+        self.listener(put_out_the="put out the oh")
+        self.asked[0]["heard"] = self.HEARD[:3] + [["Oh,", 11.3, 11.48]] + self.HEARD[3:]
+        self.run_it()
+        self.assertEqual(self.kit.filled[0][2], LINE)
+
+    def test_what_the_subtitles_have_a_line_for_is_no_noise(self):
+        """Nor is what has the letters of the line, whatever a listener makes of it; and music has none."""
+        self.kit.talks = lambda x: False
+        self.listener(put_out_the="thank you", cigarette_im_eating="thank you")
+        self.assertEqual(self.run_it()[0]["why"], "")
+        self.setUp()
+        self.kit.talks = lambda x: False
+        self.listener(now="thank you")
+        self.film[:] = 0
+        self.say(10.0, "now now now fucking now now now")
+        self.assertEqual(self.run_it()[0]["why"], rv.NOBODY_NEAR)
+
+    def test_a_letter_at_the_very_edge_of_a_mute_is_the_films(self):
+        """The aligner names a letter where it is sure of it, and that is a frame into the silence as often as not."""
+        b = {"letters": np.arange(100), "ends": [(0, 24000), (36000, 48000)]}
+        self.assertEqual([(int(x[0]), int(x[-1])) for x in (rv._beside(b, 0), rv._beside(b, 1))], [(0, 50), (74, 99)])
+
+    def test_a_noise_has_no_word_of_the_line(self):
+        """Something like a word is found in a hiss as well: what is no talk has none, and the mute says them."""
+        self.film[int(13.0 * FILM):] = 0
+        self.say(13.0, "now now")
+        self.never = [[11.5, 13.0]]
+        self.asked[0]["gaps"] = [self.gap("w0001a", 11.5, 13.0, "flipping")]
+        real, self.kit.talks = rv.byletters.stretch, lambda x: False
+        with mock.patch.object(rv.byletters, "stretch", lambda part, words, vocab, since=True, to=True: (0, len(words))
+                               if since and words[:1] == ["cigarette,"] else real(part, words, vocab, since, to)), \
+                mock.patch.object(rv, "WELL", -.5):
+            got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["said"]), (True, "flipping cigarette, I'm eating."))
 
 
 if __name__ == "__main__":

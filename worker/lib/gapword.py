@@ -101,13 +101,43 @@ def _reach(line, heard):
     return best[1:] if best[0] >= spelling.ALIKE else (min(len(line), len(heard)), len(heard))
 
 
-def lay(line, words, heard):
+def sides(line, words):
+    """PURE. [[token], ...]: the words of the line before, between and after its clean `words`, or None when it does
+    not have them. Which of them the film still says is asked by their letters (byletters.stretch)."""
+    line = _tokens(line)
+    places = _places(line, words)
+    if places is None:
+        return None
+    return [line[p:q] for p, q in zip([0] + [b for _a, b in places], [a for a, _b in places] + [len(line)])]
+
+
+def _told(line, at, heard, of, first, last):
+    """PURE. What is said beside a mute: the line's own words `line`[at[0]:at[1]], and what is heard between two
+    neighbours of them, or before (`first`) or after (`last`) them all, where the line has none. `heard` is
+    [(number, token)], `of` the token of the line that a heard one is."""
+    lo, hi = at
+    known = [(k, of[j]) for k, (j, _t) in enumerate(heard) if j in of and lo <= of[j] < hi]
+    if lo == hi:
+        return [t for j, t in heard if j not in of]
+    more = {}
+    for (u, p), (v, q) in zip(known, known[1:]):
+        if q == p + 1:
+            more[q] = [t for _j, t in heard[u + 1:v]]
+    if known and first:
+        more[lo] = [t for _j, t in heard[:max(0, known[0][0] - (known[0][1] - lo))]]
+    if known and last:
+        more[hi] = [t for _j, t in heard[known[-1][0] + hi - known[-1][1]:]]
+    return [t for i in range(lo, hi + 1) for t in more.get(i, []) + line[i:min(i + 1, hi)]]
+
+
+def lay(line, words, heard, reach=None):
     """PURE. ([text, word, text, word, ..., text], [Own of each mute]): the sentence as it is to be
     said, by what is heard of it and what is not. `line` is its subtitle in this edition's words,
     with a line break where somebody else may begin to speak, `words` the clean word of each mute,
     `heard` what is heard before, between and after the mutes (one more than `words`).
     What a mute took of somebody else is not said in it. None for the second when the line does
-    not have the words: nobody knows then who says them."""
+    not have the words: nobody knows then who says them. `reach` is which of the line's words beside each mute
+    (sides) are heard there, by their letters: then only the line says which words they are."""
     turns = [n for n, t in enumerate(str(line or "").split("\n")) for _t in _tokens(t)]
     line = _tokens(line)
     heard = [_tokens(h) for h in heard]
@@ -133,12 +163,25 @@ def lay(line, words, heard):
     text = [[line[of[j]] if j in of else flat[j][1] for j in m] for m in mine]
     muted = set()
     out, told, others = [], 0, []               # the line up to here is in a side of a mute already
+    if reach is not None:
+        ends = list(zip([0] + [b for _a, b in places], [a for a, _b in places] + [len(line)]))
+        at = [(lo + i, lo + j) if j > i else (lo, lo) if not n else (hi, hi)
+              for n, ((lo, hi), (i, j)) in enumerate(zip(ends, reach))]
+        text = [_told(line, at[n], [(j, flat[j][1]) for j in mine[n]], of, not n, n == len(places))
+                for n in range(len(ends))]
     for n, (a, b) in enumerate(places):
         # What is said in the mute: from after the last word heard before it to before the first heard
         # after it. A word heard there as something else is there all the same, and is the line's:
         # beside a mute a listener has half a sentence, and makes up the other half.
         lo = max(told, places[n - 1][1] if n else 0)
         hi = places[n + 1][0] if n + 1 < len(places) else len(line)
+        if reach is not None:
+            first, last = at[n][1], at[n + 1][0]
+            muted |= set(range(first, last))
+            out += [" ".join(text[n]), " ".join(line[i] for i in range(first, last) if turns[i] == turns[a])]
+            others.append(tuple(" ".join(line[i] for i in range(first, last) if side(turns[i], turns[a]))
+                                for side in (operator.lt, operator.gt)))
+            continue
         seen = [k for k, j in enumerate(mine[n]) if j in of]
         known, at = (seen[-1] + 1, of[mine[n][seen[-1]]] + 1) if seen else (0, lo)
         more, m = _reach([_bare(t) for t in line[at:a]], [_bare(flat[j][1]) for j in mine[n][known:]])

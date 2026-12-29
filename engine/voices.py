@@ -71,7 +71,7 @@ import worker
 VOICE_REV = 3
 # Bumped when words are chosen, heard or judged differently: the takes that passed stay, every other line
 # is asked again, once (standing).
-SETTLED = 3
+SETTLED = 4
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/voice")
 FETCH_HINT = "cd ~/discretion/worker/lib && ../.venv/bin/python fetch_voice.py"
@@ -343,6 +343,12 @@ def listener():
     return models.model_path("ced-base") if ok else None
 
 
+def aligner():
+    """The model that knows letters (wordplace.py): it says which words the film still says beside a mute, and
+    whether a take says its own. None without it."""
+    return wordplace.MODEL_DIR if os.path.exists(os.path.join(wordplace.MODEL_DIR, wordplace.WEIGHTS)) else None
+
+
 # --- what came back -----------------------------------------------------------------------
 
 def _slip(text, heard, lx):
@@ -486,13 +492,15 @@ def standing(lines, old, ident, same, dropped=(), sworn=lambda info: True):
     return out
 
 
-def keepable(lines, old, ident, never):
+def keepable(lines, old, ident, never, letters=False):
     """PURE. [(line, its row in `old`)]: the takes of an earlier voices.json that are still the answer.
     The same words from the same moment by the same model, no longer than the room there is now; and
     a sample that touches no word muted since. A clean word is learned from its own sentence, so
     that has to be the same one, mutes and all ("of"); and who says the line of one of two people was asked of
     the very same stretch ("turn"). A line's sample was held against how its speaker sounds there ("theirs"),
-    or it is asked for again: before that, one in four lines of a film had somebody else's voice."""
+    or it is asked for again: before that, one in four lines of a film had somebody else's voice. So is a clean word
+    whose `letters` nobody asked for, where they can be: it may have been asked for with a word that is not in its
+    line."""
     if (old or {}).get("identity") != ident:
         return []
     had = dict((_known_by(r), r) for r in old.get("lines") or [] if r.get("ok"))
@@ -500,7 +508,8 @@ def keepable(lines, old, ident, never):
     for u in lines:
         r = had.get(_known_by(u))
         take = (r or {}).get("take") or {}
-        at = take.get("sample") if r and (r.get("kind") == WORD or "theirs" in take) else None
+        by_these = (not letters or take.get("letters")) if (r or {}).get("kind") == WORD else "theirs" in take
+        at = take.get("sample") if by_these else None
         if at and r.get("turn") == u.get("turn") and u["lo"] <= r["lo"] and r["hi"] <= u["hi"] and (
                 u.get("of") or not _near_a_mute(at[0], at[1], never)):
             out.append((u, r))
@@ -736,7 +745,8 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
              "words": sorted(w for w in lx.index if _mutes(w, lx, level, plan) != _mutes(w, lx, level))}
     own = {"silly": plan_mod.silly(None, level), "wording": level, "words": [],
            "mutes": sorted(describe.words_muted(level))}
-    base = digest(ident, listener(), asked, SETTLED, *([sorted(left_out)] if left_out else []) + (
+    spells = aligner()
+    base = digest(ident, listener(), asked, SETTLED, bool(spells), *([sorted(left_out)] if left_out else []) + (
         [moved] if moved != own else []))
     anew, dropped = turned_down(lines, refused)
     no_more = set(r.get("sha256") for r in refused or [])
@@ -765,7 +775,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
             no = standing(lines, old, ident, old.get("base") == base, dropped,
                           lambda info: _sworn(info, lx, level, hidden(words, silent, lx), plan))
             no.update((i, {"why": YOUNG}) for i in left_out)
-            _start_with([(u, r) for u, r in keepable(lines, old, ident, never)
+            _start_with([(u, r) for u, r in keepable(lines, old, ident, never, bool(spells))
                          if u["id"] not in no and r.get("sha256") not in no_more], sound, key, sound, said, no)
         _drop(path)
         # A round of the last listen that only leaves something out has its answer here already.
@@ -782,7 +792,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
                 return None, dict(info, why="the sound could not be decoded for the voices: %s" % (
                     (r.stderr or "").strip()[-200:] or "ffmpeg failed"))
             _save(spec_path, dict(asked, schema=SCHEMA, key=key, film=film, film_rate=SAMPLE_RATE, rate=RATE,
-                                  model=model_dir, listener=listener(), anew=anew,
+                                  model=model_dir, listener=listener(), aligner=spells, anew=anew,
                                   separator=soundfill.MODEL_DIR if soundfill.model_ready()[0] else None,
                                   whisper=versions.WHISPER_CLI,
                                   whisper_model=models.model_path("whisper-large-v3-turbo"),

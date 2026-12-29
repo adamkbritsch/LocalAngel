@@ -1609,16 +1609,26 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   itself (`run_voice._Film`), since ffmpeg switches one on in steps of 5 ms.
 - **A mute is longer than its word** and takes a bit of its neighbours. `gapword.parts` lays what is
   still heard beside the line, and what is in neither side of the mute is said in it with the clean word.
-  Of a third of a second a listener hears nothing at all, and the line's words there were then taken for
-  muted (Drive, 0:32:24): so each sentence brings what the first pass heard of it outside the mutes
-  (`"heard"`, from the whole film and at the exact times), and it counts wherever it says more.
+- **Which side of the mute a word of the line is on is told by its LETTERS** (`worker/lib/byletters.py`,
+  2026-12-29), as the word aligner scores them, and by no listener: whisper has a language model, writes down
+  what should be there, and makes "Thank you." of a third of a second. A question word that nobody says stood in
+  the first pass a second too early, and came out of a mute in place of the subtitle's; one mute in ten was asked
+  for with a word already said beside it. MEASURED beside mutes of our own on 357 lines of Drive and Pulp Fiction whose
+  words are known: of the words that are all there the letters find 99 in 100 and whisper 88, of those that are
+  mostly there 93 and 70, and of those that are not they claim 6 and whisper 9; the two together are worse than
+  the letters alone. `A_LETTER` is what speaks for a
+  word before any sound does, set so that a word cut in half falls to either side. Between two words that are
+  found the LINE says what is said; what the subtitle leaves out is whisper's, if its letters are there (`_found`).
+  Without the aligner's weights all is as before, by ear: `"heard"`, what the first pass heard outside the mutes.
   Beside a mute the LINE is believed and not the listener, who makes up the other half of a cut word
   ("Granted" for "grand"); the model, told a wrong word or not told a missing one, says that. But nobody
   says more than `RUSHED` letters a second: what does not fit is beside the mute, unheard (`gapword.around`).
   An "Oh," or "Hey," that the worker AND the first pass hear right beside the mute is the film's, though the
   subtitle has none (`gapword.calls`): without it a take that was right had a word too many.
 - **Proven like a line**: whisper hears the whole sentence with the word in its place, and in the mute there
-  must be exactly what was to be said. Refused for a word beside it, the mute is heard ALONE and has to be
+  must be exactly what was to be said. And by letters: every word said in the mute, in the finished sentence. Under
+  `CLEAR` it is refused (one in ten of the actors' own words is that hard to read), under `WELL` other seeds are
+  tried and the surest take is kept. `info["letters"]` has them; a kept word without them is made again, once. Refused for a word beside it, the mute is heard ALONE and has to be
   right by itself (`gapword.alone`): subtitles leave out what the film says next to it. Exactly the next
   person's word at the mute's edge is the film's (`Own.others`); any other word there refuses the take.
 - **What counts as the same word** is `spelling.py`, for lines and words: a name spelled another way and what

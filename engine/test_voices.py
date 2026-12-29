@@ -370,6 +370,9 @@ class EnsureTests(unittest.TestCase):
         ok = mock.patch.object(voices, "model_ready", return_value=(True, ""))
         ok.start()
         self.addCleanup(ok.stop)
+        spells = mock.patch.object(voices, "aligner", return_value=None)
+        self.aligner = spells.start()
+        self.addCleanup(spells.stop)
         hold = mock.patch.object(voices.card, "take", return_value=(voices.card.Hold(), ""))
         hold.start()
         self.addCleanup(hold.stop)
@@ -608,6 +611,23 @@ class EnsureTests(unittest.TestCase):
             with mock.patch.object(voices.soundfill, "model_ready", return_value=ready):
                 self.ensure(rows=[row(1, 24, 72, "Good %s." % want)])
             self.assertEqual(self.asked[-1]["separator"], want)
+
+    def test_the_model_that_knows_letters_is_used_where_it_is(self):
+        """Its answer is another one: a word is chosen and proved by them (worker/lib/byletters.py)."""
+        plain = self.ensure()[0]["key"]
+        self.aligner.return_value = "/models/aligner"
+        self.assertNotEqual(self.ensure()[0]["key"], plain)
+        self.assertEqual([a["aligner"] for a in self.asked], [None, "/models/aligner"][:len(self.asked)])
+
+    def test_a_clean_word_nobody_knows_the_letters_of_is_made_again(self):
+        """One in ten of a film was asked for with a word its listener had made up beside it."""
+        self.words(level="PG")
+        self.aligner.return_value = "/models/aligner"
+        self.learned = {"letters": [-.1]}
+        rec, info = self.words(level="PG")
+        self.assertEqual((len(self.asked), info["kept"], [l["take"]["letters"] for l in rec["lines"]]), (2, False, [[-.1]] * 2))
+        self.words(level="PG", avoid=[(500.0, 510.0)])                          # another question, the same words
+        self.assertEqual(len(self.asked), 2)
 
     def test_each_level_keeps_its_own(self):
         """G, PG and PG-13 say different words (docs/NEW-AUDIO.md)."""

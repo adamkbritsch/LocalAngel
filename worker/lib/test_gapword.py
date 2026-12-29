@@ -127,6 +127,56 @@ class SwallowedTests(unittest.TestCase):
         self.assertEqual(self.said("Well... heck, no.", ["heck,"], ["Well", "no"]), ["Well...", "heck,", "no."])
 
 
+class LetterTests(unittest.TestCase):
+    """The letters say on which side of a mute a word of the line is (byletters.stretch): then the line alone
+    says which word it is. Nothing a listener makes up is given to the voice."""
+
+    def said(self, line, words, heard, reach):
+        return gapword.lay(line, words, heard, reach)[0]
+
+    def test_the_words_beside_each_mute_are_the_lines(self):
+        self.assertEqual(gapword.sides("Come on.\nWhere the fudge is he?", ["fudge"]), [["Come", "on.", "Where", "the"], ["is", "he?"]])
+        self.assertEqual(gapword.sides("Fudge this and fudge that.", ["Fudge", "fudge"]), [[], ["this", "and"], ["that."]])
+        self.assertIsNone(gapword.sides("Something else.", ["fudge"]))
+        self.assertIsNone(gapword.sides("", ["fudge"]))
+
+    def test_a_question_word_is_the_subtitles(self):
+        """Drive, 0:04:58: the first pass had "What the" there, a second too early."""
+        line = "Come on.\nWhere the fudge is he? Come on."
+        self.assertEqual(self.said(line, ["fudge"], ["on. What the", "he? Come on."], [(0, 2), (1, 4)]),
+                         ["Come on.", "Where the fudge is", "he? Come on."])
+        self.assertEqual(self.said(line, ["fudge"], ["on. What the", "he? Come on."], [(0, 4), (1, 4)]),
+                         ["Come on. Where the", "fudge is", "he? Come on."])
+
+    def test_what_the_film_says_itself_is_not_said_again(self):
+        """Pulp Fiction, 0:34:16: a quarter of a second, and a listener made "Thank you." of it."""
+        self.assertEqual(self.said("What the fudge is this house?", ["fudge"], ["Thank you.", "house"], [(0, 2), (2, 3)]),
+                         ["What the", "fudge is this", "house?"])
+
+    def test_what_is_heard_too_much_between_two_words_stays(self):
+        """A subtitle leaves words out; what the line has there is what is said there."""
+        self.assertEqual(self.said("I told him the fudge is gone.", ["fudge"], ["I then told Jim the", "is gone"], [(0, 4), (0, 2)]),
+                         ["I then told him the", "fudge", "is gone."])
+        self.assertEqual(self.said("I told him the fudge is gone.", ["fudge"], ["Yes. I told him the", "is gone now"], [(0, 4), (0, 2)]),
+                         ["Yes. I told him the", "fudge", "is gone. now"])
+
+    def test_nothing_of_the_line_beside_it_is_what_is_heard_there(self):
+        self.assertEqual(self.said("The fudge is gone.", ["fudge"], ["Hello, you.", "is gone"], [(0, 0), (0, 2)]),
+                         ["Hello, you.", "The fudge", "is gone."])
+        self.assertEqual(self.said("The fudge is gone.", ["fudge"], ["Hello. The", "is gone"], [(0, 0), (0, 2)]),
+                         ["Hello.", "The fudge", "is gone."])
+
+    def test_nothing_between_two_mutes_is_said_in_the_first(self):
+        self.assertEqual(self.said("Fudge this and fudge that.", ["Fudge", "fudge"], ["", "", "that"], [(0, 0), (0, 0), (0, 1)]),
+                         ["", "Fudge this and", "", "fudge", "that."])
+        self.assertEqual(self.said("Fudge this and fudge that.", ["Fudge", "fudge"], ["", "and", "that"], [(0, 0), (1, 2), (0, 1)]),
+                         ["", "Fudge this", "and", "fudge", "that."])
+
+    def test_somebody_elses_words_are_theirs(self):
+        said, own = gapword.lay("What did he say?\nFudge you, man.", ["Fudge"], ["What did he", "man"], [(0, 3), (1, 2)])
+        self.assertEqual((said, own[0].others), (["What did he", "Fudge you,", "man."], ("say?", "")))
+
+
 class CallTests(unittest.TestCase):
     """Subtitles leave out an "Oh," or a "Hey,". The film still says it beside the mute, so a take that was
     right had a word too many (Pulp Fiction, 1:14:28: six of six)."""

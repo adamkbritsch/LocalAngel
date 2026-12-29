@@ -55,7 +55,9 @@ import zipfile
 
 import numpy as np
 
+import byletters
 import gapword
+import run_align
 import spelling
 import voiceprint
 
@@ -105,6 +107,11 @@ STRAINED = tuple(range(8, 15)) + tuple(range(16, 27)) + tuple(range(38, 40)) + t
 STRAIN = 0.30
 TALK = 0.30
 
+# How surely the aligner has to find the letters of a word (byletters.scores): CLEAR of one said in a mute, FOUND
+# of one a listener hears beside it. A take less sure than WELL is said again with other seeds, and kept if none of
+# them is surer.
+CLEAR, FOUND, WELL = -4.0, -4.0, -2.0
+
 # --- its sound
 PEAK = 0.89                     # -1 dBFS
 QUIET_DB = -38.0                # against the loudest of it: where a line begins and ends
@@ -116,6 +123,7 @@ LONG = "long"                   # engine/voices.py's: a line of a mute far longe
 NO_SAMPLE = "there is nothing calm enough of that voice to go by"
 NO_ROOM = "it takes longer to say than there is"
 WHOSE = "nobody can tell whose voice it is: all of the line is muted"
+UNCLEAR = "its letters are not all to be heard"
 TOO_LONG = "nobody knows where in it the word is, and it is long"
 NOBODY_NEAR = "nobody is heard beside it to learn the voice from"
 
@@ -652,6 +660,49 @@ def _first_pass(b, n):
     return " ".join(t for t, p, q in b["s"].get("heard") or [] if lo <= (p + q) / 2.0 < hi)
 
 
+def _letters(b, p, q, logp=None):
+    """What the aligner hears of the letters in a stretch of a sentence, [p, q) in samples of the film."""
+    one = run_align.FRAME_S * FILM_RATE
+    return (b["letters"] if logp is None else logp)[max(0, int(round(p / one))):max(0, int(round(q / one)))]
+
+
+def _beside(b, n):
+    """And in the n-th piece of it, with a frame of the mutes at its ends, which are silent: a letter is told where the
+    aligner is sure of it. MEASURED: with it 93 in 100 words of which the most is there are found, without 83."""
+    one = run_align.FRAME_S * FILM_RATE
+    p, q = b["ends"][n]
+    return _letters(b, p - one, q + one)
+
+
+def _found(b, n, text, vocab):
+    """`text`, which is heard in the n-th piece of a sentence, without the words whose letters are not there: a
+    listener writes down what should be said."""
+    part, words = _beside(b, n), gapword._tokens(text)
+    i, j = byletters.stretch(part, words, vocab, since=n > 0, to=n < len(b["gaps"]))
+    return " ".join(w for w, how in zip(words[i:j], byletters.scores(part, words[i:j], vocab)) if how >= FOUND) \
+        if j > i else ""
+
+
+def _is_talk(b, n, vocab):
+    """Is one of the line's own words WELL to be heard in the n-th piece of a sentence? Then it is no noise."""
+    if b["reach"] is None:
+        return False
+    i, j = b["reach"][n]
+    words = gapword.sides(b["s"].get("line"), [g["word"] for g in b["s"]["gaps"]])[n][i:j]
+    return bool(words) and max(byletters.scores(_beside(b, n), words, vocab)) >= WELL
+
+
+def _unclear(b, i, words, logp, vocab):
+    """How surely each of the `words` said in the i-th mute is told by its letters, and whether that is too little."""
+    p, q = b["fill"][i]
+    words = gapword._tokens(words)
+    if logp is None or not words:
+        return None, False
+    pad = int(run_align.FRAME_S * FILM_RATE)
+    how = byletters.scores(_letters(b, p - pad, q + 2 * pad, logp), words, vocab)
+    return [round(h, 2) for h in how], min(how) < CLEAR
+
+
 def _ready(batch, film, kit):
     """What each sentence of `batch` is said in: its sound, what is heard of it beside its mutes, and what
     is to be said in each."""
@@ -667,13 +718,19 @@ def _ready(batch, film, kit):
         b["x"], b["at"], b["heard"], b["fill"] = x, {}, [""] * (len(b["gaps"]) + 1), list(b["gaps"])
         b["others"], b["learned"], b["learned_at"] = [("", "")] * len(b["gaps"]), [], []
         ends = [0] + [t for gap in b["gaps"] for t in gap] + [len(x)]
-        for n in range(len(b["gaps"]) + 1):
-            p, q = ends[2 * n], ends[2 * n + 1]
+        b["ends"] = list(zip(ends[::2], ends[1::2]))
+        for n, (p, q) in enumerate(b["ends"]):
             at = edges(x[p:q], FILM_RATE)
             if at is not None and at[1] - at[0] >= PIECE_S * FILM_RATE \
                     and _envelope(x[p:q], FILM_RATE)[0].max() >= HEARD:
                 b["at"][n] = (p + at[0], p + at[1])
                 pieces.append((b, n, x[p + at[0]:p + at[1]]))
+    for b, logp in zip(batch, kit.letters([resample(b["x"], FILM_RATE, voiceprint.RATE) for b in batch])):
+        b["letters"], lines = logp, gapword.sides(b["s"].get("line"), [g["word"] for g in b["s"]["gaps"]])
+        # Which of the line's words the film still says beside each mute.
+        b["reach"] = None if logp is None or lines is None else [
+            byletters.stretch(_beside(b, n), words, kit.vocab, since=n > 0, to=n < len(b["gaps"]))
+            if n in b["at"] else (0, 0) for n, words in enumerate(lines)]
     sounds = [resample(x, FILM_RATE, voiceprint.RATE) for _b, _n, x in pieces]
     for (b, n, _x), x, text in zip(pieces, sounds, kit.hear(sounds) if pieces else []):
         # A listener makes words of music and of a scream. What the line does not have is looked at,
@@ -682,19 +739,24 @@ def _ready(batch, film, kit):
         b["learned"].append(text)
         b["learned_at"].append([round((int(b["s"]["a"] * FILM_RATE) + t) / float(FILM_RATE), 3) for t in b["at"][n]])
         first = _first_pass(b, n)
+        if b["letters"] is not None:
+            text, first = _found(b, n, text, kit.vocab), _found(b, n, first, kit.vocab)
         if len(spelling.words(first)) > len(spelling.words(text)):
             text = first
-        if first or set(spelling.words(text)) & set(spelling.words(b["s"].get("line"))) or kit.talks(x) \
+        its = _is_talk(b, n, kit.vocab)
+        if first or its or set(spelling.words(text)) & set(spelling.words(b["s"].get("line"))) or kit.talks(x) \
                 or any(_voiced(b, k, n) >= OWN_S for k in range(len(b["s"].get("turns") or []))):
             b["heard"][n] = text
         else:
             del b["at"][n]
+            if b["reach"] is not None:
+                b["reach"][n] = (0, 0)
     for b in batch:
         words = [g["word"] for g in b["s"]["gaps"]]
         if sum(q - p for p, q in b["at"].values()) < BESIDE_S * FILM_RATE:
             b["all"] = NOBODY_NEAR
             continue
-        b["said"], own = gapword.lay(b["s"].get("line"), words, b["heard"])
+        b["said"], own = gapword.lay(b["s"].get("line"), words, b["heard"], b["reach"])
         b["said"] = gapword.calls(b["said"], b["heard"], [_first_pass(b, n) for n in range(len(b["heard"]))])
         if any(len("".join(spelling.words(w))) > RUSHED * (q - p) / FILM_RATE
                for w, (p, q) in zip(words, b["gaps"])):
@@ -755,19 +817,24 @@ def _fill(batch, turn, kit):
     if not takes:
         return
     good, again = [], []
-    for (b, seed, cuts, _w), text in zip(takes, kit.hear([w for _b, _n, _c, w in takes])):
-        _hear(b, seed, turn, cuts, text, good, again)
+    wholes = [w for _b, _n, _c, w in takes]
+    for (b, seed, cuts, _w), text, logp in zip(takes, kit.hear(wholes), kit.letters(wholes)):
+        _hear(b, seed, turn, cuts, text, logp, good, again, kit.vocab)
     # What the subtitles leave out beside a mute, or a listener makes of it, is no fault of the
     # word's: the mute alone is heard before it is refused, and has to be right by itself.
     have = set((id(q[0]), q[1]) for q in good)
     again = [q for q in again if q[1] not in q[0]["best"] and (id(q[0]), q[1]) not in have]
-    for (b, i, y, info), text in zip(again, kit.hear([
+    for (b, i, y, info, logp), text in zip(again, kit.hear([
             resample(q[2], RATE, voiceprint.RATE) for q in again]) if again else []):
         if not gapword.alone(b["said"], 2 * i + 1, b["s"]["gaps"][i]["word"], text, info["sentence"]):
             info = dict(info, heard=text, alone=True)
             if spelling.differences(spelling.words(info["said"]), spelling.words(text)):
                 info["said"] = text.strip()             # the film says the rest
-            good.append((b, i, y, info))
+            info["letters"], bad = _unclear(b, i, info["said"], logp, kit.vocab)
+            if bad:
+                b["why"][i] = UNCLEAR
+            else:
+                good.append((b, i, y, info))
     _likest(good, kit)
 
 
@@ -788,7 +855,8 @@ def _in_its_mute(y, b, i):
 
 def _likest(good, kit):
     """Keep the likest of the takes that say their words, [(b, mute, sound, info)]: like who speaks
-    round the mute. It ranks and never refuses: half a second has little of a voice in it."""
+    round the mute. It ranks and never refuses: half a second has little of a voice in it. One that is not WELL to
+    be heard comes after all that are, the surest first."""
     for b in {id(q[0]): q[0] for q in good}.values():
         if "print" not in b:
             beside = [b["x"][p:q] for p, q in b["at"].values()]
@@ -799,8 +867,10 @@ def _likest(good, kit):
         sounds.append(resample(y[p:q], RATE, voiceprint.RATE))
     for (b, i, y, info), v in zip(good, kit.prints(sounds) if good else []):
         like = float(b["print"] @ v) if v is not None and b["print"] is not None else 0.0
-        if i not in b["best"] or like > b["best"][i][1]:
-            b["best"][i], b["info"][i] = (y, like), dict(info, like=round(like, 3))
+        worst = min(info["letters"] or [0.0])
+        rank = like + worst if worst < WELL else like
+        if i not in b["best"] or rank > b["best"][i][1]:
+            b["best"][i], b["info"][i] = (y, rank), dict(info, like=round(like, 3))
 
 
 def _voiced(b, turn, piece=None):
@@ -820,9 +890,10 @@ def _voiced(b, turn, piece=None):
     return out
 
 
-def _hear(b, seed, turn, cuts, text, good, again):
+def _hear(b, seed, turn, cuts, text, logp, good, again, vocab):
     """Which mutes of a sentence this take of it is good for: [(b, mute, sound, info)] goes to
-    `good`, or to `again` when the mute is to be heard alone first."""
+    `good`, or with its letters `logp` to `again` when the mute is to be heard alone first. A listener has a language
+    model and hears what should be there, so every word said in the mute has to be told by its letters too."""
     lo = int(b["s"]["a"] * FILM_RATE)
     ends = list(b["at"].values()) + b["gaps"]
     for i, y in enumerate(cuts):
@@ -833,10 +904,11 @@ def _hear(b, seed, turn, cuts, text, good, again):
                 "seed": seed, "round": turn, "sample": [b["s"]["a"], b["s"]["b"]], "learned": b["learned"],
                 "learned_at": b["learned_at"],
                 "around": [2 * (lo + min(p for p, _q in ends)), 2 * (lo + max(q for _p, q in ends))]}
-        if why or edges(y, RATE) is None:
-            if edges(y, RATE) is not None:
-                again.append((b, i, y, info))
-            b["why"][i] = why or "no words are heard in it"
+        info["letters"], bad = _unclear(b, i, info["said"], logp, vocab)
+        if why or bad or edges(y, RATE) is None:
+            if why and edges(y, RATE) is not None:
+                again.append((b, i, y, info, logp))
+            b["why"][i] = why or (UNCLEAR if bad else "no words are heard in it")
             if i not in b["best"]:
                 b["info"][i]["tried"].append(text)
         else:
@@ -872,6 +944,10 @@ class Kit(object):
         if device == "cuda":
             import torch
             self.card = torch.cuda.get_device_name(0)
+        self.aligner, self.vocab = None, {}
+        if spec.get("aligner"):
+            self.aligner = run_align.Model(spec["aligner"], device)
+            self.vocab = self.aligner.vocab
         if spec.get("listener"):
             import audio_events
             self.session = audio_events.make_session(spec["listener"])
@@ -893,6 +969,12 @@ class Kit(object):
     def talks(self, x):
         """Is it somebody talking? (AudioSet's first class is speech.)"""
         return self.session is None or float(self.tag(x)[0]) >= TALK
+
+    def letters(self, sounds):
+        """What the aligner hears of the letters in each ([frames, letters]), None in all without one."""
+        if self.aligner is None:
+            return [None] * len(sounds)
+        return [self.aligner.scores(np.asarray(x, dtype=np.float32)) for x in sounds]
 
     def lift(self, x):
         if self.separator is None:
