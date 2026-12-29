@@ -162,6 +162,59 @@ class ShotTests(unittest.TestCase):
         self.assertTrue(np.array_equal(again, self.new))
 
 
+class ToldTests(unittest.TestCase):
+    """The list tells of a shot (`gun`). FOUND in Pulp Fiction, 2026-12-29: at two of nine such places the listener
+    named none, so nothing stood for it, and one at the very end of a black screen was never listened to."""
+
+    def told(self, film, tag=hear, scene=SCENE, **kw):
+        new, _holes, info = softscene.make(film.x, SR, NAMES, scene, film.parts, tag, soft_sounds(), **kw)
+        return new, [(round(e["at"] / SR, 1), e["name"], e["now"]) for e in info["events"]]
+
+    def deaf(self, mono, rate):
+        return hear(mono, rate) * np.where(np.arange(527) == SHOT, 0.0, 1.0)
+
+    def bang(self, new, at):
+        return strength(new[2], 5000, int(at * SR), int((at + 0.2) * SR))
+
+    def test_a_shot_in_the_last_moment_of_a_scene_is_heard(self):
+        f = Film(shots=[15.1])
+        new, events = self.told(f, scene=(3 * SR, int(15.4 * SR)))
+        self.assertEqual(events, [(15.1, "shot", "softer")])
+        self.assertLess(self.bang(new, 15.1), 0.0008)
+
+    def test_the_loudest_jump_is_the_shot_the_list_tells_of(self):
+        f = Film(shots=[6.0], doors=[11.0])
+        new, events = self.told(f, self.deaf, gun=True)
+        self.assertEqual(events, [(6.0, "shot", "softer")])
+        self.assertLess(self.bang(new, 6.0), 0.0008)
+        self.assertEqual(self.told(f, self.deaf)[1], [], "nobody tells of one")
+        self.assertEqual(self.told(f, self.deaf, gun=True, instead=[(9 * SR, 13 * SR, "thud")])[1], [(11.0, "shot", "other")], "it is where the list says")
+
+    def test_a_quiet_one_counts_when_it_is_told_of(self):
+        """Pulp Fiction, 1:23:00: the splitter left most of it with the voices, and no blow is that quiet."""
+        f = Film(shots=[6.0])
+        f.effects[2, 6 * SR:int(6.5 * SR)] *= 0.065
+        f.x = f.music + f.speech + f.effects
+        self.assertEqual(self.told(f, self.deaf)[1], [])
+        self.assertEqual(self.told(f, self.deaf, gun=True)[1], [(6.0, "shot", "softer")])
+
+    def test_what_the_listener_takes_for_a_blow_is_the_shot_then(self):
+        def dull(mono, rate):
+            m = hear(mono, rate)
+            m[:, THUMP], m[:, SHOT] = m[:, SHOT], 0.0
+            return m
+        self.assertEqual(self.told(Film(shots=[6.0]), dull)[1], [(6.0, "thud", "softer")])
+        self.assertEqual(self.told(Film(shots=[6.0]), dull, gun=True)[1], [(6.0, "shot", "softer")])
+
+    def test_one_that_is_heard_is_enough(self):
+        self.assertEqual(self.told(Film(shots=[6.0], doors=[11.0], ), gun=True)[1], [(6.0, "shot", "softer")])
+
+    def test_where_nothing_jumps_it_is_named_as_lost(self):
+        new, events = self.told(Film(), gun=True)
+        self.assertEqual([e[1:] for e in events], [("shot", "lost")])
+        self.assertTrue(np.array_equal(new[:, SCENE[0]:SCENE[1]], Film().x[:, SCENE[0]:SCENE[1]]))
+
+
 class RoomTests(unittest.TestCase):
     """FOUND in Pulp Fiction at G, 1:52:45: 1.5 s after a soft shot in which every speaker but the centre was dead.
     The splitter gives the room to whichever part it likes, or to none, and it went with the shot."""
@@ -449,6 +502,32 @@ class NoShotTests(unittest.TestCase):
             self.assertLess(self.bang(new, at), 0.0008)
             self.assertLess(db(new[2, int(at * SR):int((at + 0.3) * SR)]), -45)
         self.assertEqual([e[0] for e in self.told(Film(shots=[5.0, 11.0]))[1]], [5.0, 11.0])
+
+    def test_it_lands_where_the_loudest_of_them_was(self):
+        """FOUND in Drive, 1:01:15: something small went off a second before the blast, and the thud landed there."""
+        f = Film(shots=[6.0, 7.5, 8.2])
+        for at in (6.0, 8.2):
+            f.effects[2, int(at * SR):int((at + 0.5) * SR)] *= 0.3
+        f.x = f.music + f.speech + f.effects
+        self.assertEqual(self.told(f)[1], [(7.5, "shot", "other", "thud")])
+
+    def test_what_may_be_a_shot_is_none_here(self):
+        """The listener names one at 0.08: nothing at the other levels, too much where none may be heard."""
+        faint = lambda mono, rate: hear(mono, rate) * np.where(np.arange(527) == SHOT, 0.13, 1.0)
+        f = Film(shots=[6.0])
+        self.assertLess(self.bang(self.told(f, tag=faint)[0], 6.0), 0.0008)
+        self.assertGreater(self.bang(made(f, tag=faint)[0], 6.0), 0.02)
+
+    def test_talk_does_not_go_for_what_may_be_a_shot(self):
+        """MEASURED: 3 s of two men talking in a car (0.06 to 0.10) went with it."""
+        def car(mono, rate):
+            m = hear(mono, rate)
+            m[:, SHOT] = np.where(m[:, SPEECH] > 0.5, 0.08, 0.0)
+            return m
+        f = Film(talk=[(6, 9)])
+        new, holes, info = made(f, tag=car, instead=[])
+        self.assertEqual((holes, info["unheard"]), ([], []))
+        self.assertAlmostEqual(strength(new[2], 700, 7 * SR, 8 * SR), 0.05, delta=0.004)
 
     def test_a_take_that_sounds_like_a_shot_is_not_used(self):
         """The listener hears each where it lands; another take, then something that drops, then nothing."""

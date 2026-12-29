@@ -251,7 +251,7 @@ def mild_violence(moment, rating=None):
 # What VidAngel's people write where something goes off. READ on 46 films' lists: a gun that is only
 # named is mostly one that somebody is hit with, and a shot is a gun's unless an arrow or a bow is named.
 _GOES_OFF = re.compile(r"\b(?:\w*gun ?(?:fire|fights?|shots?(?! wounds?))|gun(?:s|ned) (?:\w+ ){0,3}down|shoot\w*|"
-                       r"(?<!gun )shots?|firefights?|explo\w+|bombs?|blow(?:s|n) up|detonat\w*|artillery|"
+                       r"(?<!gun )shots?|firefights?|explo(?:d|si)\w*|bombs?|blow(?:s|n) up|detonat\w*|artillery|"
                        r"opens? fire|fir(?:e|es|ed|ing) (?:\w+ ){0,4}(?:\w*guns?|rifles?|pistols?|revolvers?|weapons?|"
                        r"rockets?|cannons?|rounds?|bullets?|missiles?))\b", re.I)
 _ARROW = re.compile(r"\b(?:arrows?|(?:cross)?bows?|darts?|taser)\b", re.I)

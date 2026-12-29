@@ -1398,7 +1398,11 @@ what is worth keeping of the voices and the background is picked out, everything
   only where the listener is sure of one (`GUN_SURE` 0.35, `GLASS_SURE`), else it is a thud: Drive's
   lift, a beating with no gun in it, reads Gunshot 0.27, and so does a real shot in Pulp Fiction. What
   VidAngel's people wrote of the scene settles it (`dialogue.gun_told`, the spec's `gun`): something
-  must go off in a sentence, a gun somebody is hit with, a wound, an arrow and a drug are none. Blows closer than `SOFT_APART_S` are one,
+  must go off in a sentence, a gun somebody is hit with, a wound, an arrow and a drug are none. Where they
+  tell of one and the listener names none, the loudest jump of that stretch is it (2026-12-29: two of nine in
+  Pulp Fiction, one of them so loud and long that the listener called it music); with no jump at all it is
+  "lost" in the story. The listener's last window ends where the scene does (`scenebed.to_end`): a shot in the
+  last half second of a black screen was heard by nobody, and played. Blows closer than `SOFT_APART_S` are one,
   so a beating is a few soft blows, not thirty. A blow taken out never comes back under another name
   (a man thrown at a wall is a knock and a door to the listener). Wordless screams go. A
   shouted line is turned down and named in the worker's answer. Then what is left of the film is
@@ -1411,8 +1415,9 @@ what is worth keeping of the voices and the background is picked out, everything
   `engine/shotsound.py` reads off VidAngel's sentence what happened: somebody drops, a door, glass, a car, people
   run. READ on 4,220 lists: 27,140 entries tell of a shot or an explosion, 97 % of them of somebody who is hit. The
   names go with each row of `remade_scenes` to the worker (`instead` in the spec). There a burst (`BURST_S`) has one
-  sound, at its first shot, and the rest of it is the room: several shots are not several bodies. Each is listened to
-  where it lands, take by take, and one in which anything of `NEVER` is heard is not used (`softscene.stand_in`).
+  sound, at the first shot as loud as its loudest, and the rest of it is the room: several shots are not several bodies.
+  Each is listened to where it lands, take by take, and one in which anything of `NEVER` is heard is not used
+  (`softscene.stand_in`). What may be a shot at 0.06 is one there (`MAY_BE_HEARD`; 0.10 elsewhere).
   Blows, cries and glass are as at every level. MEASURED on eight split scenes: 43 windows with something violent in
   them, 0 after; with soft shots 13 and 7 on the four with a gun in them. In `soundfill.story` such a shot is
   `"now": "other"`, `"as"` the sound.

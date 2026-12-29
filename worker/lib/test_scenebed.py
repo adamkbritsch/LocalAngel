@@ -107,9 +107,10 @@ class PureTests(unittest.TestCase):
     def test_the_listener_begins_anew_four_times_a_second(self):
         def tag(mono, rate):                                  # each window says where it begins
             return np.array([[mono[int(k * rate)]] for k in range(max(1, int(len(mono) / rate) - 1))])
-        for seconds, windows in ((10.0, 33), (3.1, 5), (2.3, 2), (2.0, 1), (0.5, 1)):
+        for seconds, windows, last in ((10.0, 33, []), (3.1, 5, [1.1]), (2.4, 2, [0.4]), (2.27, 2, []), (2.0, 1, []), (0.5, 1, [])):
             begins = scenebed.attend(tag, np.arange(int(seconds * 1000)) / 1000.0, 1000)[:, 0]
-            self.assertTrue(np.allclose(begins, 0.25 * np.arange(windows)), (seconds, begins))
+            want = list(0.25 * np.arange(windows)) + last         # and one that ends where the sound does
+            self.assertTrue(len(begins) == len(want) and np.allclose(begins, want), (seconds, begins))
 
 
 class BedTests(unittest.TestCase):

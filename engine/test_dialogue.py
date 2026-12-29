@@ -243,7 +243,8 @@ class GunTests(unittest.TestCase):
     def test_a_gun_that_is_not_fired_makes_no_shot(self):
         """READ: 28 of 625 such sentences name a gun and no shot, most of them because it is hit with."""
         for said in ("A guard is hit in the face with a gun.", "Somebody points a rifle at a guard.",
-                     "A bullet wound is seen.", "A gunshot wound is cleaned.", "A guard uses a stun gun."):
+                     "A bullet wound is seen.", "A gunshot wound is cleaned.", "A guard uses a stun gun.",
+                     "A guard explores a cave.", "Somebody exploits a guard.", "The exploitation of guards is shown."):
             self.assertFalse(self.told(said), said)
 
     def test_a_shot_in_a_glass_or_an_arm_is_none(self):

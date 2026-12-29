@@ -48,6 +48,7 @@ WINDOW_S, HOP_S = 2.0, 1.0            # audio_events' own, the shortest whose sc
 # MEASURED on 82 s of Pulp Fiction, made with windows on whole seconds and heard on those: nobody left;
 # heard from other beginnings: whispering at 0.32 and talk at 0.29.
 STARTS = 4
+UNHEARD_S = 0.05                      # and less of its end than this is left out
 LISTEN_RATE = 16000
 
 # Speech, a man's, a woman's, a child's, Conversation, Narration: with this much of it left in a
@@ -152,13 +153,23 @@ def for_listening(mono, rate):
 
 def attend(tag, mono, rate):
     """[windows, 527], one every HOP_S / STARTS from the start of `mono`: `tag`'s answers from STARTS
-    beginnings, in order."""
+    beginnings, in order, and the end of it (to_end)."""
     parts = [np.asarray(tag(mono, rate))]
     for k in range(1, STARTS):
         rest = mono[int(k * HOP_S * rate / STARTS):]
         if len(rest) >= WINDOW_S * rate:
             parts.append(np.asarray(tag(rest, rate)))
-    return np.stack([parts[k][w] for w, k in sorted((w, k) for k, p in enumerate(parts) for w in range(len(p)))])
+    return to_end(tag, mono, rate, np.stack([parts[k][w] for w, k in sorted((w, k) for k, p in enumerate(parts) for w in range(len(p)))]),
+                  HOP_S / STARTS)
+
+
+def to_end(tag, mono, rate, m, hop=HOP_S):
+    """`m`, the listener's windows of `mono`, `hop` seconds apart, and after them one that ends where `mono` does, when
+    the last of them does not (UNHEARD_S). FOUND 2026-12-29: a shot in the last half second of a black screen was heard by
+    nobody and played on. Its place in the order says a little later than it begins; the last window speaks to the end."""
+    if len(mono) - ((len(m) - 1) * hop + WINDOW_S) * rate < UNHEARD_S * rate:
+        return m
+    return np.concatenate((m, np.asarray(tag(mono[-int(WINDOW_S * rate):], rate))[:1]))
 
 
 def body_spans(matrix, rate, n, heard=HEARD, body=BODY, hop=HOP_S):
