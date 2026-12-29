@@ -400,7 +400,7 @@ class EnsureTests(unittest.TestCase):
         self.ensure()
         self.assertNotIn("-copyts", self.decoded[-1])
         with mock.patch.dict(self.STREAM, clock="CLOCK"):
-            self.ensure(rows=self.rows[:1])
+            self.ensure(rows=[row(1, 24, 72, "Good night.")])
         self.assertIn("-copyts", self.decoded[-1])
         self.assertTrue(self.decoded[-1][self.decoded[-1].index("-af") + 1].startswith("CLOCK,"))
 
@@ -444,8 +444,9 @@ class EnsureTests(unittest.TestCase):
             self.ensure(rows=self.rows[:1])                    # one of them, by another model
         self.assertEqual(self.began[-1], [])
         self.ensure()
-        self.ensure(rows=self.rows[:1])                        # and by the same one it is kept
-        self.assertEqual(self.began[-1], ["Good evening."])
+        asked = len(self.asked)
+        self.assertEqual(self.ensure(rows=self.rows[:1])[1]["spoken"], 1)
+        self.assertEqual(len(self.asked), asked)               # and by the same one it is kept, and nobody asked
 
     def test_a_take_whose_sample_touches_a_word_muted_since_is_made_again(self):
         """Nothing from the time of a swear word is ever used."""
@@ -491,9 +492,80 @@ class EnsureTests(unittest.TestCase):
         """Its sentence lies round a mute, its own: that is no reason to make it again."""
         first = self._sounds(self.words()[0])
         rec, _info = self.words(level=None, avoid=[(500.0, 510.0)])          # another question
-        self.assertEqual((self.began[-1], self._sounds(rec)), (["w0001.1", "w0001.2"], first))
+        self.assertEqual((len(self.asked), self._sounds(rec)), (1, first))
         self.words(dict(SENTENCE, of="abd"))
         self.assertEqual(self.began[-1], [])
+
+    # The last listen (lastlisten.judge): a made voice that sounds like a listed word in the finished sound.
+    @staticmethod
+    def refusal(rec, text, drop=False):
+        l, = [l for l in rec["lines"] if l["text"] == text]
+        return {"sha256": l["sha256"], "text": text, "lo": l["lo"], "heard": "a swear word", "drop": drop}
+
+    def test_a_refused_take_is_made_anew_and_the_others_stay(self):
+        first = self.ensure()[0]
+        no = [self.refusal(first, "Is it?")]
+        rec, info = self.ensure(refused=no)
+        self.assertEqual((self.began[-1], info["spoken"]), (["Good evening."], 2))
+        self.assertEqual(self.asked[-1]["anew"], {first["lines"][1]["id"]: 1})        # with other seeds
+        had, now = self._sounds(first), self._sounds(rec)
+        self.assertEqual(now["Good evening."], had["Good evening."])
+        self.assertNotEqual(rec["lines"][1]["sha256"], no[0]["sha256"])
+        self.assertEqual((self.ensure(refused=no)[1]["kept"], len(self.asked)), (True, 2))
+        self.ensure(refused=no + no + [self.refusal(rec, "Is it?")])                  # each take once
+        self.assertEqual(self.asked[-1]["anew"], {first["lines"][1]["id"]: 2})
+
+    def test_a_dropped_one_is_left_out_and_nobody_is_asked(self):
+        first = self.ensure()[0]
+        rec, info = self.ensure(refused=[self.refusal(first, "Is it?", drop=True)])
+        self.assertEqual((len(self.asked), len(self.decoded)), (1, 1))
+        self.assertEqual([(l["ok"], l["why"]) for l in rec["lines"]], [(True, ""), (False, voices.LIKE_A_LISTED_WORD)])
+        self.assertEqual(self._sounds(rec), {"Good evening.": self._sounds(first)["Good evening."]})
+        self.assertEqual([r["text"] for r in voices.printed(self.rows, rec["lines"])], ["Is it?"])
+        self.assertEqual(self.ensure()[1]["spoken"], 1)            # the same edition, rendered again
+        self.assertEqual(len(self.asked), 1)
+
+    def test_nothing_refused_is_the_question_as_it_was(self):
+        self.ensure()
+        for refused in (None, []):
+            self.assertTrue(self.ensure(refused=refused)[1]["kept"])
+        self.assertEqual(self.asked[-1]["anew"], {})
+
+    def test_the_same_take_does_not_pass_a_second_time(self):
+        first = self.ensure()[0]
+        self.made[0] -= 1                                           # the worker's stand-in makes it again
+        rec, _info = self.ensure(refused=[self.refusal(first, "Is it?")])
+        self.assertEqual([(l["ok"], l["why"]) for l in rec["lines"]], [(True, ""), (False, voices.LIKE_A_LISTED_WORD)])
+
+    def test_a_refusal_that_does_not_say_where_costs_no_other_line(self):
+        """Whatever comes in, the other lines keep their voices."""
+        first = self.ensure()[0]
+        rec, info = self.ensure(refused=[dict(self.refusal(first, "Is it?"), lo=None), {"sha256": None}])
+        self.assertEqual((rec is not None, info["why"], rec["lines"][0]["ok"]), (True, "", True))
+        self.assertEqual(self._sounds(rec)["Good evening."], self._sounds(first)["Good evening."])
+
+    def test_a_word_is_refused_by_itself_and_not_its_sentence(self):
+        first = self.words()[0]
+        rec, _info = self.words(refused=[dict(self.refusal(first, first["lines"][1]["text"]))])
+        self.assertEqual((self.began[-1], self.asked[-1]["anew"]), (["w0001.1"], {"w0001.2": 1}))
+        self.assertEqual(rec["lines"][0]["sha256"], first["lines"][0]["sha256"])
+
+    def test_what_could_not_be_said_is_not_tried_again_for_the_same_question(self):
+        """120 words of Pulp Fiction have no voice: eight minutes in every round of the last listen."""
+        self.bad = ("v0002",)
+        first = self.ensure()[0]
+        self.assertEqual([l["ok"] for l in first["lines"]], [True, False])
+        rec, _info = self.ensure(refused=[self.refusal(first, "Good evening.")])
+        self.assertEqual(self.began[-1], ["Is it?"])
+        self.assertEqual(rec["lines"][1]["why"], first["lines"][1]["why"])
+        self.ensure(spans=((5.0, 6.5),))                            # another question
+        self.assertNotIn("Is it?", self.began[-1])
+
+    def test_the_times_of_a_kept_take_are_kept(self):
+        first = self.ensure()[0]
+        rec, _info = self.ensure(refused=[self.refusal(first, "Is it?")])
+        self.assertEqual([t[0] for t in self.timed], ["Good evening.", "Is it?", "Is it?"])
+        self.assertEqual(rec["lines"][0]["times"], first["lines"][0]["times"])
 
     def test_a_stop_in_the_middle_goes_on_from_there(self):
         real = self.work.side_effect
@@ -554,8 +626,12 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(len(self.asked), 2)
 
     def test_another_mute_is_another_question(self):
-        self.ensure()
-        self.ensure(spans=((5.0, 6.5),))
+        """And has the same takes, where they are still the answer (keepable)."""
+        first = self.ensure()[0]
+        rec, info = self.ensure(spans=((5.0, 6.5),))
+        self.assertNotEqual(rec["key"], first["key"])
+        self.assertEqual((info["kept"], self._sounds(rec), len(self.asked)), (False, self._sounds(first), 1))
+        self.ensure(spans=((5.0, 6.5), (64.0, 64.5)))                         # their sample has a mute in it
         self.assertEqual(len(self.asked), 2)
 
     def test_without_the_model_everything_is_as_it_was(self):

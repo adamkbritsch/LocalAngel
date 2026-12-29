@@ -67,6 +67,20 @@ class SwallowedTests(unittest.TestCase):
         self.assertEqual(gapword.nearest("How's the frizzling leg?", "frizzling", 14), "the frizzling")
         self.assertEqual(gapword.nearest("How's the frizzling leg?", "frizzling", 99), "How's the frizzling leg?")
         self.assertEqual(gapword.nearest("How's the frizzling leg?", "frizzling", 3), "frizzling")
+
+    def test_what_there_is_no_time_for_in_a_mute_is_beside_it(self):
+        self.assertEqual(gapword.around("They frizzling drown them in that", "frizzling", 14),
+                         ("", "They frizzling", "drown them in that"))
+        self.assertEqual(gapword.around("How's the frizzling leg?", "frizzling", 14), ("How's", "the frizzling", "leg?"))
+        self.assertEqual(gapword.around("How's the frizzling leg?", "frizzling", 99),
+                         ("", "How's the frizzling leg?", ""))
+
+    def test_what_a_mute_took_of_somebody_elses_line_is_known(self):
+        _said, (own,) = gapword.lay("Not on your frizzling lawn.\nNow, come on, help me.", ["frizzling"],
+                                    ["Not on your", "Come on, help me."])
+        self.assertEqual(own.others, ("", "Now,"))
+        _said, (own,) = gapword.lay(self.LINE, ["flipping"], ["Put out.", "I'm eating."])
+        self.assertEqual(own.others, ("", ""))
         self.assertEqual(gapword.nearest("golly", "golly", 3), "golly")
 
     def test_a_figure_is_said_longer_than_it_is_written(self):
@@ -86,11 +100,11 @@ class SwallowedTests(unittest.TestCase):
         """The line breaks where another may begin to speak. What a mute took of him stays away."""
         said, own = gapword.lay("What did he say?\nFudge you, man.", ["Fudge"], ["What did he", "man"])
         self.assertEqual(said, ["What did he", "Fudge you,", "man."])
-        self.assertEqual(own, [gapword.Own(heard=True, after=True, turn=1)])
+        self.assertEqual([o[:3] for o in own], [(True, True, 1)])
 
     def test_a_line_that_is_all_in_its_mute_is_nobodys(self):
         said, own = gapword.lay("What did he say?\nFudge you.\nCome on.", ["Fudge"], ["What did he say", "come on"])
-        self.assertEqual((said[1], own), ("Fudge you.", [gapword.Own(heard=False, after=False, turn=1)]))
+        self.assertEqual((said[1], own[0][:3]), ("Fudge you.", (False, False, 1)))
         self.assertIsNone(gapword.lay("", ["Fudge"], ["What", "come on"])[1])
         _said, own = gapword.lay("Fudge you, and fudge him.", ["Fudge", "fudge"], ["", "", ""])
         self.assertEqual([o.heard for o in own], [False, False])
@@ -132,6 +146,18 @@ class HeardTests(unittest.TestCase):
                       "Put out the flipping hot cigarette, I'm eating.", "Put out the the flipping cigarette",
                       "Put out the flip cigarette. I'm eating.", "", "Put out the clipping cigarette, I'm eating"):
             self.assertNotEqual(self.wrong(heard), "", heard)
+
+    def test_the_next_persons_word_at_its_edge_is_the_films(self):
+        """The mute was thought to have taken it, and there it is (Pulp Fiction, 0:57:24)."""
+        said, others = ["Put out the", "flipping", "come on."], ("Hey,", "Now,")
+        for heard in ("Put out the flipping. Now come on.", "Put out the. Hey, flipping come on.",
+                      "Put out the. Hey, flipping. Now come on."):
+            self.assertNotEqual(gapword.wrong(said, 1, heard)[0], "", heard)
+            self.assertEqual(gapword.wrong(said, 1, heard, others), ("", "flipping"), heard)
+        for heard in ("Put out the fucking. Now come on.", "Put out the flipping. Not come on.",
+                      "Put out the flipping shit. Now come on.", "Put out the flipping shit come on.",
+                      "Put out the now flipping come on.", "Put out the. Now come on."):
+            self.assertNotEqual(gapword.wrong(said, 1, heard, others)[0], "", heard)
 
     def test_a_made_up_word_is_written_as_the_listener_likes(self):
         for word, heard in (("mother-clucker", "mother clucker"), ("ding-dang", "dingdang"), ("Jeez", "Geez"),

@@ -212,6 +212,13 @@ class RunTests(unittest.TestCase):
                          [("ann", GOOD), ("bob", NIGHT)])
         self.assertNotEqual(got["lines"][0]["who"], got["lines"][1]["who"])
 
+    def test_a_refused_line_is_made_with_other_seeds(self):
+        """The same ones give the same take (engine/voices.py's `refused`)."""
+        self.spec["anew"] = {"v0002": 1}
+        self.run_it()
+        ann, bob = [set(a[3]) for a in self.kit.asked]
+        self.assertEqual((min(ann), len(bob), ann & bob), (0, len(ann), set()))
+
     def test_the_sound_is_where_the_answer_says_and_in_its_time(self):
         got = self.run_it()
         x = np.fromfile(self.spec["sound"], "<f4")

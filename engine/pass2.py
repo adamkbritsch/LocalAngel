@@ -1960,8 +1960,8 @@ def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, 
 
 
 def sentences_for(sm, track_list, rate, cues, transcript):
-    """The sentences a clean word is said in for every muted word (user, 2026-12-28: "I want every
-    mute covered with an audio thing"; muteword.py says which word, cleanword.py in what). A mute
+    """The sentences a clean word is said in for every muted word: no mute is to be left empty
+    (muteword.py says which word, cleanword.py in what). A mute
     behind a silent black screen is not one: its whole line is said there. [] when that cannot be
     told, and the lines are said without them."""
     try:

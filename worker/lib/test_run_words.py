@@ -78,6 +78,7 @@ class Kit(object):
 class WordsTests(unittest.TestCase):
     talk = []
     told = None                                     # the mutes the worker is told, if not the film's
+    anew = {}
 
     def setUp(self):
         self.d = tempfile.mkdtemp()
@@ -104,7 +105,7 @@ class WordsTests(unittest.TestCase):
         path = os.path.join(self.d, "film.s16")
         (film * 32767).astype("<i2").tofile(path)
         self.spec = {"schema": 1, "key": "k", "film": path, "film_rate": FILM, "rate": OUT, "lines": [],
-                     "sentences": self.asked, "never": self.told or self.never, "avoid": [], "talk": self.talk,
+                     "sentences": self.asked, "never": self.told or self.never, "avoid": [], "talk": self.talk, "anew": self.anew,
                      "sound": os.path.join(self.d, "voices.f32"), "out": os.path.join(self.d, "said.json")}
         return rv.run(self.spec, self.kit, **k)["lines"]
 
@@ -193,6 +194,76 @@ class WordsTests(unittest.TestCase):
         self.kit.instead["flipping"] = "fucking"
         self.run_it()
         self.assertEqual([t for _x, _g, t, _s in self.kit.filled], [LINE, LINE, "Put flipping cigarette, I'm eating."])
+
+    def scraps(self, *lost):
+        """A listener makes nothing of what is left beside the mute; the first pass, which heard the
+        whole film, did."""
+        real = self.kit.hear
+        self.kit.hear = lambda sounds: ["" if t in lost else t for t in real(sounds)]
+        self.kit.talks = lambda x: False
+
+    HEARD = [["Put", 10.0, 10.5], ["out", 10.5, 11.0], ["the", 11.0, 11.5], ["cigarette", 12.0, 12.5], ["I'm", 12.5, 13.0],
+             ["eating.", 13.0, 13.5]]
+
+    def test_a_refused_word_is_made_with_other_seeds(self):
+        """The same ones give the same take (engine/voices.py's `refused`)."""
+        self.run_it()
+        self.anew = {"w0001a": 2}
+        if os.path.exists(self.spec["out"]):
+            os.remove(self.spec["out"])
+        got, = self.run_it()
+        self.assertTrue(got["ok"])
+        before, after = self.kit.filled[0][3], self.kit.filled[-1][3]
+        self.assertEqual((len(before), set(before) & set(after)), (len(after), set()))
+
+    def test_what_the_first_pass_heard_beside_a_mute_is_known(self):
+        """Live-caught 2026-12-29 (Drive, 0:32:24): a third of a second of a line, and its words were taken for muted."""
+        self.scraps("put out the")
+        self.asked[0]["heard"] = self.HEARD
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["said"]), (True, "flipping"))
+        self.assertEqual(self.kit.filled[0][2], LINE)
+
+    def test_and_so_is_a_line_the_subtitles_leave_out(self):
+        self.scraps("put out the", "cigarette im eating")
+        self.asked[0].update(line="", heard=self.HEARD)
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["said"]), (True, "flipping"))
+        self.setUp()
+        self.scraps("put out the", "cigarette im eating")
+        self.asked[0]["line"] = ""
+        self.assertEqual(self.run_it()[0]["why"], rv.NOBODY_NEAR)
+
+    def test_what_is_left_to_hear_is_believed_where_it_says_as_much(self):
+        """The mute cut a word the first pass heard whole."""
+        self.asked[0]["heard"] = [["Foot", 10.0, 10.5], ["out", 10.5, 11.0], ["the", 11.0, 11.5]]
+        self.run_it()
+        self.assertEqual(self.kit.filled[0][2], LINE)
+
+    def test_more_than_can_be_said_in_a_mute_is_beside_it(self):
+        """Somebody talks there and the listener makes nothing of it (Pulp Fiction, 0:08:44)."""
+        real = self.kit.hear
+        self.kit.hear = lambda sounds: [{"cigarette im eating": "-"}.get(t, t) for t in real(sounds)]
+        self.asked[0]["turns"] = [[10, 14]]
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["said"]), (True, "flipping"))
+        self.assertEqual(self.kit.filled[0][2], "Put out the flipping cigarette, I'm eating.")
+
+    def test_the_next_persons_word_at_the_edge_is_the_films_own(self):
+        self.asked[0]["line"] = "Put out the flipping.\nNow, cigarette. I'm eating."
+        real = self.kit.hear
+        self.kit.hear = lambda sounds: [t.replace("flipping cigarette", "flipping now cigarette") for t in real(sounds)]
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["heard"], "alone" in got["info"]), (True, "flipping", False))
+
+    def test_at_the_very_last_the_clean_word_alone(self):
+        """Its neighbour comes out as something else every time; the word itself is better than nothing."""
+        self.never = [[11.0, 12.0]]
+        self.asked[0]["gaps"] = [self.gap("w0001a", 11.0, 12.0, "flipping")]
+        self.kit.instead["the"] = "now"
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["said"], got["info"]["round"]), (True, "flipping", 3))
+        self.assertEqual(self.kit.filled[-1][2], "Put out flipping cigarette, I'm eating.")
 
     def test_a_line_that_is_all_in_its_mute_is_not_said_in_a_neighbours_voice(self):
         self.asked[0]["line"] = "Put out the.\nFlipping!\nCigarette, I'm eating."

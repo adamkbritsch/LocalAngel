@@ -60,7 +60,7 @@ import worker
 
 # Bumped when the same lines would be said differently: a kept answer of another revision is not
 # used.
-VOICE_REV = 2
+VOICE_REV = 3
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/voice")
 FETCH_HINT = "cd ~/discretion/worker/lib && ../.venv/bin/python fetch_voice.py"
@@ -90,6 +90,8 @@ KEEP_OFF_S = 0.25
 CARD_MIB = 5000
 TRIES = 3
 NOTHING = "nothing came back for it"
+STOPPED, BROKE = "the voices stopped", "it could not be made"           # run_voice._try says the second
+LIKE_A_LISTED_WORD = "it sounds like a muted word in the finished film"
 
 _ENDS = re.compile(r"[.!?\u2026\u2014-][\"'\u201d\u2019)]*\s*$")
 _TWO = re.compile(r"(?m)^\s*-\s+")
@@ -327,6 +329,36 @@ def settle(lines, answer, size, lx=None):
             r.update(ok=False, offset=None, why="the other line of its caption could not be said")
 
 
+def turned_down(lines, refused):
+    """PURE. ({line id: how many of its takes were refused}, {line ids to be left out}). `refused` is what
+    the last listen heard as a listed word in the finished sound (ensure). The text and where it
+    begins say which line it was: its id counts the lines, and another mute moves them all."""
+    takes, dropped = {}, set()
+    for r in refused or []:
+        for u in lines:
+            if u["text"] == r.get("text") and r.get("lo") is not None and u["lo"] <= r["lo"] < u["hi"]:
+                takes.setdefault(u["id"], set()).add(r.get("sha256"))
+                if r.get("drop"):
+                    dropped.add(u["id"])
+    return dict((i, len(t)) for i, t in takes.items() if i not in dropped), dropped
+
+
+def standing(lines, old, ident, same, dropped=()):
+    """PURE. {line id: why} of the lines that need no asking since the answer is no: the `dropped`, and
+    what an earlier voices.json could not have said. All of those when it answers this `same`
+    question, or a word whose sentence is the same; a line goes by the voices of the whole film. What
+    only broke, or was never reached, is asked again."""
+    out = {}
+    if (old or {}).get("identity") == ident:
+        had = dict(((r.get("text"), r.get("lo"), r.get("of")), r) for r in old.get("lines") or [] if not r.get("ok"))
+        for u in lines:
+            why = (had.get((u["text"], u["lo"], u.get("of"))) or {}).get("why")
+            if why and (same or u.get("of")) and not why.startswith((NOTHING, STOPPED, BROKE)):
+                out[u["id"]] = why
+    out.update((i, LIKE_A_LISTED_WORD) for i in dropped)
+    return out
+
+
 def keepable(lines, old, ident, never):
     """PURE. [(line, its row in `old`)]: the takes of an earlier voices.json that are still the answer.
     The same words from the same moment by the same model, no longer than the room there is now; and
@@ -434,9 +466,10 @@ def _samples(path):
         return 0
 
 
-def _start_with(takes, was, key, sound, said):
+def _start_with(takes, was, key, sound, said, no=None):
     """Leave an answer that holds the kept `takes` (keepable's) and their sound, for the worker to go
-    on from (run_voice._begin). `was` is the sound file they are in."""
+    on from (run_voice._begin), and why there is none for the lines in `no` (standing). `was` is the
+    sound file they are in."""
     rows, at = [], 0
     with open(sound + ".part", "wb") as f:
         for u, r in takes:
@@ -449,6 +482,7 @@ def _start_with(takes, was, key, sound, said):
             rows.append({"id": u["id"], "ok": True, "why": "", "who": r.get("who"), "lo": r["lo"],
                          "hi": r["hi"], "offset": at, "info": r["take"]})
             at += len(y) // 4
+    rows += [{"id": i, "ok": False, "why": why} for i, why in sorted((no or {}).items())]
     os.replace(sound + ".part", sound)
     _save(said, {"schema": SCHEMA, "key": key, "lines": rows})
 
@@ -461,10 +495,10 @@ def _fingerprint(path, offset, samples):
 
 
 def when_said(rows, sound, folder, abort=None):
-    """Give every row that is said its "times": when each word and letter of the take is, seconds from
+    """Give every row that is said and has none its "times": when each word and letter of the take is, seconds from
     its start (wordplace.times), or None where that cannot be told. Nobody hears the difference,
     so nothing waits for it and nothing fails by it."""
-    said = [r for r in rows if r["ok"]]
+    said = [r for r in rows if r["ok"] and not r.get("times")]
     got = []
     try:
         import deps  # noqa: F401
@@ -488,14 +522,17 @@ def when_said(rows, sound, folder, abort=None):
 
 def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, words, track, out_dir,
            avoid=None, level=None, abort=None, on_progress=None, model_dir=None, ffmpeg=None,
-           sentences=None, shots=None, black=None):
+           sentences=None, shots=None, black=None, refused=None):
     """(rec, info). Have the captions `rows` said, and the clean words of `sentences`
     (cleanword.sentences) in their mutes, and leave voices.f32 and voices.json in
     <out_dir>/voice/<level>. `rec` is voices.json with "sound" and "path" (the two files), or None when the
     captions stay as they are; `info` is `summary`'s with "why" (what stood in the way, "") and
     "kept" (an earlier run of this edition had made them). `word_spans` are the seconds muted for a
     word, `avoid` the seconds of the scenes that are filtered: no sample is taken there while there
-    is another. `shots` and `black` ([(start, end)] frames) are written down with each take (shots_of). Never raises; a cancel is info["why"] == cancel.REASON."""
+    is another. `shots` and `black` ([(start, end)] frames) are written down with each take (shots_of).
+    `refused` is every take the last listen turned down so far, [{"sha256", "text", "lo", "drop"}] from
+    its row here: that line is made with other seeds, or with "drop" left out, and all the other
+    takes stay as they are. Never raises; a cancel is info["why"] == cancel.REASON."""
     model_dir = model_dir or MODEL_DIR
     lines, sentences = utterances(rows, quiet, rate), list(sentences or [])
     info = {"of": len(lines), "spoken": 0, "left": {}, "voices": 0, "why": "", "kept": False,
@@ -511,8 +548,13 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
              "avoid": [[round(float(a), 3), round(float(b), 3)] for a, b in avoid or [] if b > a]}
     lines = lines + word_lines(sentences)
     ident = identity(model_dir)
-    key = hashlib.sha256(json.dumps([ident, listener(), asked], sort_keys=True).encode("utf-8")
-                         ).hexdigest()[:24]
+
+    def digest(*question):
+        return hashlib.sha256(json.dumps(question, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+    base = digest(ident, listener(), asked)
+    anew, dropped = turned_down(lines, refused)
+    no_more = set(r.get("sha256") for r in refused or [])
+    key = digest(base, anew, sorted(dropped), sorted(map(str, no_more))) if refused else base
     path, sound = os.path.join(work, FILE_NAME), os.path.join(work, SOUND_NAME)
 
     def ready(doc, kept):
@@ -525,44 +567,56 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
         return rec, info
 
     kept = _load(path)
-    if isinstance(kept, dict) and kept.get("key") == key and _samples(sound) == kept.get("samples"):
+    kept = kept if isinstance(kept, dict) else {}
+    if kept.get("key") == key and _samples(sound) == kept.get("samples"):
         return ready(kept, True)
     film, spec_path, said = (os.path.join(work, n) for n in (FILM_NAME, "spec.json", "said.json"))
     try:
         os.makedirs(work, exist_ok=True)
         if (_load(said) or {}).get("key") != key:            # else a run of this very question stopped
-            _start_with(keepable(lines, kept, ident, never) if os.path.exists(sound) else [],
-                        sound, key, sound, said)
+            old = kept if os.path.exists(sound) else {}
+            no = standing(lines, old, ident, old.get("base") == base, dropped)
+            _start_with([(u, r) for u, r in keepable(lines, old, ident, never)
+                         if u["id"] not in no and r.get("sha256") not in no_more], sound, key, sound, said, no)
         _drop(path)
-        r = procs.run_capture(build_decode_command(
-            ffmpeg or versions.FFMPEG, source, audio_index, (stream or {}).get("channel_layout"),
-            (stream or {}).get("channels"), never, film, clock=(stream or {}).get("clock")),
-            abort=abort)
-        if r.aborted:
-            return None, dict(info, why=cancel.REASON)
-        if r.returncode != 0:
-            return None, dict(info, why="the sound could not be decoded for the voices: %s" % (
-                (r.stderr or "").strip()[-200:] or "ffmpeg failed"))
-        _save(spec_path, dict(asked, schema=SCHEMA, key=key, film=film, film_rate=SAMPLE_RATE, rate=RATE,
-                              model=model_dir, listener=listener(),
-                              separator=soundfill.MODEL_DIR if soundfill.model_ready()[0] else None,
-                              whisper=versions.WHISPER_CLI,
-                              whisper_model=models.model_path("whisper-large-v3-turbo"),
-                              sound=sound, work=work))
-        why = _ask(spec_path, said, abort, on_progress)
-        if why and (why == cancel.REASON or not (_load(said) or {}).get("lines")):
-            return None, dict(info, why=why)
+        # A round of the last listen that only leaves something out has its answer here already.
+        why, answered = "", set(l["id"] for l in (_load(said) or {}).get("lines") or [])
+        if any(u["id"] not in answered for u in lines):
+            r = procs.run_capture(build_decode_command(
+                ffmpeg or versions.FFMPEG, source, audio_index, (stream or {}).get("channel_layout"),
+                (stream or {}).get("channels"), never, film, clock=(stream or {}).get("clock")),
+                abort=abort)
+            if r.aborted:
+                return None, dict(info, why=cancel.REASON)
+            if r.returncode != 0:
+                return None, dict(info, why="the sound could not be decoded for the voices: %s" % (
+                    (r.stderr or "").strip()[-200:] or "ffmpeg failed"))
+            _save(spec_path, dict(asked, schema=SCHEMA, key=key, film=film, film_rate=SAMPLE_RATE, rate=RATE,
+                                  model=model_dir, listener=listener(), anew=anew,
+                                  separator=soundfill.MODEL_DIR if soundfill.model_ready()[0] else None,
+                                  whisper=versions.WHISPER_CLI,
+                                  whisper_model=models.model_path("whisper-large-v3-turbo"),
+                                  sound=sound, work=work))
+            why = _ask(spec_path, said, abort, on_progress)
+            if why and (why == cancel.REASON or not (_load(said) or {}).get("lines")):
+                return None, dict(info, why=why)
         # A worker that died has made what it had answered. The next render asks for the rest, so
         # this is not the answer to the question (`key`).
-        size = _samples(sound)
-        doc = {"rev": VOICE_REV, "identity": ident, "key": None if why else key, "level": level,
-               "rate": RATE, "samples": size, "lines": settle(lines, _load(said), size, lexicon.load(LEXICON)[0])}
+        size, got = _samples(sound), _load(said)
+        for g in (got or {}).get("lines") or [] if no_more else []:
+            if g.get("ok") and _fingerprint(sound, g["offset"], g["hi"] - g["lo"]) in no_more:
+                g.update(ok=False, why=LIKE_A_LISTED_WORD)
+        doc = {"rev": VOICE_REV, "identity": ident, "key": None if why else key, "base": None if why else base,
+               "level": level, "rate": RATE, "samples": size,
+               "lines": settle(lines, got, size, lexicon.load(LEXICON)[0])}
+        times = dict((r.get("sha256"), r.get("times")) for r in kept.get("lines") or [])
         for r in doc["lines"]:
             if why and r["why"] == NOTHING:
-                r["why"] = "the voices stopped: %s" % why
+                r["why"] = "%s: %s" % (STOPPED, why)
             r["frames"] = [int(r["lo"] * Fraction(rate) // RATE), -int(-r["hi"] * Fraction(rate) // RATE)]
             if r["ok"]:
                 r["sha256"] = _fingerprint(sound, r["offset"], r["hi"] - r["lo"])
+                r["times"] = times.get(r["sha256"])
         when_said(doc["lines"], sound, os.path.join(work, "times"), abort)
         _drop(said)
         return ready(doc, False)

@@ -1225,17 +1225,25 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
 - **A mute is longer than its word** and takes a bit of its neighbours. `gapword.parts` lays what is
   still heard beside the line, and what is in neither side of the mute is said in it with the clean word.
   Beside a mute the LINE is believed and not the listener, who makes up the other half of a cut word
-  ("Granted" for "grand"); the model, told a wrong word or not told a missing one, says that.
+  ("Granted" for "grand"); the model, told a wrong word or not told a missing one, says that. But nobody
+  says more than `RUSHED` letters a second: what does not fit is beside the mute, unheard (`gapword.around`).
 - **Proven like a line**: whisper hears the whole sentence with the word in its place, and in the mute there
   must be exactly what was to be said. Refused for a word beside it, the mute is heard ALONE and has to be
-  right by itself (`gapword.alone`): subtitles leave out what the film says next to it.
+  right by itself (`gapword.alone`): subtitles leave out what the film says next to it. Exactly the next
+  person's word at the mute's edge is the film's (`Own.others`); any other word there refuses the take.
 - **What counts as the same word** is `spelling.py`, for lines and words: a name spelled another way and what
   nobody can tell apart by ear ("to", "too"). NEVER one vowel: "what" was taken for "that", and "where"
   is one vowel from a word that is muted.
 - **Listening is what it costs** (whisper is half of the time), so one take is made and heard before two
-  more, then three of the word with only as much beside it as there is time to say. Whisper takes the
+  more, then three of the word with only as much beside it as there is time to say, and two of the word
+  alone at the very last. Whisper takes the
   first graphics card it finds, on the Ally the small one in the processor: 24 lines took 28 s there and
   6.7 s on the NVIDIA card, so the worker looks that one up by name (`run_voice.card_number`).
+- **A take the last listen refuses** (`voices.ensure(refused=...)`, by its `sha256`, for lines and words): it
+  is never kept, and its line is made with other seeds, since a seed makes one take (`run_voice._seeds`).
+  With `drop` the line is left out. Every other take stays to the sample, and what could not be said for
+  the same question is not tried again (`voices.standing`): a round costs the refused voices only. So a change
+  to HOW words are said needs a new `VOICE_REV`, or the old refusals stand too.
 - A mute no word can be made for keeps the film's background (soundfill), with the reason in the report:
   nobody heard near it, too short, or no take that says it.
 

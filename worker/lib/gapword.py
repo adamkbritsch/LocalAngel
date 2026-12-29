@@ -15,6 +15,7 @@ mute there must be exactly those words."""
 
 import collections
 import difflib
+import operator
 import re
 
 import numpy as np
@@ -26,9 +27,9 @@ PEAK = 0.89                     # -1 dBFS
 FADE_S = 0.012
 
 
-# Of one mute: is any of what its speaker says heard beside it, only after it, and which line of the
-# text is it in?
-Own = collections.namedtuple("Own", "heard after turn")
+# Of one mute: is any of what its speaker says heard beside it, only after it, which line of the
+# text is it in, and what it took of somebody else's line (before it, after it)?
+Own = collections.namedtuple("Own", "heard after turn others")
 
 
 def _bare(token):
@@ -110,7 +111,7 @@ def lay(line, words, heard):
     mine = [[j for j in range(len(flat)) if flat[j][0] == n] for n in range(len(heard))]
     text = [[line[of[j]] if j in of else flat[j][1] for j in m] for m in mine]
     muted = set()
-    out, told = [], 0                           # the line up to here is in a side of a mute already
+    out, told, others = [], 0, []               # the line up to here is in a side of a mute already
     for n, (a, b) in enumerate(places):
         # What is said in the mute: from after the last word heard before it to before the first heard
         # after it. A word heard there as something else is there all the same, and is the line's:
@@ -137,10 +138,12 @@ def lay(line, words, heard):
             mine[n + 1] = after[m:]
         muted |= set(range(first, last))
         out += [" ".join(text[n]), " ".join(line[i] for i in range(first, last) if turns[i] == turns[a])]
+        others.append(tuple(" ".join(line[i] for i in range(first, last) if side(turns[i], turns[a]))
+                            for side in (operator.lt, operator.gt)))
     own = []
-    for a, _b in places:
+    for (a, _b), other in zip(places, others):
         there = [i for i in range(len(line)) if turns[i] == turns[a] and i not in muted]
-        own.append(Own(bool(there), bool(there) and there[0] > a, turns[a]))
+        own.append(Own(bool(there), bool(there) and there[0] > a, turns[a], other))
     return out + [" ".join(text[-1])], own
 
 
@@ -152,6 +155,11 @@ def length(text):
 def nearest(text, word, letters):
     """PURE. As much of what is said in a mute as `letters` letters hold: the clean word, and its
     neighbours from the nearest on."""
+    return around(text, word, letters)[1]
+
+
+def around(text, word, letters):
+    """PURE. (before, nearest(), after): what there is no time for on either side of it."""
     said = _tokens(text)
     (lo, hi), = _places(said, [word]) or [(0, len(said))]
     size = [_letters(t) for t in said]
@@ -159,20 +167,36 @@ def nearest(text, word, letters):
         more = [(i, p, q) for i, p, q in ((lo - 1, lo - 1, hi), (hi, lo, hi + 1)) if 0 <= i < len(said)]
         more = [m for m in more if sum(size[m[1]:m[2]]) <= letters]
         if not more:
-            return " ".join(said[lo:hi])
+            return " ".join(said[:lo]), " ".join(said[lo:hi]), " ".join(said[hi:])
         _i, lo, hi = more[0]
 
 
-def wrong(said, i, heard):
+def wrong(said, i, heard, others=("", "")):
     """PURE. (why, what is heard in it) for the mute whose words are said[i] of `parts`: "" when the
     `heard` sentence has exactly those words there. Outside it the film itself is heard, and how a
-    listener writes that down is nothing against the take."""
+    listener writes that down is nothing against the take. `others` are the words of somebody else's
+    line the mute was thought to have taken (Own): heard at its edge they are the film's after all."""
+    first = None
+    for before, after in ((0, 0), (0, 1), (1, 0), (1, 1)):
+        parts = list(said)
+        parts[i - 1] = " ".join(p for p in (parts[i - 1], before * others[0]) if p)
+        parts[i + 1] = " ".join(p for p in (after * others[1], parts[i + 1]) if p)
+        got = _wrong(parts, i, heard, before * len(spelling.words(others[0])), after * len(spelling.words(others[1])))
+        if not got[0]:
+            return got
+        first = first or got
+    return first
+
+
+def _wrong(said, i, heard, before, after):
+    """PURE. wrong() for the words of said[i], and so many before and after it that have to be there."""
     mine = [spelling.words(p) for p in said]
     lo = sum(len(p) for p in mine[:i])
     hi = lo + len(mine[i])
     want, got = [w for p in mine for w in p], spelling.words(heard)
+    p, q = lo - before, hi + after
     bad = [d for d in spelling.differences(want, got)
-           if (d[0] < hi and d[1] > lo) or (d[0] == d[1] and lo <= d[0] <= hi)]
+           if (d[0] < q and d[1] > p) or (d[0] == d[1] and p <= d[0] <= q)]
     at = set()
     for op, a0, a1, b0, b1 in difflib.SequenceMatcher(None, want, got, autojunk=False).get_opcodes():
         if op == "equal" or a1 - a0 == b1 - b0:
