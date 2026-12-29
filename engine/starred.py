@@ -1,7 +1,6 @@
 """A swear word as it is written where somebody reads it: its ends, and stars between.
 
-Adam, 2026-12-28: "put * in the swear words in the places they're listed in expurgate", and then
-"don't leave them plain in plex either". The page has the same rule (web/words.js starred); this
+Decided 2026-12-28: a swear word is written with stars wherever it is listed, in Expurgate and in Plex. The page has the same rule (web/words.js starred); this
 one is for what the engine writes: an edition's name and the debug reel's labels.
 
 It is handed swear words only, never a sentence or a film's title: every word in it is masked, so

@@ -54,7 +54,7 @@ function settingsPanel() {
       ? "Under the reason, each black screen says in one sentence what is happening behind it, so the plot can still be followed. Applies to films rendered from now on."
       : "Off: a black screen shows only the reason it is black. Applies to films rendered from now on."),
     flip("sound_fill", "Fill muted words", fill, fill
-      ? "Where a word is muted, the room, traffic or music behind it carries through instead of dropping to silence. The word is as gone as before: nothing from the moment it is said is used. Applies to films rendered from now on."
+      ? "Where a word is muted, a clean word is said in the same voice, or the room, traffic or music behind it carries on. The word is as gone as before: nothing from the moment it is said is used. Applies to films rendered from now on."
       : "Off: a muted word is plain silence. Applies to films rendered from now on."),
     savedLists(store.state.backup),
     advanced(s),
@@ -139,7 +139,7 @@ function addPanel(a) {
       up != null && h("button", { type: "button", key: "..", onclick: () => look(a, up) }, icon("up"), h("span", null, a.tv ? "All shows" : "Up one folder")),
       a.busy && h("p", { class: "wait", key: "wait" }, spinner(), "Reading the NAS."),
       !a.busy && a.rows && !rows.length && !a.error && h("p", { class: "dim", key: "none" }, find ? "Nothing here is called that." : "Nothing to filter in this folder."),
-      rows.map((r) => h("button", { type: "button", key: r.path || r.name, "aria-busy": a.adding === r.path ? "true" : null, onclick: () => take(r) }, icon(r.dir ? "folder" : "film"), h("span", null, r.name), h("i", null, a.adding === r.path ? "Adding" : a.tv ? r.ep : size(r.size))))),
+      rows.map((r) => h("button", { type: "button", key: r.path || r.name, "aria-busy": a.adding === r.path ? "true" : null, onclick: () => take(r) }, icon(r.dir ? "folder" : "film"), h("span", null, r.name), h("i", null, a.adding === r.path ? "Adding" : a.tv ? r.ep : r.dir ? "" : size(r.size))))),
     h("p", { class: "foot" }, a.tv ? `A show opens. An episode is added at ${a.tier}.` : `A folder opens. A film is added at ${a.tier}.`)];
 }
 

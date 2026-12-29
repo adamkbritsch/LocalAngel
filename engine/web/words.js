@@ -46,8 +46,8 @@ export function sentence(s) {
   return s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".");
 }
 
-/// A swear word where it is listed: its ends, and stars between (Adam, 2026-12-28: "put * in the
-/// swear words in the places they're listed in expurgate"). Only how it reads: a switch is still
+/// A swear word where it is listed: its ends, and stars between (decided 2026-12-28:
+/// starred.py). Only how it reads: a switch is still
 /// known by its key.
 const SWEAR = /\b(god)?(fuck|shit|bitch|damn|hell|ass|piss|crap|prick|dick|nigger|negro)\b/gi;
 export const starred = (s) => s.replace(SWEAR, (_all, god, w) => (god || "") + w[0] + "*".repeat(w.length - 2) + w.at(-1));

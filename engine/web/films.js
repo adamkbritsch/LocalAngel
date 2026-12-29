@@ -204,7 +204,7 @@ function action(f, p, r) {
     default: {
       const m = made(f.state_detail);
       out.push(h("p", { class: "good" }, icon("done"), m.said), m.file && h("p", { class: "file" }, starredTag(m.file)));
-      if (r.another) out.push(withLine("Start another edition"), !r.dirty && !p.again && h("p", null, "What this level filters has changed since the edition was made."));
+      if (r.another) out.push(withLine("Start another edition"), !r.dirty && !p.again && h("p", null, "What this level filters has changed since the edition was made. Start another edition to use it."));
     }
   }
   if (p.refused) out.push(h("p", { class: "bad", role: "alert" }, p.refused));

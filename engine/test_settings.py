@@ -106,8 +106,7 @@ class FillTests(Harness):
 
 
 class SummaryTests(Harness):
-    """AI SUMMARIES ARE A SWITCH (user-dictated 2026-12-27: "make the ai summaries optional
-    behind a swatch in settings")."""
+    """AI SUMMARIES ARE A SWITCH (settings.py, decided 2026-12-27)."""
 
     def test_the_summaries_are_on_until_switched_off(self):
         self.assertIs(st.ai_summaries(self.path), True)

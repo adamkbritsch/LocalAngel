@@ -94,7 +94,7 @@ def parse_episodes(names):
 def is_featurette(ep_key):
     """Season 00 = specials / featurettes / behind-the-scenes. They are real, correctly-named
     SxxExx files — and because "S00" sorts BEFORE "S01" they would otherwise come FIRST, which
-    is never what anyone wants (Visionary's Lost "Missing Pieces", user-dictated 2026-09-05:
+    is never what anyone wants (Visionary's Lost "Missing Pieces", decided 2026-09-05:
     specials sort LAST, not by choice)."""
     return str(ep_key or "").upper().startswith("S00")
 

@@ -117,8 +117,7 @@ class PagesTests(_Fake):
     LIB = shelf("The Grinch (2018)", "Drive (2011)")
 
     def test_browse_is_a_row_for_each_genre_the_api_offers(self):
-        """Adam, 2026-12-28: "get rid of any banners or things that are 'current' to vidangel, and make
-        the contents of it linked to what's able to be retrieved via the api"."""
+        """And of nothing that is on VidAngel's site only today (catalog.py)."""
         self.answers["genre=crime"] = {"results": [work("The Grinch", 2000), work("Drive", 2011), work("X", tags=0)]}
         self.answers["genre=drama"] = {"results": [work("Y", tags=0)]}
         page = catalog.home("movie", self.LIB, [])

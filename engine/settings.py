@@ -1,7 +1,6 @@
 """The app's own settings: the knobs Adam reaches for from the header gear, kept apart from config.
 
-User-dictated 2026-10-06: "add a settings section like visionary has and include a plex throttle
-toggle like what visionary has". Visionary's engine/settings.py is the model — one JSON file, every
+Decided 2026-10-06: settings like Visionary's, its Plex throttle among them. Visionary's engine/settings.py is the model — one JSON file, every
 key with a default, validated on write, read at USE time so a change applies to the next decision
 without a relaunch. Two deliberate differences:
 
@@ -40,8 +39,7 @@ DEFAULT_SETTINGS = {
     # a 33 GB scan for the GPU. Off: Expurgate processes at full tilt regardless. Read every tick,
     # so switching it off hands the machine back at once.
     "pause_for_ai_session": True,
-    # NAS NETWORK (user-dictated 2026-10-07, "the ethernet prioritization, everything visionary
-    # does"): which link a transfer to the NAS is bound to — naslink.PRIORITIES. "ethernet" (Ethernet
+    # NAS NETWORK (decided 2026-10-07, like Visionary's): which link a transfer to the NAS is bound to — naslink.PRIORITIES. "ethernet" (Ethernet
     # first, then Wi-Fi), "wifi" (the reverse), "ethernet_only" (no cable: a film waits rather than
     # cross the air). Ethernet first is what routing already did on this Mac while the cable's
     # service led the order, so the default changes nothing that worked.
@@ -53,25 +51,21 @@ DEFAULT_SETTINGS = {
     # a Plex library — Adam's rule is that nothing lands in the library folders without his yes.
     "deliver_to": "",
     # TRIES BEFORE A FILM IS SET ASIDE (Visionary's "Retries before skipping", brought over
-    # 2026-12-27, user-dictated: "any other settings you find for visionary that are useful to
-    # expurgate"): downloads that fail in a row before the film is parked and the run moves on.
+    # 2026-12-27 with whatever else of its settings is of use here): downloads that fail in a row before the film is parked and the run moves on.
     # Was runners.DOWNLOAD_ATTEMPTS. The only one of Visionary's numbers that means the same
     # thing on whatever machine the engine runs on: its charger and disk-floor settings are
     # about one MacBook, and the engine is as often the Ally.
     "download_attempts": 3,
-    # AI SUMMARIES (user-dictated 2026-12-27: "make the ai summaries optional behind a swatch in
-    # settings"). On: under the reason, a black screen says in one sentence what is happening
+    # AI SUMMARIES (decided 2026-12-27: optional, with a switch in the settings). On: under the reason, a black screen says in one sentence what is happening
     # behind it (describe.py, the model in worker/describer). Off: the reason alone. On is the
-    # default because the summaries were asked for first, the same day ("add a recognition ai
-    # that puts text on the black frames explaining what's going on"). Read as a render starts
+    # default because the summaries were asked for first, the same day. Read as a render starts
     # (runners), so a change applies to the next film without a relaunch, and an edition made
     # the other way is never passed off as this one (pass2.render_digest).
     "ai_summaries": True,
-    # THE FILL (2026-12-28; user, 2026-12-27: "you can use audio outside of that block to
-    # fill it in with ai, but don't use any audio that happens at the same time as the swear
-    # word"). On: where a word is muted, the film's own background from just before and just
-    # after it carries through (soundfill.py, the model in worker/separator). Off: plain
-    # silence, as every edition before it. On is the default because he asked for the fill;
+    # THE FILL (decided 2026-12-27: made of sound from outside the word, never of anything heard while it is
+    # said). On: where a word is muted, a clean one is said in the same voice (voices.py), or the film's own
+    # background from just before and just after it carries through (soundfill.py, the model in
+    # worker/separator). Off: plain silence, as every edition before it. On is the default because he asked for the fill;
     # a machine without the model, or a track it cannot be made for, gets the silence and a
     # line in the report. Read as a render starts and part of the edition's identity, like
     # the switch above.

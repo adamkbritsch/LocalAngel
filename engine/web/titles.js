@@ -1,8 +1,6 @@
 // VidAngel's titles: Browse, a list, Search and a title's page, from its API alone. Each title says
-// where it stands (Adam, 2026-12-28: "a navigator for titles able ot be processed by vidangel, and
-// a signifier that the user still needs to download the movie, then it can process it"; "use
-// vidangel's formatting and intricacy but restyle it"; "get rid of any banners or things that are
-// 'current' to vidangel"). Nothing here downloads, or offers to.
+// where it stands, and which still has to be downloaded before it can be processed. Laid out like VidAngel's
+// pages, in our own style, without its banners (decided 2026-12-28: catalog.py). Nothing here downloads, or offers to.
 
 import { h, icon, choice, button, note, picture, still } from "./dom.js";
 import { draw, catalogue, addFilm, forget, films } from "./store.js";

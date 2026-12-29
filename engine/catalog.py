@@ -1,13 +1,11 @@
 #!/usr/bin/python3
 """engine/catalog.py — VidAngel's own pages, beside what is on the NAS.
 
-Adam, 2026-12-28: "Expurgate should have nearly all of vidangel's pages (when vidangel is signed
-in), it should have a navigator for titles able ot be processed by vidangel, and a signifier that
-the user still needs to download the movie, then it can process it".
+Decided 2026-12-28: Expurgate has nearly all of VidAngel's pages, a navigator through every title it has
+filters for, and a mark on each title that still has to be downloaded before it can be processed.
 
-This is the navigator, and the same day he said what it is made of: "get rid of any banners or things
-that are 'current' to vidangel, and make the contents of it linked to what's able to be retrieved via
-the api, not what's in that build of vidangel you're using". So nothing of VidAngel's front page is
+This is the navigator. It is made of what VidAngel's API gives and of nothing that only its site of today
+shows. So nothing of VidAngel's front page is
 here (its banners, its Top 10 of the day, its picked shelves, the "new episodes" stamps on its
 posters), and nothing it offers is written down here either: the genres, the ratings, the kinds and
 the orders are asked for (`offered`), Browse is a row for each genre there is, and a title's filters

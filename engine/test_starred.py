@@ -21,7 +21,7 @@ class StarredTests(unittest.TestCase):
         self.assertEqual(starred.starred("damn+goddamn+god", starred.IN_A_FILE_NAME), "d--n+godd--n+god")
 
     def test_no_switch_puts_a_plain_word_in_an_editions_name(self):
-        """Adam, 2026-12-28: "don't leave them plain in plex either". Asked of every word a switch
+        """Plex shows that name. Asked of every word a switch
         can be named after, so a new one cannot come out plain."""
         for key, title, _kinds in plan.FAMILIES.values():
             name = plan._name_in_a_title({"key": key, "title": title})
