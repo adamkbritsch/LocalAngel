@@ -65,7 +65,7 @@ def read_remote_token(path=None):
 
 def ensure_remote_token(path=None):
     """Write the remote token on first run and NEVER overwrite it (2026-12-26, remote connections):
-    _authorized() gates every non-loopback request on this file, but until now nothing wrote it, so
+    _why_not() gates every non-loopback request on this file, but until now nothing wrote it, so
     a remote app got 403 forever. A restart must not mint a new one either — a phone that already
     saved the old token would be locked out by a rotation it never asked for.
 
@@ -121,19 +121,21 @@ def authorized(client_ip, header_token, method, path, want):
     return bool(got) and hmac.compare_digest(got, str(want))
 
 
-def may_enter(client_ip, headers, method, path, want, owner=webfront.owner):
-    """May this request proceed? Never one that another site's page made. Then: a program of this
-    machine's own, the machine's owner through Tailscale's relay, or whoever holds the token. A
-    relayed request also comes from 127.0.0.1 and is NOT this machine (webfront.py), and one that
-    changes something has to say that it is from our page: a browser always does."""
+def why_not(client_ip, headers, method, path, want, owner=webfront.owner, system=webfront.system):
+    """None for a request that may proceed, else the sentence that says why not. Never one that another
+    site's page made. Then: a program of this machine's own, the machine's owner through Tailscale's
+    relay on a device a person sits at, or whoever holds the token. A relayed request also comes from
+    127.0.0.1 and is NOT this machine (webfront.py), and one that changes something has to say that it
+    is from our page: a browser always does."""
     if not webfront.same_site(headers):
-        return False
-    if webfront.here(client_ip, headers):
-        return True
+        return webfront.NOT_HERE
+    if webfront.here(client_ip, headers) \
+            or authorized("elsewhere", headers.get("X-Expurgate-Token"), method, path, want):
+        return None
     if webfront.relayed(headers) and (method in ("GET", "HEAD") or headers.get("Origin")) \
             and webfront.as_owner(client_ip, headers, owner()):
-        return True
-    return authorized("elsewhere", headers.get("X-Expurgate-Token"), method, path, want)
+        return webfront.turned_away(system(headers))
+    return webfront.NOT_HERE
 
 
 def parse_range(header, size):
@@ -986,10 +988,9 @@ def _stopped_on_an_error(remote_path):
 
 
 def start_film(remote_path, raw, arm=None, tier=None):
-    """(ok, reason). START (user-dictated 2026-12-27: "the experience of expurgate should mirror
-    the experience in vidangel, except when you 'start' the movie in expurgate, you're starting
-    processing instead of the movie"). One press does all of it: the filters as they stand are
-    saved, a film that failed is put back in line, a film that is finished is put in line for
+    """(ok, reason). START: the page works like VidAngel's, and where VidAngel would play the film
+    this starts the processing (decided 2026-12-27). One press does all of it: the filters as they stand
+    are saved, a film that failed is put back in line, a film that is finished is put in line for
     another edition (at `tier` when one is sent: save_plan), and the pipeline is switched on.
     Nothing is switched on for a press that was refused.
 
@@ -1136,7 +1137,7 @@ def _need_words(need):
 def status_line(automation, rows):
     """PURE. The one sentence under the title: is it on, what is it doing, and if nothing — why.
 
-    User-dictated 2026-10-06: "I want to see what's happening". The old header said Running or
+    Decided 2026-10-06: the header says what is being done at this moment. The old one said Running or
     Stopped, which is true of a film downloading at 80 MB/s and of one sitting behind a Plex stream
     for an hour alike."""
     current = automation.get("current")
@@ -1579,8 +1580,8 @@ def delete_manual_moment(fingerprint, moment_id):
 
 # ---- the whole transcript, for muting what no word list can catch --------------------------------
 #
-# User-dictated 2026-10-06: the reviewer — Adam or an AI — "should also see the entire transcribed
-# text of the movie to manually remove innuendos". The words are the scan's own (transcript.SCRATCH),
+# Decided 2026-10-06: the reviewer, a person or an AI, also sees everything that is said in the film and
+# can take out an innuendo no list has. The words are the scan's own (transcript.SCRATCH),
 # and a muted phrase becomes one decided language moment through the same map lock as every edit.
 
 def transcript_get(fingerprint):
@@ -1856,9 +1857,9 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass                                # the poll would otherwise write a line every 1.5 s
 
-    def _authorized(self):
-        return may_enter((self.client_address or ("",))[0], self.headers, self.command, self.path,
-                         read_remote_token())
+    def _why_not(self):
+        return why_not((self.client_address or ("",))[0], self.headers, self.command, self.path,
+                       read_remote_token())
 
     def _drop_the_rest(self):
         """Read and forget what a refused request carries, some of it and not for long: a connection closed
@@ -1948,12 +1949,13 @@ class Handler(BaseHTTPRequestHandler):
         self._body(json.dumps(payload).encode(), "application/json")
 
     def do_GET(self):
-        if not self._authorized():
+        why = self._why_not()
+        if why:
             if self.path.startswith("/api/"):
-                self._json({"error": "unauthorized"}, 403)
+                self._json({"error": why}, 403)
             else:
                 self.send_response(403)
-                self._body(webfront.REFUSED, webfront.TYPES[".html"])
+                self._body(webfront.refused_page(why), webfront.TYPES[".html"])
             return
         if self.path.startswith("/api/state"):
             self._json(state_answer(self.path))
@@ -2078,9 +2080,10 @@ class Handler(BaseHTTPRequestHandler):
             self._page()
 
     def do_POST(self):
-        if not self._authorized():
+        why = self._why_not()
+        if why:
             self._drop_the_rest()
-            self._json({"error": "unauthorized"}, 403)
+            self._json({"error": why}, 403)
             return
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -2303,7 +2306,7 @@ def _folder_rows(path):
     return out
 
 
-# VIDANGEL'S PAGES (Adam, 2026-12-28; engine/catalog.py has his words and what each mark means).
+# VIDANGEL'S PAGES (2026-12-28; engine/catalog.py says what they are for and what each mark means).
 _FILM_FOLDERS = tuple(r + "/Movies" for r in _MOVIE_ROOTS)
 _CATALOG_LOCK = threading.Lock()
 
@@ -2650,7 +2653,7 @@ def start_backup():
 
 def main():
     os.makedirs(MAPS_DIR, exist_ok=True)
-    ensure_remote_token()          # 2026-12-26: nothing wrote the file _authorized() had always read
+    ensure_remote_token()          # 2026-12-26: nothing wrote the file _why_not() had always read
     DECIDE_LOOKUPS["on"] = True
     recheck_decides()
     start_asking_the_noes()

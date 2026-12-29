@@ -102,6 +102,62 @@ class OwnerTests(unittest.TestCase):
         self.assertEqual(self.asked, 0)
 
 
+class DeviceTests(unittest.TestCase):
+    """The owner's servers are signed in as the owner too. Only what a person sits at comes in."""
+
+    def setUp(self):
+        mock.patch.dict(webfront._SYSTEMS, {}, clear=True).start()
+        mock.patch.object(webfront.shutil, "which", return_value="/usr/bin/tailscale").start()
+        self.addCleanup(mock.patch.stopall)
+        self.asked = []
+
+    def _says(self, system, code=0):
+        def run(argv, **_kw):
+            self.asked.append(argv[1:])
+            return mock.Mock(returncode=code, stdout=json.dumps({"Node": {"Hostinfo": {"OS": system}}}).encode())
+        return run
+
+    def test_what_a_person_sits_at_comes_in_and_a_server_does_not(self):
+        for system in ("macOS", "iOS", "windows", "android"):
+            self.assertIsNone(webfront.turned_away(system), system)
+        for system in ("linux", "Linux", "freebsd"):
+            self.assertIn(system, webfront.turned_away(system))
+        for nothing in ("", None):
+            self.assertIn("could not say", webfront.turned_away(nothing))
+
+    def test_the_machine_is_the_one_the_relay_names(self):
+        run = self._says("macOS")
+        self.assertEqual(webfront.system(RELAY, run=run, now=lambda: 1000.0), "macOS")
+        self.assertEqual(self.asked, [["whois", "--json", "100.1.2.3"]])
+        self.assertEqual(webfront.system(dict(RELAY, **{"X-Forwarded-For": "fd7a:115c:a1e0::1"}), run=run, now=lambda: 1.0), "macOS")
+        self.asked = []
+        for wrote in (None, "", "100.1.2.3, 100.9.9.9", "--socket=/tmp/x", "a-name", "100.1.2.3:80"):
+            headers = {k: v for k, v in dict(RELAY, **{"X-Forwarded-For": wrote}).items() if v is not None}
+            self.assertEqual(webfront.system(headers, run=run, now=lambda: 1000.0), "", wrote)
+        self.assertEqual(self.asked, [], "nothing but one plain address is ever asked about")
+
+    def test_an_answer_is_kept_and_none_is_asked_for_again_soon(self):
+        self.assertEqual(webfront.system(RELAY, run=self._says("x", code=1), now=lambda: 1000.0), "")
+        self.assertEqual(webfront.system(RELAY, run=self._says("iOS"), now=lambda: 1010.0), "")
+        self.assertEqual(webfront.system(RELAY, run=self._says("iOS"), now=lambda: 1016.0), "iOS")
+        self.assertEqual(webfront.system(RELAY, run=self._says("linux"), now=lambda: 1500.0), "iOS")
+        self.assertEqual(webfront.system(RELAY, run=self._says("linux"), now=lambda: 1700.0), "linux")
+
+    def test_when_tailscale_cannot_say_nobody_comes_in(self):
+        for bad in (mock.Mock(side_effect=OSError("gone")), mock.Mock(return_value=mock.Mock(returncode=0, stdout=b"[]")),
+                    mock.Mock(return_value=mock.Mock(returncode=0, stdout=b'{"Node": null}')), self._says(None), self._says(7)):
+            webfront._SYSTEMS.clear()
+            self.assertEqual(webfront.system(RELAY, run=bad, now=lambda: 1000.0), "")
+        webfront._SYSTEMS.clear()
+        webfront.shutil.which.return_value = None
+        self.assertEqual(webfront.system(RELAY, run=self._says("macOS"), now=lambda: 1000.0), "")
+
+    def test_what_a_machine_calls_itself_is_only_text_on_the_page(self):
+        page = webfront.refused_page(webfront.turned_away("<script>x</script>"))
+        self.assertNotIn(b"<script>", page)
+        self.assertIn(b"signed in to its owner", webfront.refused_page())
+
+
 class FileTests(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()

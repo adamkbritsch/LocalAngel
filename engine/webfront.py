@@ -1,10 +1,9 @@
 """The front of Expurgate: a web page the engine serves itself, and who may open it.
 
-Adam, 2026-12-28: "move expurgate to a locally hosted browser (instead of a mac app) and then
-relay it to this mac via tailscale, get rid of the mac app"; and the same hour: "make sure it is
-built with mobile in mind". So the page is engine/web/ (plain files, nothing built, nothing
-fetched from anybody but VidAngel's pictures), the engine hands it out beside its API, and
-`tailscale serve` on the engine's machine carries it to his Mac and his phone over https.
+Decided 2026-12-28: a page in the browser instead of a Mac app, made for a phone first. The page is
+engine/web/ (plain files, nothing built, nothing fetched from anybody but VidAngel's pictures), the
+engine hands it out beside its API, and `tailscale serve` on the engine's machine carries it to its
+owner's computers and phones over https.
 
 WHO GETS IN. The relay changes what "this machine" means: every request it carries reaches the
 engine FROM 127.0.0.1, which the engine trusts outright. Left at that, the relay would have
@@ -13,12 +12,17 @@ page such a device had open. So:
   - a relayed request is known by the headers a proxy adds, and is never "this machine";
   - it comes in only as the person who owns the engine's machine on Tailscale. Tailscale writes
     that login on the request itself and throws away one a caller wrote;
+  - and only from a device a person sits at (2026-12-29). A server that is signed in as the owner has the
+    owner's login too, so Tailscale is asked what the machine is. The machine told Tailscale that itself:
+    this keeps a program on a server away from the films, not somebody who has taken the server over;
   - a request another site's page made is refused, whoever's browser it came from.
 A caller straight to the port still needs the token, as before (dashboard/server.authorized).
 """
 
 import gzip
 import hashlib
+import html
+import ipaddress
 import json
 import os
 import shutil
@@ -49,10 +53,16 @@ PAGE_HEADERS = (
     ("Cross-Origin-Opener-Policy", "same-origin"),
 )
 
-REFUSED = b"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+REFUSED = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Expurgate</title><body style="background:#0a0a0a;color:#f5f5f5;font:16px system-ui;padding:32px">
-<p>Expurgate opens at its Tailscale address, on a device signed in to its owner's Tailscale.</p>
+<p>%s</p>
 """
+NOT_HERE = "Expurgate opens at its Tailscale address, on a device signed in to its owner's Tailscale."
+
+
+def refused_page(why=NOT_HERE):
+    """PURE. The whole page somebody gets who is not let in, with the one sentence that says why."""
+    return (REFUSED % html.escape(why, quote=False)).encode()
 
 
 def relayed(headers):
@@ -128,6 +138,46 @@ def owner(run=subprocess.run, now=time.time):
             me = None
     _OWNER.update(at=now(), me=me)
     return me
+
+
+# The systems of devices a person sits at, in Tailscale's words. Not here: linux, which is every server.
+SAT_AT = ("macos", "ios", "tvos", "windows", "android")
+
+
+def turned_away(system):
+    """PURE. None for a device a person sits at, else the sentence that says why it is not let in."""
+    if (system or "").lower() in SAT_AT:
+        return None
+    return "Expurgate opens only on a device somebody sits at, and " + (
+        "this one runs %s." % system if system else "Tailscale could not say what this one is.")
+
+
+_SYSTEMS = {}       # {address: (when it was asked, its system or "")}
+
+
+def system(headers, run=subprocess.run, now=time.time):
+    """What the machine a relayed request came from runs, as Tailscale knows it ("macOS", "linux"), or "" when
+    that cannot be said. Kept like owner(). The address is the relay's own word: it throws away what a
+    caller wrote there, and anything but one plain address is not asked about."""
+    try:
+        came = str(ipaddress.ip_address((headers.get("X-Forwarded-For") or "").strip()))
+    except ValueError:
+        return ""
+    at, known = _SYSTEMS.get(came, (0.0, ""))
+    if at and now() - at < (_OWNER_S if known else _RETRY_S):
+        return known
+    known, tool = "", shutil.which("tailscale")
+    if tool:
+        try:
+            got = run([tool, "whois", "--json", came], capture_output=True, timeout=5)
+            said = json.loads(got.stdout)["Node"]["Hostinfo"]["OS"] if got.returncode == 0 else ""
+            known = said if isinstance(said, str) else ""
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            known = ""
+    if len(_SYSTEMS) > 200:
+        _SYSTEMS.clear()
+    _SYSTEMS[came] = (now(), known)
+    return known
 
 
 def page_file(path, root=None):

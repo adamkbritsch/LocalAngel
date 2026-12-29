@@ -77,7 +77,8 @@ python3 engine/dashboard/server.py      # then open http://localhost:8766/
 ```
 
 To reach it from your own phone, let [Tailscale](https://tailscale.com) carry it: `tailscale serve --bg 8766`.
-The page then opens only for the Tailscale login the machine belongs to.
+The page then opens only for the Tailscale login the machine belongs to, and only on a computer, phone or
+tablet: a machine that runs Linux is taken for a server and refused.
 
 The code expects to live in `~/discretion`, from the project's first name.
 

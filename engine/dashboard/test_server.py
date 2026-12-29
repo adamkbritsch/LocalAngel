@@ -244,8 +244,8 @@ class SettingsEndpointTests(_Maps):
         self.assertEqual(server.build_state()["settings"]["download_attempts"], 3)
 
     def test_the_ai_summaries_switch_is_served_as_a_bool_and_saved_through_the_same_door(self):
-        """User-dictated 2026-12-27: "make the ai summaries optional behind a swatch in
-        settings". The app decodes it as Bool; on until switched off."""
+        """Decided 2026-12-27: the AI summaries have a switch in the settings. The app decodes it as
+        Bool; on until switched off."""
         self.assertIs(server.build_state()["settings"]["ai_summaries"], True)
         code, payload = server.apply_settings({"ai_summaries": False}, None)
         self.assertEqual((code, payload["settings"]["ai_summaries"]), (200, False))
@@ -1851,9 +1851,7 @@ class RemoteRoutingTests(unittest.TestCase):
 
 
 class WebPageTests(unittest.TestCase):
-    """The page and who gets it, over a real connection (Adam, 2026-12-28: "a locally hosted
-    browser (instead of a mac app) and then relay it to this mac via tailscale"). The rules
-    themselves are in test_webfront."""
+    """The page and who gets it, over a real connection. The rules themselves are in test_webfront."""
 
     ME = {"login": "me@example.com", "name": "box.tail1.ts.net"}
     RELAYED = {"Host": "box.tail1.ts.net", "X-Forwarded-For": "100.1.2.3",
@@ -1865,7 +1863,8 @@ class WebPageTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.d, True)
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(server, "read_remote_token", return_value="t" * 32).start()
-        mock.patch.object(server.may_enter, "__defaults__", (lambda: self.ME,)).start()
+        self.system = "macOS"
+        mock.patch.object(server.why_not, "__defaults__", (lambda: self.ME, lambda _headers: self.system)).start()
         mock.patch.object(server, "state_answer", return_value={"queue": [], "pad": "x" * 4000}).start()
         self.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.addCleanup(self.srv.server_close)
@@ -1895,6 +1894,24 @@ class WebPageTests(unittest.TestCase):
         no_login = {k: v for k, v in self.RELAYED.items() if k != "Tailscale-User-Login"}
         self.assertEqual(self._ask("/api/state", no_login)[0], 403)
         self.assertEqual(self._ask("/api/state", dict(no_login, **{"X-Expurgate-Token": "t" * 32}))[0], 200)
+
+    def test_a_server_of_the_owners_is_refused_and_told_why(self):
+        ours = dict(self.RELAYED, Origin="https://box.tail1.ts.net")
+        for self.system, why in (("linux", "runs linux"), ("", "could not say")):
+            for path in ("/", "/app.js", "/api/state"):
+                code, body, _r = self._ask(path, self.RELAYED)
+                self.assertEqual(code, 403, path)
+                self.assertIn(why, body.decode())
+            code, body, _r = self._ask("/api/gone", ours, "POST", "{}")
+            self.assertEqual(code, 403)
+            self.assertIn(why, json.loads(body)["error"])
+            self.assertEqual(self._ask("/api/state")[0], 200, "this machine's own programs")
+            self.assertEqual(self._ask("/api/state", dict(self.RELAYED, **{"X-Expurgate-Token": "t" * 32}))[0], 200)
+            stranger = self._ask("/", dict(self.RELAYED, **{"Tailscale-User-Login": "you@example.com"}))
+            self.assertEqual(stranger[0], 403)
+            self.assertNotIn(why, stranger[1].decode(), "somebody else learns nothing of it")
+        self.system = "iOS"
+        self.assertEqual(self._ask("/", self.RELAYED)[0], 200)
 
     def test_a_relayed_request_that_changes_something_says_which_page_it_is_from(self):
         """A browser always says it. A relayed one that does not is no page of ours."""
@@ -2159,9 +2176,9 @@ class AiPauseStatusTests(unittest.TestCase):
 
 
 class DecideFirstTests(_Maps):
-    """User-dictated 2026-12-27: "the deciding happens before everything, then all the processing
-    happens until it spits out the final file." VidAngel's list needs only the title and year in
-    the path, so the choices are offered, stored and counted before a film is downloaded."""
+    """Decided 2026-12-27: every choice is made first, and then the processing runs to the finished file
+    without a question. VidAngel's list needs only the title and year in the path, so the choices are
+    offered, stored and counted before a film is downloaded."""
 
     PATH = "/MediaVolume3/Movies/A Film (2001)/A Film (2001).mkv"
     TAGS = [
@@ -2413,8 +2430,8 @@ class DecideFirstTests(_Maps):
 
     def test_continue_carries_a_paused_film_on_where_it_was(self):
         """Found 2026-12-28: Deactivate in the middle of a render, then Continue on the film's
-        page: "this film is already pass2 running". Adam: "it should continue where it left off
-        when re-activated, not at the beginning of the step"."""
+        page: "this film is already pass2 running". Decided: a film that was stopped goes on where it
+        stopped, not at the beginning of the step."""
         plan = {"groups": {"word:fuck": "keep"}, "tags": {}, "rule": server.plan_mod.RULE}
         for state in ("pass2_running", "pass2_queued", "ready_for_pass_2"):
             self._paused(state, plan)
@@ -2448,8 +2465,7 @@ class DecideFirstTests(_Maps):
         self.assertEqual(self._state(), "pass1_queued")
 
     def test_start_saves_the_filters_and_switches_the_pipeline_on(self):
-        """User-dictated 2026-12-27: "when you 'start' the movie in expurgate, you're starting
-        processing instead of the movie". One press, both halves."""
+        """One press, both halves: Start starts the processing (server.start_film)."""
         self._queue(decide="needed")
         armed = []
         ok, why = server.start_film(self.PATH, {"groups": {"word:fuck": "keep"},
