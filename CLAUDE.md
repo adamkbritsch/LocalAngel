@@ -133,7 +133,9 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
     on all 4,220 lists (745,414 entries, all six pairs, nothing unnamed); `test_plan.SettingsTests` keeps it.
   - "Is this word muted?" is asked of `plan.decide`, never of `lexicon.TIERS`: heard words follow the settings too.
   - The map carries what a render needs: `tier`, `silly`, `wording`, and `mutes` where the edition mutes other kinds
-    of words than its level does (`plan.mutes`; `describe.words_muted` reads it).
+    of words than its level does (`plan.mutes`; `describe.words_muted` reads it). A render hands the last three on
+    together (`texttracks.told_as`) to whatever words a line, and one that was moved makes another edition
+    (`render_digest`); one that says what the level says anyway makes none.
 - MEASURED on 357 films' lists: PG leaves in 1,009 word entries more (nearly all of them a plain damn) and
   takes 64; PG-13 leaves in 4,975 (God, damn, bastard) and takes 64; 756 scenes go black at PG-13 that it used to leave in, and 30 at PG.
   Read both films' rows after a change to either table or to `levels.py`.
@@ -596,6 +598,8 @@ User, 2026-12-28: "it should continue where it left off when re-activated, not a
   very commands, each black frame by its own bytes with its writing, `PICTURE_REV`. A render takes over the pieces it
   would make anyway and makes the rest: one black screen a second longer was the whole picture again (55 minutes for
   Pulp Fiction). What a new piece depends on belongs into `piece_from`. The pieces go when the edition is proven.
+  So a change of WORDS raises `WORDS_REV`, never `PICTURE_REV`: the edition is made again, and only from pieces that
+  say something else.
 - **Anything that reads a film from end to end takes `abort`** and waits an AI session out.
 - **A step of the scan that failed says nothing about the file** (2026-12-29): a transcript that could not
   be made, or a VidAngel that did not answer, fails the scan with that reason. Both were called

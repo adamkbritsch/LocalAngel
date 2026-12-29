@@ -166,9 +166,15 @@ def _broken_as(was, text):
     return text
 
 
-def rows(cues, moments, rate, lx, tier, plan, black, total):
+def told_as(sm):
+    """PURE. How this edition's lines are told beside its level, as its map says, for whatever words one: {"silly",
+    "wording", "mutes"} (plan.py). None is the level's own."""
+    return dict((k, sm.get(k)) for k in ("silly", "wording", "mutes"))
+
+
+def rows(cues, moments, rate, lx, tier, plan, black, total, how=None):
     """PURE. [{"start_frame", "end_frame", "text"}]: one track's lines as an edition at `tier` shows them.
-    `black` is [(lo, hi)] frames that are black, `total` the film's frames.
+    `black` is [(lo, hi)] frames that are black, `total` the film's frames, `how` told_as's.
 
     A line of nothing but "Yeah." stays: what is a noise has to be guessed only where the scene it belongs to
     is hidden. That is on a black screen, where only a scene's sound is taken, and under a mute without a word."""
@@ -189,7 +195,7 @@ def rows(cues, moments, rate, lx, tier, plan, black, total):
             broken["txt%05d" % i] = shown
             said.append({"id": "txt%05d" % i, "start_frame": lo, "end_frame": hi, "text": "\n".join(shown), "muted": muted,
                          "under": unplaced >= spoken.HIDE_UNPLACED})
-    worded, _info = lineword.fit(said, moments, rate, tier, heard=True)
+    worded, _info = lineword.fit(said, moments, rate, tier, heard=True, **(how or {}))
     dark, out = _black(black), []
     for r in worded:
         was = broken.get(r.get("id")) or []
@@ -243,7 +249,7 @@ def build_chapters_command(ffprobe, source):
     return [ffprobe, "-v", "error", "-show_chapters", "-of", "json", source]
 
 
-def chapter_rows(chapters, late, moments, rate, lx, tier, plan, total):
+def chapter_rows(chapters, late, moments, rate, lx, tier, plan, total, how=None):
     """PURE. [(seconds, name)]: the film's chapters on the picture's clock (`late`: when its first picture
     is). A name goes through the level's words; one that says what a black screen in its chapter hides, or
     that cannot be said at the level, is "Chapter N"."""
@@ -267,7 +273,7 @@ def chapter_rows(chapters, late, moments, rate, lx, tier, plan, total):
             muted = []
             row = {"id": "c", "start_frame": 0, "end_frame": 100, "text": " ".join(spoken.said(name, hush.at(0, 100, name)[0], muted)),
                    "muted": muted}
-            worded = lineword.fit([row], [], rate, tier, heard=True)[0]
+            worded = lineword.fit([row], [], rate, tier, heard=True, **(how or {}))[0]
             name = " ".join(worded[0]["text"].split()) if worded else ""
         out.append((round(at, 3), plain if not name or lineword.MASK in name else name))
     return out
@@ -343,7 +349,7 @@ def make(source, streams, chapters, sm, black, rate, total, scanned, lx, sound, 
         full = [c for c in cues if c.get("track") == name] if name is not None else []
         tracks = []
         for key, its, shows, forced in (("foreign", few if english else [], True, True), ("full", full, not english, False)):
-            shown = rows(its, moments, rate, lx, tier, plan, black, total)
+            shown = rows(its, moments, rate, lx, tier, plan, black, total, how=told_as(sm))
             bad = set(n for n, _why in _wrong(shown, moments, rate, lx, tier, plan, black))
             shown = [r for n, r in enumerate(shown) if n not in bad]
             info["dropped"] = info.get("dropped", 0) + len(bad)
@@ -352,7 +358,7 @@ def make(source, streams, chapters, sm, black, rate, total, scanned, lx, sound, 
                 tracks.append({"path": _write(os.path.join(folder, key + ".srt"), srt(shown, rate)), "default": shows, "forced": forced,
                                "sdh": key == "full" and full[0].get("role") == "sdh", "name": "Foreign lines" if forced else "",
                                "lines": len(shown)})
-        named = chapter_rows(chapters, late, moments, rate, lx, tier, plan, total)
+        named = chapter_rows(chapters, late, moments, rate, lx, tier, plan, total, how=told_as(sm))
         info["chapters"] = len(named)
         if not tracks and not named:
             return None, info
@@ -422,7 +428,7 @@ def check(path, sm, rate, black, lx, ffmpeg, ffprobe):
     if chapters:
         end = 1 + max(int(math.ceil(float(c["start_time"]) * float(timing.parse_rate(rate)))) for c in chapters)
         end = max([end] + [int(m["end_frame"]) for m in moments])
-        ought = chapter_rows(chapters, 0.0, moments, rate, lx, tier, plan, end)
+        ought = chapter_rows(chapters, 0.0, moments, rate, lx, tier, plan, end, how=told_as(sm))
         for c, (at, name) in zip(chapters, ought):
             if " ".join(str((c.get("tags") or {}).get("title") or "").split()) != name:
                 wrong.append("a chapter's name at %.1f s has a word this level mutes, or says what a black screen hides" % at)

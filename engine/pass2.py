@@ -58,6 +58,7 @@ import longmute
 import maskqc
 import muteqc
 import muteword
+import plan as plan_mod
 import probe
 import procs
 import progress
@@ -634,6 +635,10 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 #    2026-12-29). Until then none of it was shown.
 # 11: the scenes of one black screen have one reason line together (captions.joined, 2026-12-29).
 PICTURE_REV = 11
+# What the lines SAY has a number of its own since 2026-12-29 (4, 6 and 8 to 11 were such changes): it makes another
+# edition, but a piece of the picture knows its words by its frames (piece_from), so one that says the same is taken over.
+# 1: "A love scene" at PG and "Mature content" at G and PG, no word the edition mutes.
+WORDS_REV = 1
 
 
 def x265_error(text):
@@ -1343,9 +1348,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     size = (int(vs.get("width") or 0), int(vs.get("height") or 0))
     level = framepipe.text_level(vs.get("color_transfer"))
     # `rate`: a black screen too short to read its whole line in carries the brief one.
-    texts = captions.lines_for(track_list,
-                               approved_cut_masks(sm) if is_cut else approved_visual(sm), rate,
-                               tier=sm.get("tier"), remade=remade_frames(sm, rate, filled_by))
+    texts = reasons_for(sm, track_list, rate, filled_by, is_cut)
     reasons = len(texts)
     # WHAT IS GOING ON, under the reason (user, 2026-12-27; describe.py). Made here, before
     # anything is encoded, for the same reason the captions are drawn here. Never a gate: with
@@ -1376,9 +1379,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     if said_rec:
         heard = voices.printed(heard, said_rec["lines"])
         # A scene somebody speaks in is not silent, and its reason does not say so.
-        texts = captions.lines_for(track_list, approved_visual(sm), rate, tier=sm.get("tier"),
-                                   remade=remade_frames(sm, rate, filled_by),
-                                   voiced=voiced_frames(said_rec, rate))
+        texts = reasons_for(sm, track_list, rate, filled_by, voiced=voiced_frames(said_rec, rate))
     said, said_info = [], {}
     if texts and not is_cut:
         said, said_info = summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort,
@@ -1994,12 +1995,33 @@ def silent_frames(sm):
     return [(int(m["start_frame"]), int(m["end_frame"])) for m in full_mute_moments(sm)]
 
 
+def wording_of(sm):
+    """PURE. The level whose wording this edition's lines have: the map's (plan.wording), else its own. It says how
+    plainly a line tells what happened, never what is filtered."""
+    return sm.get("wording") or sm.get("tier")
+
+
+def banned_in(sm):
+    """The words no line of this edition may have (describe.banned_by). One it MUTES is another answer than one it
+    only doesn't write: exact wording would print it over the very sound it is muted in."""
+    lx, _why = lexicon.load(voices.LEXICON)
+    return describe.banned_by(lx, sm.get("tier"), sm.get("mutes"))
+
+
+def reasons_for(sm, track_list, rate, filled_by, is_cut=False, voiced=None):
+    """{id: the reason on that black screen} (captions.lines_for), at the level describe.py times its sentences by.
+    `voiced`: a scene somebody speaks in is not silent, and its reason does not say so."""
+    return captions.lines_for(
+        track_list, approved_cut_masks(sm) if is_cut else approved_visual(sm), rate,
+        tier=describe.reason_level(wording_of(sm), banned_in(sm)), remade=remade_frames(sm, rate, filled_by), voiced=voiced)
+
+
 def spoken_for(sm, track_list, rate, scan_dir):
     """([row], info): the film's own captions for its black screens WHOSE SOUND IS OFF
     (spoken.where_silent, spoken.lines), from what the scan left in `scan_dir`. A black screen
     that keeps its sound gets none: the line is heard (user-dictated 2026-12-27: "the
     subtitles shouldn't appear on blacked blocks that still have sound"). Each line is worded
-    for the map's level, or left out at it (lineword.fit). Never raises and never fails a
+    for the map's level and settings, or left out at them (lineword.fit). Never raises and never fails a
     render: with nothing to read the answer is ([], {"why": ...}) and a black screen is as it
     was."""
     try:
@@ -2017,7 +2039,7 @@ def spoken_for(sm, track_list, rate, scan_dir):
             info["why"] = "nothing is said during this film's silent black screens"
             return rows, info
         # Last, so that whatever is shown or spoken of these lines is at the edition's level.
-        rows, worded = lineword.fit(rows, sm.get("moments"), rate, sm.get("tier"))
+        rows, worded = lineword.fit(rows, sm.get("moments"), rate, sm.get("tier"), **texttracks.told_as(sm))
         info.update(worded, shown=len(rows))
         if not rows and worded["left_out"]:
             info["why"] = ("every line said during this film's silent black screens is left "
@@ -2129,7 +2151,7 @@ def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, 
             on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)),
             sentences=sentences, longer=longer, listen=listen, young=young, plan=sm.get("plan"),
             shots=sm.get("shots"), black=[(t["start_frame"], t["end_frame"]) for t in track_list or []],
-            **({"refused": refused} if refused else {}))
+            **dict(texttracks.told_as(sm), **({"refused": refused} if refused else {})))
     except Exception as e:  # noqa: BLE001 - a voice must never be what fails a render
         return None, dict(none, why="the voices could not be made: %s" % e)
 
@@ -2150,7 +2172,8 @@ def said_in_mutes(sm, track_list, rate, cues, transcript):
     try:
         quiet = [(q["start_frame"], q["end_frame"]) for q in spoken.where_silent(track_list, silent_frames(sm))]
         lx = lexicon.load(voices.LEXICON)[0]
-        rows, _info = muteword.cover(sm.get("moments"), cues, transcript, rate, lx, sm.get("tier") or "PG", quiet)
+        rows, _info = muteword.cover(sm.get("moments"), cues, transcript, rate, lx, sm.get("tier") or "PG", quiet,
+                                     **texttracks.told_as(sm))
         never = mute_spans(word_mutes(sm), rate)
         return (cleanword.sentences(rows, cues, transcript, rate, never),
                 longmute.lines(rows, sm.get("moments"), transcript, rate, never, cues),
@@ -2323,8 +2346,7 @@ def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=No
     if not summaries:
         return [], {"off": True}
     progress.note("describing what is behind the black screens")
-    lx, _lx_why = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
-    banned = lambda w: bool(lx.match(w))  # noqa: E731 - one word, asked by both
+    banned, level = banned_in(sm), wording_of(sm)
 
     def too_slow(jobs):
         """Those of these lines that would hold the film up (linetime.py)."""
@@ -2339,9 +2361,9 @@ def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=No
         print("[pass2] who is in the black screens could not be asked, so none is described: %s" % e, flush=True)
         return [], {"why": "who is in them could not be asked (%s)" % e}
     try:
-        slow = too_slow(told.asked(approved_visual(sm), rows, sm.get("tier")))
+        slow = too_slow(told.asked(approved_visual(sm), rows, level))
         rows = [dict(r, description=None) if r.get("description") in slow else r for r in rows or []] if slow else rows
-        said = told.events(track_list, approved_visual(sm), rows, rate, sm.get("tier"), banned, busy)
+        said = told.events(track_list, approved_visual(sm), rows, rate, level, banned, busy)
     except Exception as e:  # noqa: BLE001 - a sentence must never be what fails a render
         print("[pass2] VidAngel's sentences could not be used: %s" % e, flush=True)
         said = []
@@ -2352,7 +2374,7 @@ def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=No
             "describing what is behind the black screens (%d of %d)" % (n, total)),
         on_frames=lambda n, total: progress.note(
             "reading the frames behind the black screens (%d of %d)" % (n, total)),
-        tier=sm.get("tier"), busy=busy, told=said, too_slow=too_slow, young=young)
+        tier=level, busy=busy, told=said, too_slow=too_slow, young=young)
     if young:
         info.setdefault("dropped", {})["black screen(s) not described, somebody young is in the scene"] = len(young)
     if slow:
@@ -2413,6 +2435,14 @@ def render_digest(sm, described=None, filled=None, voiced=None, worded=None):
     # texts: and for its subtitles and chapters (texts_for).
     if worded is not None:
         what["texts"] = worded
+    what["words"] = WORDS_REV
+    # told: a setting that was moved, and only then: a map that spells out its level's own is no other edition.
+    how, tier = texttracks.told_as(sm), sm.get("tier")
+    own = {"silly": plan_mod.silly(None, tier), "wording": tier, "mutes": describe.words_muted(tier)}
+    how["mutes"] = describe.words_muted(tier, how["mutes"])
+    moved = dict((k, sorted(v) if k == "mutes" else v) for k, v in how.items() if v is not None and v != own[k])
+    if moved:
+        what["told"] = moved
     blob = json.dumps(what, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()
 

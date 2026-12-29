@@ -835,7 +835,7 @@ class SummarySwitchTests(unittest.TestCase):
     def test_switched_on_the_films_black_screens_are_described_at_its_tier(self):
         from unittest import mock
         lx = mock.Mock()
-        lx.match.side_effect = lambda w: w == "hell"
+        lx.match.side_effect = lambda w: ("profanity", "mild", "hell") if w == "hell" else None
         with mock.patch.object(pass2.describe, "ensure",
                                return_value=(["note"], {"spans": 1})) as ensure, \
                 mock.patch.object(pass2.lexicon, "load", return_value=(lx, "")), \
@@ -2142,7 +2142,7 @@ class SpokenWiringTests(unittest.TestCase):
 
     def test_the_render_tells_the_reason_line_which_scenes_those_are(self):
         import inspect
-        self.assertIn("remade=remade_frames(sm, rate, filled_by)", inspect.getsource(pass2.run))
+        self.assertIn("remade=remade_frames(sm, rate, filled_by)", inspect.getsource(pass2.reasons_for))
 
     def test_only_lines_read_in_silence_cost_the_sentence_its_time(self):
         heard = [{"id": "say0001", "start_frame": 250, "end_frame": 300, "text": "Ten chars."},
