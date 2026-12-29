@@ -64,6 +64,17 @@ export function covered(spans) {
   return sum;
 }
 
+/// Two black screens of scenes a slot apart are one: what is between them is black too (edges.joined). In
+/// VidAngel's times the hole is a whole slot.
+const joined = (spans) => {
+  const out = [];
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const last = out[out.length - 1];
+    if (last && a - last[1] <= SLOT_S) last[1] = Math.max(last[1], b); else out.push([a, b]);
+  }
+  return out;
+};
+
 /// How many of a row's words are in the picture: all of them, and the ones that are on. A flag is no word.
 export const seenIn = (p, g) => {
   const seen = (g.tags || []).filter((t) => t.seen && !t.symbol);
@@ -72,7 +83,7 @@ export const seenIn = (p, g) => {
 
 /// What the edition will be with the switches as they stand: {black: seconds, words, seen, sounds}.
 export function outcome(p, groups) {
-  const spans = [];
+  const spans = [], flags = [];
   let words = 0, seen = 0, sounds = 0;
   for (const g of groups) {
     if (g.kind === "scene") {
@@ -81,9 +92,9 @@ export function outcome(p, groups) {
     else {
       // One that is in the picture is muted too only where it is also said.
       const silent = (g.tags || []).filter((t) => t.seen && !t.said && isOn(p, g, t)).length;
-      for (const t of g.tags || []) if (t.symbol && isOn(p, g, t)) spans.push([t.start || 0, endOf(t)]);
+      for (const t of g.tags || []) if (t.symbol && isOn(p, g, t)) flags.push([t.start || 0, endOf(t)]);
       seen += seenIn(p, g).on; words += onCount(p, g) - silent;
     }
   }
-  return { black: covered(spans), words, seen, sounds };
+  return { black: covered([...joined(spans), ...flags]), words, seen, sounds };
 }

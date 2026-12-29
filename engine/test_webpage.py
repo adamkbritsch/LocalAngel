@@ -54,6 +54,14 @@ class PicksTests(unittest.TestCase):
         self.assertEqual(got["both"], [2, 1], "one that is said as well is muted and covered")
         self.assertEqual(got["s"], [{"all": 2, "on": 1}, {"all": 0, "on": 0}])
 
+    def test_two_black_screens_a_slot_apart_are_counted_as_the_one_they_become(self):
+        """edges.joined. The page says "black screen for up to", and the film would have been black for longer."""
+        got = run("""const at = (starts, more) => ({ key: "scene:v", kind: "scene", actions: ["keep", "filter"], default: "filter", tags: starts.map((s) => ({ id: "s" + s, start: s, default: "filter" })), ...more });
+          const flag = { key: "word:x", kind: "word", actions: ["keep", "mute"], default: "keep", tags: [{ id: "f", start: 24, seen: true, symbol: true, default: "mute" }] };
+          const black = (...groups) => pick.outcome(pick.fromPlan(null), groups).black;
+          out.b = [black(at([0, 12])), black(at([0, 18])), black(at([0]), at([12], { key: "scene:w" })), black(at([12, 0, 24])), black(at([12]), flag)];""")
+        self.assertEqual(got["b"], [18, 12, 18, 30, 12], "a flag is black for its own time alone")
+
     def test_a_flag_somebody_switches_on_is_a_black_screen_and_no_word(self):
         """Nothing is looked for in the picture then (written.symbol): the whole screen is black for its time."""
         got = run(GROUPS + """G[0].tags[1].seen = G[0].tags[1].symbol = true; const on = pick.setEntry(none, G[0], G[0].tags[1], true);
