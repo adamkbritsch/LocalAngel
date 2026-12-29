@@ -105,6 +105,12 @@ class TestDtwGuard(unittest.TestCase):
 
 
 class TestTokenParsing(unittest.TestCase):
+    def test_a_word_whisper_censored_is_read_as_the_word(self):
+        """Its own stars: no rule downstream knows "f***", so it was never muted."""
+        toks = [tok(" Oh,", 50, 40, 50), tok(" f", 80, 60, 70), tok("***", 90, 70, 90),
+                tok(" me", 110, 90, 110), tok(".", 112, 110, 112)]
+        self.assertEqual([w["text"] for w in asr.words_from_tokens(toks)], ["Oh,", "fuck", "me."])
+
     def test_drops_special_tokens(self):
         doc = {"transcription": [{"tokens": [
             {"text": "[_BEG_]", "t_dtw": -1, "offsets": {"from": 0, "to": 0}},

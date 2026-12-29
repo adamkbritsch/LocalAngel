@@ -157,7 +157,7 @@ class TestLoad(unittest.TestCase):
 
 
 class CensoredFormTests(unittest.TestCase):
-    """Subtitles censor; the transcript never does (2026-10-07)."""
+    """Subtitles censor (2026-10-07), and whisper does now and then (2026-12-29)."""
 
     def setUp(self):
         self.lx, _ = lexicon.load(None)
@@ -177,6 +177,14 @@ class CensoredFormTests(unittest.TestCase):
         self.assertIsNone(self.lx.match_any("hello"))
         self.assertEqual(self.lx.match_any("damn")[:3], self.lx.match("damn"))
 
+    def test_a_word_whisper_wrote_with_stars_is_the_word_it_heard(self):
+        """Seen 2026-12-29 in Drive's own sound: "Oh, f***." and "f*****g." for one word, heard twice."""
+        for wrote, said in (("f***.", "fuck."), ("F***,", "Fuck,"), ("f*****g", "fucking"),
+                            ("s**t.", "shit."), ("b****?", "bitch?"), ("f***ing", "fucking"),
+                            ("a**hole", "asshole"), ("motherf*****s", "motherfuckers"), ("f**", "fuck")):
+            self.assertEqual(lexicon.unstarred(wrote), said)
+        for plain in ("just--", "****", "*", "f--", "2*3", "hello", "", None):
+            self.assertEqual(lexicon.unstarred(plain), plain)
 
 class DriveWordsTests(unittest.TestCase):
     def test_the_word_vidangel_takes_twice_in_drive_is_on_the_list(self):

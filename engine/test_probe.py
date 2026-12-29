@@ -76,6 +76,18 @@ class TestAudioSelection(unittest.TestCase):
         self.assertEqual(probe.pick_english_audio(
             [{"tags": {}, "disposition": {}}, {"tags": {}, "disposition": {}}]), 0)
 
+    def test_the_narrator_for_blind_viewers_is_never_the_films_sound(self):
+        """The Red Turtle: French, its two "Audio Description" tracks and a commentary. The English
+        narration was the only track called English that was not turned away."""
+        tracks = [{"tags": {"language": "fre"}, "disposition": {"default": 1}},
+                  {"tags": {"language": "fre", "title": "Audio Description"}},
+                  {"tags": {"language": "eng", "title": "Audio Description"}},
+                  {"tags": {"language": "eng", "title": "Commentary"}}]
+        self.assertEqual(probe.pick_english_audio(tracks), 0)
+        for title in ("English (Described Video)", "Descriptive Audio"):
+            tracks[2]["tags"]["title"] = title
+            self.assertEqual(probe.pick_english_audio(tracks), 0)
+
     def test_all_commentary_returns_none_rather_than_shipping_one(self):
         streams = [{"tags": {"title": "Commentary"}, "disposition": {"comment": 1}}]
         self.assertIsNone(probe.pick_english_audio(streams))

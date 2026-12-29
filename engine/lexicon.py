@@ -355,8 +355,9 @@ class Lexicon(object):
 
     def match_censored(self, word):
         """PURE-ish. (category, severity, base, True) for a CENSORED spelling — "f***", "sh*t", "f###",
-        "f--k", "f\u2014" — or None. Subtitles censor; the transcript never does, so without this a cue
-        that prints a masked word proves nothing and the cross-check could not see the word it marks.
+        "f--k", "f\u2014" — or None. Subtitles censor (whisper too, now and then: unstarred reads its words
+        before they get here), so without this a cue that prints a masked word proves nothing and the
+        cross-check could not see the word it marks.
 
         "*", "#", "@", "$", "%" and each hyphen of a run of two or more stand for one letter; an em dash
         stands for one or more. A single hyphen is just a hyphen ("all-right"). A mask at the END is
@@ -412,6 +413,34 @@ class Lexicon(object):
                 rev = cat == "deity" and reverent_use(words, i)
                 out.append((i, w, cat, sev, rev) if rev else (i, w, cat, sev))
         return out
+
+
+_STARRED = re.compile(r"[a-z][a-z*]*", re.I)
+_BUILT_IN = []
+
+
+def unstarred(word):
+    """PURE-ish. The word whisper meant where it wrote one with stars: "f***." -> "fuck.", and
+    anything else as it came. MEASURED 2026-12-29: heard a few seconds at a time it does this to a
+    swear word now and then, and nothing after it (the mute, the aligner, the clean word said
+    instead) knows "f***". A star is one letter where a word fits so, else any number; a slur is
+    read only where nothing else fits, as match_censored does."""
+    s = str(word or "")
+    m = _STARRED.search(s) if "*" in s else None
+    if not m or "*" not in m.group():
+        return word
+    if not _BUILT_IN:
+        _BUILT_IN.append(Lexicon())
+    seen = m.group().lower()
+    fits = []
+    for star in ("[a-z]", "[a-z]*"):
+        rx = re.compile(re.sub(r"\*+", lambda r: star * len(r.group()) if star == "[a-z]" else star, seen))
+        fits.append([(f, hit) for f, hit in _BUILT_IN[0].index.items() if rx.fullmatch(f)])
+    fits = next((k for k in [[x for x in some if x[1][0] != "slur"] for some in fits] + fits if k), None)
+    if not fits:
+        return word
+    best = max(fits, key=lambda x: (x[1][1], x[0] == x[1][2], -abs(len(x[0]) - len(seen))))[0]
+    return s[:m.start()] + (best.capitalize() if m.group()[0].isupper() else best) + s[m.end():]
 
 
 def load(path=None, entries=None):

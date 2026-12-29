@@ -30,7 +30,14 @@ import re
 import sys
 
 TEXT_CODECS = ("subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text")
-IMAGE_CODECS = ("hdmv_pgs_subtitle",)
+IMAGE_CODECS = {"hdmv_pgs_subtitle": "pgs", "dvd_subtitle": "vobsub"}
+FILE_OF = {"text": ".srt", "pgs": ".sup", "vobsub": ".mks"}
+ENGLISH = ("eng", "en", "en-us", "en-gb")
+# Is this track in English? MEASURED 2026-12-29: these are 24 to 26% of the words of Drive's and 23%
+# of Pulp Fiction's subtitles. Words other languages have too ("me", "of", "was", "for") are left out.
+ENGLISH_WORDS = frozenset("the you and what that this your don't have with are they it's i'm to "
+                          "that's you're can't know just he his my".split())
+ENGLISH_SHARE = 0.1
 # Cue edges are loose against the words they carry: measured on Drive, a cue's first word started up
 # to 1.41 s before the cue and its last word ended up to 1.02 s after. 1.5 s either side covers both.
 WINDOW_CS = 150
@@ -53,31 +60,37 @@ def pick_tracks(streams):
 
     Every full English track is used — plain AND SDH, because SDH is usually closer to verbatim and a
     plain track sometimes catches a line the SDH one paraphrased. FORCED tracks are skipped (they only
-    carry the foreign-language lines), and so are commentary tracks. VobSub and anything unknown are
-    reported with kind "unsupported" so the reason is visible rather than silent."""
-    out = []
+    carry the foreign-language lines), and so are commentary tracks. Anything unknown is reported
+    with kind "unsupported" so the reason is visible rather than silent.
+
+    A film with none of those is still read where it can be (MEASURED 2026-12-29, 11 of 806 films):
+    an English track that is only MARKED forced, else every track whose language nobody wrote down
+    (`unnamed`: read_all keeps those that turn out to be English)."""
+    full, marked, unnamed = [], [], []
     for s in streams or []:
         if s.get("codec_type") not in (None, "subtitle"):
             continue
         lang = _tag(s, "language").lower()
-        if lang not in ("eng", "en", "en-us", "en-gb"):
-            continue
         title = _tag(s, "title")
         disp = s.get("disposition") or {}
         tl = title.lower()
-        if disp.get("forced") or "forced" in tl or "commentary" in tl or disp.get("comment"):
+        if lang not in ENGLISH + ("", "und") or "forced" in tl or "commentary" in tl or disp.get("comment"):
             continue
         codec = str(s.get("codec_name") or "")
-        if codec in TEXT_CODECS:
-            kind = "text"
-        elif codec in IMAGE_CODECS:
-            kind = "pgs"
-        else:
-            kind = "unsupported"
+        kind = "text" if codec in TEXT_CODECS else IMAGE_CODECS.get(codec, "unsupported")
         role = "sdh" if (disp.get("hearing_impaired") or "sdh" in tl or "hearing" in tl) else "full"
-        out.append({"index": int(s.get("index")), "codec": codec, "kind": kind, "role": role,
-                    "title": title})
-    return out
+        t = {"index": int(s.get("index")), "codec": codec, "kind": kind, "role": role, "title": title}
+        if lang not in ENGLISH:
+            unnamed.append(dict(t, unnamed=True))
+        else:
+            (marked if disp.get("forced") else full).append(t)
+    return full or marked or unnamed
+
+
+def in_english(cues):
+    """PURE. Whether these lines are, by how many of their words only English has."""
+    words = re.findall(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)?", " ".join(c.get("text") or "" for c in cues).lower())
+    return sum(w.replace("\u2019", "'") in ENGLISH_WORDS for w in words) >= max(1, ENGLISH_SHARE * len(words))
 
 
 def build_extract_command(ffmpeg, src, track, out_path):
@@ -91,6 +104,8 @@ def build_extract_command(ffmpeg, src, track, out_path):
            "-map", "0:%d" % int(track["index"])]
     if track["kind"] == "pgs":
         cmd += ["-c", "copy", "-f", "sup"]
+    elif track["kind"] == "vobsub":
+        cmd += ["-c", "copy", "-f", "matroska"]
     else:
         cmd += ["-c:s", "srt", "-f", "srt"]      # ass/ssa/mov_text/webvtt all convert to SRT
     return cmd + [out_path]
@@ -572,7 +587,7 @@ def carry_refined(read_only, previous):
 def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None, abort=None,
              say=None, on_progress=None, picture_start=0):
     """(cues, report). Every usable English subtitle the film has: its embedded tracks (text parsed,
-    PGS decoded here and read by the OCR worker) and any sidecar .srt the runner fetched into
+    pictures decoded here and read by the OCR worker) and any sidecar .srt the runner fetched into
     <work_dir>/subs/sidecar. A track that fails is reported and skipped — subtitles add recall, so
     their absence must never fail a scan. `ocr(manifests, out_json, custom_words, on_progress, abort)`
     and `run(argv, abort)` (-> object with returncode/stderr/aborted) are injected by pass1.
@@ -581,6 +596,7 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
     off every one of them."""
     import pgs
     import probe
+    import vobsub
     say = say or (lambda m: None)
     sdir = os.path.join(work_dir, "subs")
     os.makedirs(sdir, exist_ok=True)
@@ -596,7 +612,7 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
             continue
         if abort is not None and abort.is_set():
             break
-        out = os.path.join(sdir, name + (".sup" if t["kind"] == "pgs" else ".srt"))
+        out = os.path.join(sdir, name + FILE_OF[t["kind"]])
         r = run(build_extract_command(ffmpeg, source, t, out), abort)
         if getattr(r, "aborted", False):
             break
@@ -612,13 +628,22 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
                 continue
             for c in got:
                 c.update(track=name, role=t["role"])
+            if t.get("unnamed") and not in_english(got):
+                entry["skipped"] = "not in English"
+                continue
             cues += got
             entry["cues"] = len(got)
         else:
             try:
-                m = pgs.write_cues(out, os.path.join(sdir, name), name)
+                if t["kind"] == "vobsub":
+                    r = run(vobsub.build_packets_command(probe.FFPROBE, out), abort)
+                    if getattr(r, "aborted", False):
+                        break
+                    m = pgs.write_pngs(vobsub.cues(json.loads(r.stdout)), os.path.join(sdir, name), name)
+                else:
+                    m = pgs.write_cues(out, os.path.join(sdir, name), name)
             except Exception as e:  # noqa: BLE001 — one bad track is skipped, never the scan
-                entry["skipped"] = "PGS unreadable: %s: %s" % (type(e).__name__, e)
+                entry["skipped"] = "%s unreadable: %s: %s" % (t["codec"], type(e).__name__, e)
                 continue
             mpath = os.path.join(sdir, name + ".manifest.json")
             save_json(mpath, m)
@@ -631,8 +656,14 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
             with open(got) as f:
                 results = json.load(f).get("results") or []
             roles = {n: r for _m, n, r in manifests}
+            foreign = set()
+            for t in report["tracks"]:
+                if t.get("unnamed") and t["name"] in roles \
+                        and not in_english([c for c in results if c["track"] == t["name"]]):
+                    foreign.add(t["name"])
+                    t["skipped"] = "not in English"
             for c in results:
-                if (c.get("text") or "").strip():
+                if (c.get("text") or "").strip() and c["track"] not in foreign:
                     cues.append({"track": c["track"], "role": roles.get(c["track"], "full"),
                                  "start_cs": c["start_cs"], "end_cs": c["end_cs"], "text": c["text"],
                                  "confidence": c.get("confidence")})
@@ -690,7 +721,10 @@ def stage_params(streams, reader=None):
     Vision is left unnamed because every scan made before 2026-12-27 was Vision's and is still
     good. Any other reader is named, which is also what throws away the Ally's scans from before
     it had one: they recorded "0 subtitle lines" as a finished step (live-caught that day)."""
-    params = {"tracks": [[t["index"], t["codec"], t["role"]] for t in pick_tracks(streams)]}
+    tracks = pick_tracks(streams)
+    params = {"tracks": [[t["index"], t["codec"], t["role"]] for t in tracks]}
+    if any(t["kind"] == "vobsub" for t in tracks):      # recorded as read, with nothing, until 2026-12-29
+        params["pictures"] = "vobsub"
     if reader and reader != VISION_READER:
         params["reader"] = reader
     return params

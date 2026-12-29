@@ -297,7 +297,7 @@ def pick_english_audio(streams):
         title = ((s.get("tags") or {}).get("title") or "").lower()
         disp = s.get("disposition") or {}
         return (disp.get("comment") == 1 or disp.get("visual_impaired") == 1
-                or "comment" in title or "descriptive" in title)
+                or "comment" in title or "descri" in title)
 
     usable = [(i, s) for i, s in enumerate(streams) if not is_commentary(s)]
     if not usable:

@@ -186,13 +186,18 @@ def cues(data):
 
 
 def write_cues(sup_path, out_dir, track):
-    """Parse a .sup and write each cue's bitmaps as PNGs. Returns the manifest the OCR worker reads:
-    {"track", "cues": [{"cue", "start_cs", "end_cs", "images": [{"png", "x", "y", "w", "h"}]}]}."""
+    """write_pngs of a .sup file."""
     with open(sup_path, "rb") as f:
-        data = f.read()
+        return write_pngs(cues(f.read()), out_dir, track)
+
+
+def write_pngs(shown, out_dir, track):
+    """Write each cue's bitmaps (what `cues` answers, vobsub.cues too) as PNGs. Returns the manifest
+    the OCR worker reads: {"track", "cues": [{"cue", "start_cs", "end_cs", "images": [{"png", "x",
+    "y", "w", "h"}]}]}."""
     os.makedirs(out_dir, exist_ok=True)
     manifest = {"schema": 1, "track": track, "cues": []}
-    for k, c in enumerate(cues(data)):
+    for k, c in enumerate(shown):
         images = []
         for j, (x, y, w, h, gray) in enumerate(c["objects"]):
             if not (w and h):

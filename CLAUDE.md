@@ -1128,6 +1128,17 @@ one in the slot is muted too, and **a slot with one tag left unfound stays silen
 a word in it. Pulp Fiction: 52 whole stretches became 46. A caption hides one or more of a muted
 word: whisper wrote "slope's" where the subtitle says "slopes" (`spoken.hush`).
 
+**Whisper writes some swear words with stars** ("Oh, f***.", MEASURED 2026-12-29 on short stretches
+of Drive), and nothing after it knows that word. `lexicon.unstarred` reads it as the word it stands
+for, in `asr.words_from_tokens`, so everything downstream gets "fuck".
+
+**Which subtitles a film has, over all 806 films** (headers read 2026-12-29): 30 have their English ones
+only as DVD pictures (VobSub), which nothing could read until then (`engine/vobsub.py` makes them the
+same pictures `pgs.py` does, for the same reader); 11 more had a track that was passed over, because
+nobody wrote its language down (kept when its words are English, `subtitles.in_english`) or because it
+carries the "forced" mark though every line is in it. 49 have none in the file. A sound track
+called "Audio Description" is never the film's sound (`probe.pick_english_audio`; The Red Turtle).
+
 **What is read as a prayer is HEARD in the film** (`lexicon.reverent_use`): "God bless you" keeps its
 God, unless VidAngel has a tag on it. The rule was a word like "hand", "love" or "will" within two
 words, written for a reviewer who looked at the card, and nobody does now. So "with a goddamn hand

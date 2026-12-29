@@ -44,8 +44,31 @@ class TrackTests(unittest.TestCase):
         self.assertEqual([t["index"] for t in got], [9])
 
     def test_an_unreadable_codec_is_reported_not_dropped(self):
-        got = st.pick_tracks([self._s(3, "dvd_subtitle")])
+        got = st.pick_tracks([self._s(3, "dvb_teletext")])
         self.assertEqual(got[0]["kind"], "unsupported")
+
+    def test_dvd_subtitles_are_read(self):
+        """30 of the library's 806 films have their English subtitles only so (2026-12-29)."""
+        got = st.pick_tracks([self._s(2, "dvd_subtitle"), self._s(3, "dvd_subtitle", lang="ger")])
+        self.assertEqual([(t["index"], t["kind"]) for t in got], [(2, "vobsub")])
+        self.assertEqual(st.build_extract_command("ffmpeg", "/f.mkv", got[0], "/o.mks")[-5:],
+                         ["-c", "copy", "-f", "matroska", "/o.mks"])
+
+    def test_a_film_with_nothing_better_has_the_track_it_calls_forced_read(self):
+        """The Spy Next Door and The Adventures of Food Boy: one English track each, every line in
+        it, with the "forced" mark on. One that is NAMED forced holds a few signs and no talk."""
+        whole = self._s(3, "subrip", title="Eng BD-PGS", forced=1)
+        self.assertEqual([t["index"] for t in st.pick_tracks([whole, self._s(4, "subrip", title="{Forced}", forced=1)])], [3])
+        self.assertEqual([t["index"] for t in st.pick_tracks([whole, self._s(5, "subrip")])], [5])
+
+    def test_tracks_nobody_named_a_language_for_are_read_when_none_is_english(self):
+        """Idiocracy, The Giver, A Star Is Born and six more. What language each is in shows once
+        it is read (ReadAllTests)."""
+        got = st.pick_tracks([self._s(3, "subrip", lang=""), self._s(4, "mov_text", lang="und"),
+                              self._s(5, "subrip", lang="ita"), self._s(6, "subrip", lang="", title="Forced")])
+        self.assertEqual([(t["index"], t.get("unnamed")) for t in got], [(3, True), (4, True)])
+        self.assertEqual([t["index"] for t in st.pick_tracks([self._s(3, "subrip", lang=""), self._s(7, "subrip")])],
+                         [7])
 
     def test_extraction_shares_the_wavs_clock(self):
         """The file's own times, less the first picture's (read_all): the WAV begins there. Real
@@ -391,6 +414,60 @@ class ReadAllTests(unittest.TestCase):
         self.assertIn("extraction failed", rep["tracks"][1]["skipped"])
         self.assertEqual(rep["sidecars"], 1)
 
+    def test_a_track_nobody_named_a_language_for_counts_only_in_english(self):
+        said = {"0:3": ["You know what that is?", "I don't have the money with me.", "Go to hell."],
+                "0:4": ["Sai che cosa sono?", "Non ho i soldi con me.", "Va' all'inferno, in the end."]}
+
+        def run(argv, abort):
+            with open(argv[-1], "w") as f:
+                for k, line in enumerate(said[argv[argv.index("-map") + 1]]):
+                    f.write("%d\n00:00:%02d,000 --> 00:00:%02d,000\n%s\n\n" % (k + 1, 10 * k, 10 * k + 2, line))
+            return self._R()
+        streams = [{"index": i, "codec_type": "subtitle", "codec_name": "subrip", "tags": {}} for i in (3, 4)]
+        cues, rep = st.read_all("/film.mkv", streams, self.d, "ffmpeg", ocr=None, run=run)
+        self.assertEqual([c["text"] for c in cues], said["0:3"])
+        self.assertEqual([t.get("skipped") for t in rep["tracks"]], [None, "not in English"])
+        self.assertEqual(rep["cues"], 3)
+
+    def test_dvd_subtitles_go_through_the_reader(self):
+        import test_vobsub as tv
+        streams = [{"index": 2, "codec_type": "subtitle", "codec_name": "dvd_subtitle",
+                    "tags": {"language": "eng"}, "disposition": {}}]
+
+        def run(argv, abort):
+            r = self._R()
+            if "-show_data" in argv:
+                self.assertTrue(argv[-1].endswith("s2_full.mks"))
+                r.stdout = json.dumps(tv.doc((10.0, tv.spu(tv.TOP, tv.BOTTOM))))
+            else:
+                open(argv[-1], "wb").close()
+            return r
+
+        def ocr(manifests, out, custom, cb, abort):
+            with open(manifests[0]) as f:
+                (c,) = json.load(f)["cues"]
+            self.assertTrue(os.path.exists(c["images"][0]["png"]))
+            with open(out, "w") as f:
+                json.dump({"results": [dict(c, track="s2_full", text="Go to hell", confidence=1.0)]}, f)
+            return True, out
+        cues, rep = st.read_all("/film.mkv", streams, self.d, "ffmpeg", ocr=ocr, run=run)
+        self.assertEqual([(c["text"], c["start_cs"], c["track"]) for c in cues], [("Go to hell", 1000, "s2_full")])
+        self.assertEqual(rep["tracks"][0]["images"], 1)
+
+    def test_a_dvd_track_that_cannot_be_read_is_skipped_not_fatal(self):
+        streams = [{"index": 2, "codec_type": "subtitle", "codec_name": "dvd_subtitle",
+                    "tags": {"language": "eng"}, "disposition": {}}]
+        for printed in ("", "{}", "not json"):
+            def run(argv, abort):
+                r = self._R()
+                r.stdout = printed
+                if "-show_data" not in argv:
+                    open(argv[-1], "wb").close()
+                return r
+            cues, rep = st.read_all("/film.mkv", streams, self.d, "ffmpeg", ocr=None, run=run)
+            self.assertEqual(cues, [])
+            self.assertIn("unreadable", rep["tracks"][0]["skipped"])
+
     def test_a_malformed_image_track_is_skipped_not_fatal(self):
         """Review 2026-10-07: a truncated PGS raised IndexError straight out of the scan."""
         streams = [{"index": 6, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
@@ -436,6 +513,11 @@ class ReaderTests(unittest.TestCase):
                 "tags": {"language": "eng"}},
                {"index": 7, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
                 "tags": {"language": "eng", "title": "SDH"}}]
+
+    def test_a_film_whose_dvd_subtitles_could_not_be_read_is_read_again(self):
+        """Its scan recorded no lines and a finished step, under the same track."""
+        dvd = [{"index": 2, "codec_type": "subtitle", "codec_name": "dvd_subtitle", "tags": {"language": "eng"}}]
+        self.assertEqual(st.stage_params(dvd), {"tracks": [[2, "dvd_subtitle", "full"]], "pictures": "vobsub"})
 
     def test_a_mac_reads_with_vision_and_everything_else_with_tesseract(self):
         self.assertEqual(st.reader_name("darwin"), "vision")

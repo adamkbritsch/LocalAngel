@@ -20,6 +20,7 @@ import subprocess
 
 import cancel
 import card
+import lexicon
 import procs
 import timing
 import versions
@@ -318,7 +319,7 @@ def words_from_tokens(tokens):
         seen = [d for _t, d, _f, _to, _p in rows if d is not None and d >= 0]
         if seen:
             before = float(seen[-1])
-        text = "".join(r[0] for r in rows).strip()
+        text = lexicon.unstarred("".join(r[0] for r in rows).strip())
         if text:
             w = {"text": text, "start_cs": max(0.0, float(start)),
                  "end_cs": max(0.0, float(start), float(end)), "prob": rows[0][4]}
