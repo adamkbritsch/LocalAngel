@@ -185,7 +185,7 @@ _EXPLICIT = [(re.compile(p, re.I), to) for p, to in (
     (r"\b(?:goes) down on %s\b" % _WHO, _to(r"makes love to \1", r"kisses \1", r"kisses \1")),
     (r"\b(?:going) down on %s\b" % _WHO, _to(r"making love to \1", r"kissing \1", r"kissing \1")),
     (r"\b(?:went|gone) down on %s\b" % _WHO, _to(r"made love to \1", r"kissed \1", r"kissed \1")),
-    (r"\b(?:an? |some )?(?:oral (?:sex|pleasure)|anal (?:sex|intercourse)|(?:blow|hand|rim)[ -]?jobs?)\b", _ALL("a kiss")),
+    (r"\b(?:an? |some |the )?(?:oral (?:sex|pleasure)|anal (?:sex|intercourse)|(?:blow|hand|rim)[ -]?jobs?)\b", _ALL("a kiss")),
     (r"\b(?:come|cum) inside (?:of )?(me|her|you)\b", _to(r"make love to \1", r"make love to \1", r"kiss \1")),
     (r"\b(?:coming|cumming) inside (?:of )?(me|her|you)\b",
      _to(r"making love to \1", r"making love to \1", r"kissing \1")),

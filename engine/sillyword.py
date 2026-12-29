@@ -375,6 +375,14 @@ OTHERS = {
     "fart": lambda b, a: ("geezer",) if re.search(r"\bold $", b, re.I) else ("toot",),
     "farts": lambda b, a: ("geezers",) if re.search(r"\bold $", b, re.I) else ("toots",),
     "farted": ("tooted",), "farting": ("tooting",), "turd": ("stinker",), "turds": ("stinkers",),
+    "pee": ("tinkle",), "peed": ("tinkled",), "peeing": ("tinkling",),
+    "poop": lambda b, a: ("break",) if re.search(r"\ban? $", b, re.I) else
+    ("go potty",) if _TO_DO.search(b) else ("dirt",),
+    "pooped": lambda b, a: ("bushed",) if re.search(
+        r"\b(?:i'm|i am|you're|he's|she's|we're|they're|is|are|was|were|look|so|all) $", b, re.I)
+    else ("made a mess",),
+    "pooping": ("going potty",), "buttocks": ("behind",), "clitoris": ("knee",),
+    "cunnilingus": ("kissing",), "fellatio": ("kissing",),
     "frigging": ("doggone",), "friggin": ("doggone",), "fricking": ("doggone",),
     "frickin": ("doggone",), "freaking": ("doggone",), "freakin": ("doggone",),
     "effing": ("doggone",), "bloody": ("blooming",), "bollocks": ("nonsense",),
@@ -383,6 +391,15 @@ OTHERS = {
     "tosser": ("twit",), "tossers": ("twits",),
     "lord": lambda b, a: ("grief",) if re.search(r"\bgood $", b, re.I) else ("goodness",),
     "lordy": ("goodness",),
+}
+# The same of two words.
+OTHER_PHRASES = {
+    "jerk off": ("goof off",), "jerks off": ("goofs off",), "jerked off": ("goofed off",),
+    "jerking off": ("goofing off",), "jack off": ("goof off",), "jacks off": ("goofs off",),
+    "jacked off": ("goofed off",), "jacking off": ("goofing off",), "oral sex": ("kisses",),
+    "oral pleasure": ("kisses",), "hard on": ("crush",), "jungle bunny": ("fella",),
+    "jungle bunnies": ("fellas",), "camel jockey": ("fella",), "camel jockeys": ("fellas",),
+    "porch monkey": ("fella",), "porch monkeys": ("fellas",), "white trash": ("riffraff",),
 }
 # "crazy-ass", "short-ass".
 _ANY_ASS = re.compile(r"^([a-z]+)-ass(?:ed)?$")
@@ -400,19 +417,23 @@ PLAIN = {
     "mongoloids": "fools", "spaz": "klutz", "kraut": "German", "krauts": "Germans",
     "chinaman": "Chinese man", "chinamen": "Chinese men", "orientals": "Asian people",
     "skinnies": "locals", "coloreds": "Black folks", "negroes": "Black folks",
-    "negros": "Black folks",
+    "negros": "Black folks", "negroid": "Black", "whitey": "mister", "mongol": "fool",
+    "fairy": "softy", "fairies": "softies", "pansy": "softy", "pansies": "softies",
+    "redneck": "country boy", "rednecks": "country boys", "hillbilly": "country boy",
+    "hillbillies": "country boys",
 }
 PLAIN.update((w, _ONE) for w in (
     "nigger", "nigga", "niggah", "nigguh", "chink", "spic", "wetback", "kike", "gook", "jap", "paki", "coon", "darkie",
     "darky", "faggot", "fag", "halfbreed", "half-breed", "redskin", "towelhead", "raghead",
     "honky", "honkey", "beaner", "dago", "injun", "wop", "guinea", "greaseball", "polack", "homo",
-    "hebe", "heeb", "yid", "jigaboo", "moolie", "eggplant", "sambo"))
+    "hebe", "heeb", "yid", "jigaboo", "moolie", "eggplant", "sambo",
+    "slope", "spook", "spade", "mick", "gimp", "hymie", "coolie", "zipperhead"))
 PLAIN.update((w, _MANY) for w in (
     "niggers", "niggas", "niggaz", "niggahs", "nigguhs", "chinks", "spics", "wetbacks", "kikes", "gooks", "japs",
     "pakis", "coons", "darkies", "faggots", "fags", "halfbreeds", "half-breeds", "redskins",
     "towelheads", "ragheads", "honkies", "beaners", "dagos", "dagoes", "injuns", "wops", "guineas",
     "greaseballs", "polacks", "homos", "hebes", "heebs", "yids", "jigaboos", "moolies", "eggplants",
-    "queers"))
+    "queers", "slopes", "spooks", "spades", "micks", "gimps", "coolies", "zipperheads"))
 # After a slur these say it was the noun itself ("that ... is", "the ... who"); any other plain
 # word after one of _COLOURS is the noun it colours.
 _COLOURS = frozenset(("chink", "gook", "jap", "paki", "spic", "redskin", "dago", "wop", "guinea"))
@@ -470,7 +491,7 @@ class Table(object):
     word nobody listed that has one inside it ("un...believable": lexicon's _ROOTS)."""
 
     def __init__(self, phrases, words, any_ass, pissed, roots):
-        self.roots = roots
+        self.roots, phrases = roots, dict(OTHER_PHRASES, **phrases)
         self.phrases = [(_phrase(p), p, phrases[p])
                         for p in sorted(phrases, key=lambda p: (-len(p), p))]
         self.words, self.any_ass, self.pissed = dict(OTHERS, **words), any_ass, pissed

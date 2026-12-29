@@ -179,25 +179,40 @@ def _alone(text, tier):
     return None if OPEN in new else sillyword.bare(new).strip(_TRIM) or None
 
 
+def _pairs(quiet):
+    """PURE. [(lo, hi)] of spoken.where_silent's rows, or of such pairs. Anything else is an error:
+    read as "no mutes here", it would leave a whole film without a voice and say nothing."""
+    out = []
+    for q in quiet or ():
+        try:
+            lo, hi = (q["start_frame"], q["end_frame"]) if isinstance(q, dict) else q
+            out.append((int(lo), int(hi)))
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("not a silent stretch: %r" % (q,))
+    return out
+
+
 def _stretches(moments, quiet):
-    """PURE. [(lo, hi, [moment])] frames the edition mutes for what is said, those that overlap or
-    touch as one."""
-    todo = []
+    """PURE. ([(lo, hi, [moment])], n): frames the edition mutes for what is said, those that
+    overlap or touch as one, and how many mutes are inside `quiet` ([(lo, hi)])."""
+    todo, inside = [], 0
     for m in moments or []:
         try:
             lo, hi = int(m["start_frame"]), int(m["end_frame"])
-            if m.get("category") == "language" and m.get("decision") == "mute" and hi > lo \
-                    and not any(a <= lo and hi <= b for a, b in quiet or ()):
-                todo.append((lo, hi, m))
+            muted = m.get("category") == "language" and m.get("decision") == "mute" and hi > lo
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
+        if muted and any(a <= lo and hi <= b for a, b in quiet):
+            inside += 1
+        elif muted:
+            todo.append((lo, hi, m))
     out = []
     for lo, hi, m in sorted(todo, key=lambda t: t[:2]):
         if out and lo <= out[-1][1] + 1:
             out[-1] = (out[-1][0], max(out[-1][1], hi), out[-1][2] + [m])
         else:
             out.append((lo, hi, [m]))
-    return out
+    return out, inside
 
 
 def _va(m, key):
@@ -211,12 +226,13 @@ def _words_of(m):
 def cover(moments, cues, words, rate, lx, tier, quiet=()):
     """PURE. ([row], info), as this module's docstring says. `moments` carry the edition's own
     decisions, `cues` and `words` are what spoken.load gives, `lx` the word list. A mute wholly
-    inside one of `quiet` ([(lo, hi)] frames that are black with the sound off: spoken.where_silent)
-    is not answered: the lines there are pass2.spoken_for's. `info` counts the "stretches", those
-    with a "word" that fits, those only a "line" can cover and those with "none"."""
+    inside one of `quiet` (what spoken.where_silent answers, or [(lo, hi)]: frames that are black
+    with the sound off) is not answered: the lines there are pass2.spoken_for's. `info` counts the
+    "stretches", those with a "word" that fits, those only a "line" can cover, those with "none",
+    and the mutes left to a "black" screen. A `quiet` of another shape is a ValueError."""
     info = {"stretches": 0, "word": 0, "line": 0, "none": 0}
     fps = captions._fps(rate)
-    todo = _stretches(moments, quiet)
+    todo, info["black"] = _stretches(moments, _pairs(quiet))
     spans = [(_cs(lo, rate), _cs(hi, rate)) for lo, hi, _ms in todo]
     if not todo or any(a is None or b is None for a, b in spans):
         return [], info

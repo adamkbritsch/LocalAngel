@@ -5,6 +5,8 @@ import unittest
 
 import lexicon
 import muteword
+import slotfit
+import spoken
 
 LX = lexicon.Lexicon()
 RATE = "24/1"
@@ -45,7 +47,7 @@ class OneWord(unittest.TestCase):
         self.assertEqual([x["text"] for x in r["lines"]], ["This is not my freaking problem!"])
         self.assertEqual((r["lines"][0]["start_frame"], r["lines"][0]["end_frame"]), (240, 288))
         self.assertEqual((r["start_frame"], r["end_frame"]), (264, 278))
-        self.assertEqual(info, {"stretches": 1, "word": 1, "line": 0, "none": 0})
+        self.assertEqual(info, {"stretches": 1, "word": 1, "line": 0, "none": 0, "black": 0})
 
     def test_the_word_is_the_one_the_line_has(self):
         """The two are said in each other's place, so they must never disagree."""
@@ -150,13 +152,43 @@ class WhatIsNotAnswered(unittest.TestCase):
         self.assertEqual(cover([m], self.CUES, quiet=[(240, 300)])[0], [])
         self.assertEqual(len(cover([m], self.CUES, quiet=[(260, 300)])[0]), 1, "partly outside")
 
+    def test_the_quiet_is_what_where_silent_really_answers(self):
+        """It gives {"start_frame", "end_frame"}. Unpacked as (lo, hi) that dropped every mute of the
+        film and said nothing (found by voices and the hub, 2026-12-29)."""
+        ms = [mute(10.6, .4, "fuck"), mute(30.6, .4, "fuck")]
+        cues = self.CUES + [cue(30, 2, "Shut the fuck up!")]
+        black = [{"start_frame": 240, "end_frame": 300, "boxes": []}]
+        quiet = spoken.where_silent(black, [(240, 300)])
+        self.assertEqual(len(quiet), 1)
+        rows, info = cover(ms, cues, quiet=quiet)
+        self.assertEqual([r["ids"] for r in rows], [[ms[1]["id"]]])
+        self.assertEqual((info["stretches"], info["black"]), (1, 1))
+        self.assertEqual((rows, info), cover(ms, cues, quiet=[(240, 300)]))
+
+    def test_a_quiet_nobody_can_read_is_an_error_not_a_film_without_mutes(self):
+        for junk in ([{"lo": 1, "hi": 2}], [5], [(1,)], ["ab"], [None]):
+            with self.assertRaises(ValueError, msg=junk):
+                cover([mute(10.6, .4, "fuck")], self.CUES, quiet=junk)
+
+    def test_a_word_only_a_marked_slot_can_name_is_covered(self):
+        """slotfit.ONLY_WHERE_MARKED: words of no list, muted where VidAngel marks a slur or a
+        sexual reference."""
+        for form in sorted(set().union(*slotfit.ONLY_WHERE_MARKED.values())):
+            for tier in TIERS:
+                line = "He said the %s was over there." % form
+                r = cover([mute(11, .4, form)], [cue(10, 3, line)], tier)[0][0]
+                self.assertTrue(r["word"], (form, tier, r))
+                self.assertNotIn(form, r["word"])
+                self.assertTrue(r["lines"], (form, tier, r))
+                self.assertNotIn(form, r["lines"][0]["text"])
+
     def test_only_what_the_edition_mutes(self):
         for more in ({"decision": "keep"}, {"category": "violence"}, {"end_frame": 0}):
             self.assertEqual(cover([dict(mute(10.6, .4, "fuck"), **more)], self.CUES)[0], [])
 
     def test_junk_and_nothing(self):
         self.assertEqual(muteword.cover(None, None, None, RATE, LX, "G"),
-                         ([], {"stretches": 0, "word": 0, "line": 0, "none": 0}))
+                         ([], {"stretches": 0, "word": 0, "line": 0, "none": 0, "black": 0}))
         self.assertEqual(len(cover([None, {}, mute(10.6, .4, "fuck")], [None, {}] + self.CUES)[0]), 1)
         self.assertEqual(muteword.cover([mute(1, 1, "fuck")], self.CUES, [], "", LX, "G")[0], [])
 
