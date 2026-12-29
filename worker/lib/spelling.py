@@ -1,18 +1,19 @@
 """Is what a listener wrote down what was to be said? PURE, all of it.
 
 A listener spells a name as it likes ("Fabian" for Fabienne), a number in figures and "pot belly"
-as one word: none of that is another word. A word missing, added or changed is (user-dictated
-2026-12-28: "the audio generated during black screens should still stick to the plot, that's the
-2nd most important point, immediately behind censorship")."""
+as one word: none of that is another word. A word missing, added or changed is: what is said has to
+stay with the story, which comes right after censorship (the user's rule, 2026-12-28)."""
 
 import difflib
 import re
 
 _NUMBERS = dict(enumerate("zero one two three four five six seven eight nine ten eleven twelve".split()))
 _SPELLINGS = {"ok": ("okay",), "geez": ("jeez",), "alright": ("allright",), "gotta": ("got", "to"), "gonna": ("going", "to"),
-              "wanna": ("want", "to"), "em": ("them",),
+              "wanna": ("want", "to"),
               # and what nobody can tell apart by ear
               "too": ("to",), "two": ("to",), "youre": ("your",), "theyre": ("their",), "there": ("their",)}
+_SHORT = {"em": ("them", "him")}   # what is said so short is either, by ear
+_HAVE = ("i", "you", "we", "they")  # "I been", "we got": a listener's grammar puts the "'ve" in
 ALIKE = 0.7                     # letters two spellings of one word share, at least
 LONG = 6                        # letters: in a shorter one a vowel makes another word
 
@@ -49,10 +50,18 @@ def _start(word):
 def same(a, b):
     """Are these two spellings of one word? Only of a long one, a name mostly: "where" and what one
     vowel makes of it are two words, and so are "what" and "that"."""
-    if a == b:
+    if a == b or b in _SHORT.get(a, ()) or a in _SHORT.get(b, ()):
         return True
     return min(len(a), len(b)) >= LONG and _start(a) == _start(b) and _sound(a) == _sound(b) \
         and ratio(a, b) >= ALIKE
+
+
+def _runs_on(said, heard, after):
+    """Is `heard` the word `said` with what the next one brings? "Fella storage" is "fellas storage"."""
+    if not after:
+        return False
+    return (heard == said + after[0][0] and len(said) >= 4) or \
+        (said in _HAVE and heard == said + "ve" and after[0] in ("been", "got"))
 
 
 def differences(said, heard):
@@ -64,7 +73,8 @@ def differences(said, heard):
             continue
         if a1 - a0 == b1 - b0:
             out += [(a0 + i, a0 + i + 1, b0 + i, b0 + i + 1) for i in range(a1 - a0)
-                    if not same(said[a0 + i], heard[b0 + i])]
+                    if not same(said[a0 + i], heard[b0 + i])
+                    and not _runs_on(said[a0 + i], heard[b0 + i], said[a0 + i + 1:a0 + i + 2])]
         else:
             out.append((a0, a1, b0, b1))
     return out

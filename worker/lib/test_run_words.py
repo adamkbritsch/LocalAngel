@@ -76,6 +76,7 @@ class Kit(object):
 
 
 class WordsTests(unittest.TestCase):
+    talk = []
     told = None                                     # the mutes the worker is told, if not the film's
 
     def setUp(self):
@@ -103,7 +104,7 @@ class WordsTests(unittest.TestCase):
         path = os.path.join(self.d, "film.s16")
         (film * 32767).astype("<i2").tofile(path)
         self.spec = {"schema": 1, "key": "k", "film": path, "film_rate": FILM, "rate": OUT, "lines": [],
-                     "sentences": self.asked, "never": self.told or self.never, "avoid": [], "talk": [],
+                     "sentences": self.asked, "never": self.told or self.never, "avoid": [], "talk": self.talk,
                      "sound": os.path.join(self.d, "voices.f32"), "out": os.path.join(self.d, "said.json")}
         return rv.run(self.spec, self.kit, **k)["lines"]
 
@@ -193,6 +194,143 @@ class WordsTests(unittest.TestCase):
         self.run_it()
         self.assertEqual([t for _x, _g, t, _s in self.kit.filled], [LINE, LINE, "Put flipping cigarette, I'm eating."])
 
+    def test_a_line_that_is_all_in_its_mute_is_not_said_in_a_neighbours_voice(self):
+        self.asked[0]["line"] = "Put out the.\nFlipping!\nCigarette, I'm eating."
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["why"]), (False, rv.WHOSE))
+        self.assertEqual(self.kit.filled, [])
+
+    def test_a_voice_in_the_time_of_the_line_is_the_lines(self):
+        """A listener leaves out a short word beside a mute: "with you" (Drive, 0:22:16)."""
+        self.asked[0].update(line="Put out the.\nFlipping!\nCigarette, I'm eating.", turns=[[10, 11.4], [11.4, 12.4], [12.6, 14]])
+        self.assertTrue(self.run_it()[0]["ok"])
+        self.setUp()
+        self.asked[0].update(line="Put out the.\nFlipping!\nCigarette, I'm eating.", turns=[[10, 11.5], [11.5, 12.1], [12.1, 14]])
+        self.assertEqual(self.run_it()[0]["why"], rv.WHOSE)
+
+    def test_a_quiet_word_beside_a_loud_one_is_a_voice_too(self):
+        """"With you", murmured, and the next one calls out: only the loud one was left of it."""
+        self.asked[0].update(line="Put out the.\nFlipping!\nCigarette, I'm eating.", turns=[[10, 11.4], [11.5, 12.5], [12.5, 14]])
+        for a, b, k in ((10, 12, .1), (12, 12.5, .06), (12.5, 13.5, 8.0)):
+            self.film[int(a * FILM):int(b * FILM)] *= k
+        self.assertEqual(self.run_it()[0]["why"], "")
+
+    def test_what_the_subtitles_have_a_line_for_is_no_noise(self):
+        self.kit.talks = lambda x: False
+        real = self.kit.hear
+        self.kit.hear = lambda sounds: [{"cigarette im eating": "before you hire this", "put out the": "oh"}.get(t, t)
+                                        for t in real(sounds)]
+        self.asked[0]["turns"] = [[10, 14]]
+        self.assertEqual(self.run_it()[0]["why"], "")
+        self.setUp()
+        self.kit.talks, real = (lambda x: False), self.kit.hear
+        self.kit.hear = lambda sounds: ["thank you" for _t in real(sounds)]
+        self.asked[0]["turns"] = [[11.4, 12.1]]
+        self.assertEqual(self.run_it()[0]["why"], rv.NOBODY_NEAR)
+
+    def test_a_refused_word_says_what_was_asked_and_what_was_heard(self):
+        self.kit.instead = {"flipping": "fucking"}
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["said"]), (False, "flipping"))
+        self.assertEqual(got["info"]["beside"], ["put out the", "cigarette im eating"])
+        self.assertTrue(got["info"]["tried"])
+
+    def test_a_batch_that_breaks_starts_anew(self):
+        """Live-caught 2026-12-29: a word that was good in the broken batch and not after it."""
+        self.asked.append(dict(self.asked[0], id="w0002", gaps=[self.gap("w0002a", 11.5, 12.0, "flipping")]))
+        real, asked = self.kit.hear, []
+
+        def hear(sounds):
+            asked.append(1)
+            if len(asked) == 3:                                     # after a first round that was good
+                raise RuntimeError("no")
+            if len(asked) > 3:
+                self.kit.instead = {"flipping": "fucking"}
+            return real(sounds)
+        self.kit.hear = hear
+        self.kit.prints = lambda sounds: [np.eye(4)[int(len(x) < 16000)] for x in sounds]    # like nobody: more rounds
+        got = self.run_it()
+        self.assertEqual([g["why"] for g in got], ["other words are heard in it"] * 2)
+
+    def test_who_says_it_is_told_where_it_is_sure(self):
+        """One id for the whole film (docs/NEW-AUDIO.md)."""
+        mine = [PITCH[w] for w in "put out the cigarette im eating flipping".split()]
+
+        def prints(sounds):
+            out = []
+            for x in sounds:
+                w = self.kit.words_in(np.asarray(x), 16000)
+                out.append(np.eye(4)[0 if w and PITCH[w[0]] in mine else 1] if w else None)
+            return out
+        self.kit.prints = prints
+        for at in (20.0, 24.0, 28.0, 32.0):
+            self.say(at, "we pay for this piece of shrimp")
+        self.say(1.0, "put out the cigarette im eating put out the cigarette im eating put out")
+        self.say(14.5, "put out the cigarette im eating put out the cigarette")
+        self.asked[0]["turns"] = [[9.9, 13.6]]
+        self.talk = [{"a": 14.5, "b": 19.5, "text": "d"}, {"a": 1.0, "b": 8.0, "text": "a"}, {"a": 9.9, "b": 11.4, "text": "b"}] + \
+            [{"a": at, "b": at + 3.5, "text": "c"} for at in (20.0, 24.0, 28.0, 32.0)]
+        self.assertEqual(self.run_it()[0]["who"], 1)
+        self.setUp()
+        self.kit.prints, self.talk = prints, self.talk
+        self.assertIsNone(self.run_it()[0]["who"])          # when the line was said nobody knows
+
+    def test_and_the_other_words_beside_it_are(self):
+        self.say(20.0, "we pay for this fucking piece of fucking now")
+        self.never += [[22.0, 22.5], [23.5, 24.0]]
+        self.asked = [{"id": "w0002", "a": 19.8, "b": 24.8, "line": "We pay for this fudging piece of.\nShrimp!\nNow",
+                       "gaps": [self.gap("w0002a", 22.0, 22.5, "fudging"), self.gap("w0002b", 23.5, 24.0, "shrimp")]}]
+        one, two = self.run_it()
+        self.assertEqual((one["ok"], two["ok"], two["why"]), (True, False, rv.WHOSE))
+        _x, gaps, text, _s = self.kit.filled[0]
+        self.assertEqual((len(gaps), text), (1, "We pay for this fudging piece of. Now"))
+
+    def test_a_word_without_a_line_belongs_to_who_speaks_right_up_to_it(self):
+        self.asked[0]["line"] = ""
+        self.assertTrue(self.run_it()[0]["ok"])
+        self.setUp()
+        self.asked[0]["line"] = ""
+        self.film[int(11.0 * FILM):int(11.5 * FILM)] = 0
+        self.film[int(12.0 * FILM):int(12.5 * FILM)] = 0
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["why"]), (False, rv.WHOSE))
+
+    def long(self, line, word):
+        self.film[int(11.0 * FILM):int(13.0 * FILM)] = 0
+        self.never = [[11.0, 13.0]]
+        self.asked[0].update(gaps=[self.gap("w0001a", 11.0, 13.0, word)], line=line)
+        got, = self.run_it()
+        return got["ok"], got["why"]
+
+    def test_a_long_mute_has_the_rest_of_its_line_said_in_it(self):
+        self.assertEqual(self.long("Put out the flipping cigarette. I'm eating.", "flipping"), (True, ""))
+
+    def heard_in(self, a, b):
+        """What is said from `a` to `b` seconds after the mute begins, in the take."""
+        x = np.fromfile(self.spec["sound"], "<f4")
+        self.assertEqual(len(x), 2 * OUT)                   # the take is as long as its mute
+        return Kit.words_in(x[int(a * OUT):int(b * OUT)], OUT)
+
+    def test_a_long_mute_has_the_word_right_beside_who_says_it(self):
+        """No mute is to be left empty. Two seconds of quiet with one word in them: said at the pace of talk, after what its speaker is heard to say."""
+        self.assertEqual(self.long("Put out now.\nEating!", "now"), (True, ""))
+        self.assertEqual((self.heard_in(0, .4), self.heard_in(.9, 2)), (["now"], []))
+        (_x, ((lo, hi),), _t, _s), = self.kit.filled
+        self.assertEqual(lo, int(round(1.2 * FILM)))
+        self.assertLess(hi - lo, FILM)
+
+    def test_or_right_before_it(self):
+        self.assertEqual(self.long("Put out.\nFlipping eating.", "flipping"), (True, ""))
+        self.assertEqual((self.heard_in(0, 1), self.heard_in(1.6, 2)), ([], ["flipping"]))
+
+    def test_and_of_two_people_in_it_what_the_other_says_is_left(self):
+        self.assertEqual(self.long("Put out the.\nCigarette flipping eating.", "flipping"), (True, ""))
+        self.assertEqual(self.kit.filled[0][2], "Put out Cigarette flipping eating.")
+
+    def test_a_long_mute_with_a_word_no_line_has_is_left(self):
+        """Nobody knows where in it that is, nor who else speaks."""
+        self.assertEqual(self.long("Put out the cigarette.", "flipping"), (False, rv.TOO_LONG))
+
     def test_one_take_is_listened_to_before_more_are_made(self):
         self.run_it()
         self.assertEqual([len(s) for _x, _g, _t, s in self.kit.filled], [1])
@@ -230,7 +368,7 @@ class WordsTests(unittest.TestCase):
         self.kit.prints = prints
 
     def test_a_word_in_another_voice_is_said_again_and_the_likest_is_kept(self):
-        """user, 2026-12-28, of who says it: "in that character's voice"."""
+        """It is to be that character's voice."""
         self.unlike(1)
         got, = self.run_it()
         self.assertEqual((got["ok"], got["info"]["round"], got["info"]["like"]), (True, 1, 1.0))

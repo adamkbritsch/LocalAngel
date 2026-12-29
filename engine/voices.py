@@ -1,11 +1,10 @@
 #!/usr/bin/python3
 """What is said behind a silent black screen, SAID there, in the voice of who says it.
 
-User-dictated 2026-12-28: "everywhere subtitles appear without voices should now just be
-generated voices for those characters". Before it, of a sex scene: "if a character says something
-during a sex scene that the ai deems important, re-say it in that character's voice at that time,
-but without the sexual undertones (hard breathing, etc)", and "this should only happen if the
-screen is black".
+The user's rule of 2026-12-28: wherever a subtitle would be read without a voice, the character says
+it instead, in a generated voice. Before that, of a sex scene: what matters to the story is said
+again in that character's voice, at its time and without anything sexual in the way it is said,
+and only while the screen is black.
 
 So the captions of a black screen whose sound is off (pass2.spoken_for: spoken.lines on
 spoken.where_silent, worded for the level by lineword.fit) are what is spoken, word for word, and
@@ -18,8 +17,7 @@ hands both to worker/lib/run_voice.py, which hears who says each line, takes a f
 that voice from elsewhere in the film, says the line with it (worker/lib/f5.py) and hears it back:
 the right words, the same person, calm, in its time. What fails is not used.
 
-NOTHING FROM THE TIME OF A SWEAR WORD (user, 2026-12-27: "don't use any audio that happens at the
-same time as the swear word"). The worker's copy of the film is silent there, and it is told the
+NOTHING FROM THE TIME OF A SWEAR WORD is ever used (the user's rule, 2026-12-27). The worker's copy of the film is silent there, and it is told the
 times as well (`never`), so no sample touches one.
 
 NEVER A GATE. No model, no card, a worker that fails: (None, why), and the edition has its captions
@@ -33,15 +31,16 @@ lines one after another at the level of the dialogue speaker, and voices.json:
 sample in voices.f32 (hi - lo of them), `take` how it was made (sample, seed, what is heard in it).
 Only lines with "ok" are heard.
 
-IT IS KEPT (docs/NEW-AUDIO.md; user, 2026-12-28: "plan the audio out with the assumption that later
-on we will create video to sync to it"). One folder a level, and a take that passed is used again as
+IT IS KEPT (docs/NEW-AUDIO.md: a picture may be made to fit it later). One folder a level, and a take that passed is used again as
 it is, sample for sample, until its words, its time, the model or a word muted since says otherwise
 (`keepable`)."""
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import wave
 from fractions import Fraction
 
 import cancel
@@ -56,6 +55,7 @@ import soundfill
 import spoken
 import timing
 import versions
+import wordplace
 import worker
 
 # Bumped when the same lines would be said differently: a kept answer of another revision is not
@@ -364,6 +364,23 @@ def summary(lines):
                 words=count([r for r in lines if r["kind"] == WORD]))
 
 
+def shots_of(lo, hi, shots, black):
+    """PURE. [{"first", "last", "picture"}]: the shots [(start, end)) that the frames [lo, hi) touch, as far as
+    they do, and whether any of it shows. `black` is [(start, end)] frames under a black screen
+    (docs/NEW-AUDIO.md: a picture made to fit this sound later is made shot by shot)."""
+    out = []
+    for a, b in [s[:2] for s in shots or []] or [(lo, hi)]:
+        a, b = max(int(a), lo), min(int(b), hi)
+        if a >= b:
+            continue
+        at = a
+        for p, q in sorted(black or []):
+            if p <= at < q:
+                at = q
+        out.append({"first": a, "last": b - 1, "picture": at < b})
+    return out
+
+
 def _left(info, rest):
     left = info["of"] - info["spoken"]
     return "; %d %s (%s)" % (left, rest, "; ".join(
@@ -436,16 +453,49 @@ def _start_with(takes, was, key, sound, said):
     _save(said, {"schema": SCHEMA, "key": key, "lines": rows})
 
 
+def _fingerprint(path, offset, samples):
+    """Which take this is: a mouth drawn for it later belongs to it and to no other."""
+    with open(path, "rb") as f:
+        f.seek(4 * offset)
+        return hashlib.sha256(f.read(4 * samples)).hexdigest()
+
+
+def when_said(rows, sound, folder, abort=None):
+    """Give every row that is said its "times": when each word and letter of the take is, seconds from
+    its start (wordplace.times), or None where that cannot be told. Nobody hears the difference,
+    so nothing waits for it and nothing fails by it."""
+    said = [r for r in rows if r["ok"]]
+    got = []
+    try:
+        import deps  # noqa: F401
+        import numpy as np
+        os.makedirs(folder, exist_ok=True)
+        takes = []
+        for r in said:
+            y = np.fromfile(sound, dtype="<f4", count=r["hi"] - r["lo"], offset=4 * r["offset"])
+            takes.append({"wav": os.path.join(folder, r["id"] + ".wav"), "text": r["take"].get("said") or r["text"]})
+            with wave.open(takes[-1]["wav"], "wb") as w:
+                w.setnchannels(1), w.setsampwidth(2), w.setframerate(RATE)
+                w.writeframes((np.clip(y, -1.0, 1.0) * 32767).astype("<i2").tobytes())
+        got, _why = wordplace.times(takes, folder, abort=abort) if takes else ([], None)
+    except Exception as e:  # noqa: BLE001 - a later step's convenience must never cost a voice
+        print("[voices] nobody can say when the words are: %s" % e, flush=True)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    for i, r in enumerate(said):
+        r["times"] = got[i] if i < len(got) else None
+
+
 def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, words, track, out_dir,
            avoid=None, level=None, abort=None, on_progress=None, model_dir=None, ffmpeg=None,
-           sentences=None):
+           sentences=None, shots=None, black=None):
     """(rec, info). Have the captions `rows` said, and the clean words of `sentences`
     (cleanword.sentences) in their mutes, and leave voices.f32 and voices.json in
     <out_dir>/voice/<level>. `rec` is voices.json with "sound" and "path" (the two files), or None when the
     captions stay as they are; `info` is `summary`'s with "why" (what stood in the way, "") and
     "kept" (an earlier run of this edition had made them). `word_spans` are the seconds muted for a
     word, `avoid` the seconds of the scenes that are filtered: no sample is taken there while there
-    is another. Never raises; a cancel is info["why"] == cancel.REASON."""
+    is another. `shots` and `black` ([(start, end)] frames) are written down with each take (shots_of). Never raises; a cancel is info["why"] == cancel.REASON."""
     model_dir = model_dir or MODEL_DIR
     lines, sentences = utterances(rows, quiet, rate), list(sentences or [])
     info = {"of": len(lines), "spoken": 0, "left": {}, "voices": 0, "why": "", "kept": False,
@@ -466,6 +516,10 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
     path, sound = os.path.join(work, FILE_NAME), os.path.join(work, SOUND_NAME)
 
     def ready(doc, kept):
+        for r in doc["lines"]:
+            if r["ok"]:
+                r["shots"] = shots_of(r["frames"][0], r["frames"][1], shots, black)
+        _save(path, doc)
         rec = dict(doc, path=path, sound=sound)
         info.update(summary(doc["lines"]), kept=kept)
         return rec, info
@@ -507,7 +561,9 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
             if why and r["why"] == NOTHING:
                 r["why"] = "the voices stopped: %s" % why
             r["frames"] = [int(r["lo"] * Fraction(rate) // RATE), -int(-r["hi"] * Fraction(rate) // RATE)]
-        _save(path, doc)
+            if r["ok"]:
+                r["sha256"] = _fingerprint(sound, r["offset"], r["hi"] - r["lo"])
+        when_said(doc["lines"], sound, os.path.join(work, "times"), abort)
         _drop(said)
         return ready(doc, False)
     except (subprocess.SubprocessError, OSError, KeyError, TypeError, ValueError) as e:

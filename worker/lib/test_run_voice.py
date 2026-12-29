@@ -18,12 +18,16 @@ class WordTests(unittest.TestCase):
     RIGHT = (("Fabienne?", "Fabian?"), ("a pot belly", "a potbelly."), ("Is it?", "Is it?"),
              ("It is very...", "It is very."), ("I'd wear it.", "I\u2019d wear it"),
              ("You came at 6?", "You came at six?"), ("Okay.", "OK."), ("I'm goin' to it.", "I'm going, too, it."),
-             ("You got to go", "You gotta go."), ("Get 'em out.", "Get them out"), ("It's your turn.", "It's you're turn."))
-    WRONG = (("Is it?", "Had some. Is it?"), ("I would punch you in it.", "I would punch."),
+             ("You got to go", "You gotta go."), ("Get 'em out.", "Get them out"), ("They drown 'em in it.", "They drown him in it."),
+             # what they say, as a listener's grammar has it
+             ("I been saying that.", "I've been saying that."), ("They been here.", "They've been here"),
+             ("dead fella storage", "Dead fellas storage"), ("Deadfella storage", "Deadfellas storage"), ("It's your turn.", "It's you're turn."))
+    WRONG = (("Is it?", "Had some. Is it?"), ("Get them out.", "Get him out."), ("My fella is here.", "My fellas is here."),
+             ("I have it.", "I've it."), ("We go there.", "We've go there."), ("Get him out.", "Get 'em all out."), ("I would punch you in it.", "I would punch."),
              ("I can go.", "I can't go."), ("We are in danger.", "We are in danger. Wait."),
              ("Pot bellies.", "Put bills."), ("Go on.", "Gone in."),
              ("Yes, I did.", ""), ("No.", "Thank you."), ("Yes.", "Yeah, yes."),
-             # user, 2026-12-28: it "should still stick to the plot"
+             # it has to stay with the story
              ("Don't listen.", "Don't listened."), ("But you first.", "But you're first."),
              # a vowel makes another word, and now and then the very one it stands for
              ("What the fudge", "That the fudge"), ("Where is she?", "Whore is she?"), ("Give it up.", "Gave it up."),
@@ -67,7 +71,7 @@ class SampleTests(unittest.TestCase):
         self.assertIn((0, 6), self.spans(avoid=[(0, 40)]))
 
     def test_nothing_from_the_time_of_a_swear_word_is_in_one(self):
-        # User, 2026-12-27: "don't use any audio that happens at the same time as the swear word".
+        # The user's rule, 2026-12-27.
         got = self.spans(never=[(3.05, 3.15)])
         self.assertTrue(got)
         self.assertFalse([s for s in got if s[0] < 3.15 and s[1] > 3.05])
@@ -307,7 +311,7 @@ class RunTests(unittest.TestCase):
         self.assertIn("voice", got["lines"][0]["why"])
 
     def test_a_strained_line_is_no_line(self):
-        # User, 2026-12-28: "without the sexual undertones (hard breathing, etc)".
+        # Nothing sexual in the way it is said (the user's rule, 2026-12-28).
         self.kit.strained.add(GOOD)
         got = self.run_it()
         self.assertFalse(got["lines"][0]["ok"])
@@ -362,6 +366,65 @@ class RunTests(unittest.TestCase):
         seen = []
         self.run_it(on_progress=lambda n, t: seen.append((n, t)))
         self.assertEqual(seen[-1], (2, 2))
+
+
+SAYS = """load_backend: loaded BLAS backend from /opt/libggml-blas.so
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = AMD Ryzen Z1 Extreme (RADV PHOENIX) (radv) | uma: 1 | fp16: dot2
+ggml_vulkan: 1 = NVIDIA GeForce RTX 3080 Laptop GPU (NVIDIA) | uma: 0 | fp16: 1
+"""
+
+
+class ListensOnTests(unittest.TestCase):
+    """Whisper takes the first card it finds, on the Ally the small one in the processor: 24 lines
+    took it 28 s there and 6.7 s on the card the voices are made on (2026-12-29)."""
+    CARD = "NVIDIA GeForce RTX 3080 Laptop GPU"
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+
+    def test_the_card_is_found_by_its_name(self):
+        self.assertEqual(rv.card_number(SAYS, self.CARD), 1)
+        self.assertEqual(rv.card_number(SAYS, "AMD Ryzen Z1 Extreme"), 0)
+
+    def test_a_card_that_is_not_there_is_not_guessed(self):
+        self.assertIsNone(rv.card_number(SAYS, "NVIDIA GeForce RTX 3080"))
+        self.assertIsNone(rv.card_number(SAYS, ""))
+        self.assertIsNone(rv.card_number("", self.CARD))
+        self.assertIsNone(rv.card_number(SAYS.replace("ggml_vulkan: 1", "ggml_vulkan: x"), self.CARD))
+
+    def kit(self, says=SAYS, name=CARD, fails=False):
+        """The real kit with a whisper that hears which card it was sent to."""
+        path = os.path.join(self.d, "whisper")
+        with open(path, "w") as f:
+            f.write("""#!/bin/sh
+if [ "$1" = "--help" ]; then echo asked >> %s/asked; cat >&2 <<'END'
+%sEND
+exit %d; fi
+for a in "$@"; do case "$a" in *.wav)
+printf '{"transcription": [{"text": "card %%s"}]}' "$GGML_VK_VISIBLE_DEVICES" > "$a.json";; esac; done
+""" % (self.d, says, int(fails)))
+        os.chmod(path, 0o755)
+        kit = rv.Kit.__new__(rv.Kit)
+        kit.spec, kit.child = {"work": self.d, "whisper": path, "whisper_model": "m"}, None
+        kit.card, kit.env = name, None
+        return kit
+
+    def test_the_lines_are_heard_on_the_card_the_voices_are_made_on(self):
+        kit = self.kit()
+        self.assertEqual(kit.hear([np.ones(1600)] * 2), ["card 1", "card 1"])
+        self.assertEqual(kit.hear([np.ones(1600)]), ["card 1"])
+        with open(os.path.join(self.d, "asked")) as f:
+            self.assertEqual(f.read(), "asked\n")
+
+    def test_and_as_ever_where_it_cannot_be_told(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GGML_VK_VISIBLE_DEVICES", None)
+            for k in ({"says": ""}, {"name": None}, {"name": "another"}):
+                self.assertEqual(self.kit(**k).hear([np.ones(1600)]), ["card"], k)
+            os.environ["GGML_VK_VISIBLE_DEVICES"] = "7"           # somebody has said which
+            self.assertEqual(self.kit().hear([np.ones(1600)]), ["card 7"])
 
 
 if __name__ == "__main__":

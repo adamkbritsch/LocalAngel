@@ -1,6 +1,6 @@
 """Who is speaking: one short vector for the sound of a voice, and a film's lines sorted by it.
 
-WHY (user-dictated 2026-12-28: "generated voices for those characters"). A generated line is only
+WHY. A generated line is only
 right in the voice of the person who says it, and a subtitle does not say who that is. MEASURED
 2026-12-28 on 42 lines of the two people in Pulp Fiction's motel room, labelled by hand from what
 they say: the vectors put all 42 with the right one of the two, and showed eight of the labels

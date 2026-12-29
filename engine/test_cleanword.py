@@ -1,5 +1,4 @@
-"""Which sentence each muted word is said again in (cleanword.py; user, 2026-12-28: "I want every
-mute covered with an audio thing")."""
+"""Which sentence each muted word is said again in (cleanword.py)."""
 import unittest
 from fractions import Fraction
 
@@ -49,7 +48,7 @@ class SentenceTests(unittest.TestCase):
         s, = self.made([mute(10.5, 11.5, "fudge", (10, 11.6, "Oh, fudge."))],
                        cues=[cue(4, 6, "Far away."), cue(8, 9.8, "Come on.\nLet's go."), cue(10, 11.6, "Oh, ****."),
                              cue(12, 14, "No. No."), cue(8, 9, "Other", "s9")])
-        self.assertEqual(s["line"], "Come on. Let's go. Oh, fudge. No. No.")
+        self.assertEqual(s["line"], "Come on. Let's go.\nOh, fudge.\nNo. No.")
         self.assertTrue(s["a"] < 8 and s["b"] > 14 and s["a"] > 6)
 
     def test_a_short_line_beside_another_mute_is_said_with_that_ones_line(self):
@@ -64,13 +63,36 @@ class SentenceTests(unittest.TestCase):
         far = mute(24, 25, "flipping", (23.5, 25.6, "you flipping monkey."), name="sub0002")
         self.assertEqual(len(self.made([a, far])), 2)
 
+    def test_where_somebody_else_may_begin_to_speak_the_line_breaks(self):
+        """A caption is one person, two with dashes, and goes on in the next one unless it has ended:
+        a word is never said in the voice of who speaks before or after."""
+        def line(*texts):
+            rows = [mute(12, 12.5, "fudge", (11, 13, "Oh, fudge."))]
+            cues = [cue(6.0 + 2.5 * i if i < 2 else 13.1, 8.4 + 2.5 * i if i < 2 else 15, t) for i, t in enumerate(texts)]
+            return self.made(rows, cues=cues)[0]["line"]
+        self.assertEqual(line("", "I say it's a", ""), "I say it's a Oh, fudge.")
+        self.assertEqual(line("", "", "and so on"), "Oh, fudge.\nand so on")
+        self.assertEqual(line("", "I say it...", ""), "I say it...\nOh, fudge.")
+        s, = self.made([mute(12, 12.5, "Fudge", (10, 13, "- What did he say?\n- Fudge you."))])
+        self.assertEqual(s["line"], "What did he say?\nFudge you.")
+        self.assertEqual(s["turns"], [None, None])          # nobody knows when the second begins
+
+    def test_and_when_each_has_the_word_is_told(self):
+        s, = self.made([mute(12, 12.5, "fudge", (11, 13, "Oh, fudge."))],
+                       cues=[cue(9.5, 10.2, "I say"), cue(10.3, 10.9, "it's a"), cue(13.2, 15, "No.")])
+        self.assertEqual((s["line"], s["turns"]), ("I say it's a Oh, fudge.\nNo.", [[9.5, 13.0], [13.2, 15.0]]))
+
     def test_never_across_another_mute(self):
         """A muted stretch nothing is said in is nobody's voice, and ends what is listened to."""
         s, = self.made([mute(12, 13, "flipping", LINE)], never=[[9.9, 10.5], [12, 13], [13.9, 15]])
         self.assertEqual((s["a"], s["b"]), (10.5, 13.9))
 
-    def test_what_is_wide_or_has_no_word_is_not_a_word(self):
-        self.assertEqual(self.made([mute(12, 13, "flipping", LINE, wide=True), mute(20, 21, None)]), [])
+    def test_what_has_no_word_or_is_a_long_stretch_is_not_a_word(self):
+        """The rest of its line can be said in a mute that is wider than its word, up to a point."""
+        self.assertEqual(self.made([mute(12, 18, "flipping", LINE, wide=True), mute(20, 21, None)]), [])
+        self.assertEqual(self.made([mute(12, 14, "Golly", None, wide=True)]), [])
+        s, = self.made([mute(12, 14, "flipping", LINE, wide=True)])
+        self.assertEqual(s["gaps"][0]["word"], "flipping")
 
     def test_a_word_nobody_has_the_line_of_is_heard_with_what_is_round_it(self):
         s, = self.made([mute(12, 13, "Golly")])

@@ -1268,8 +1268,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     heard, heard_info = [], {}
     if texts and not is_cut:
         heard, heard_info = spoken_for(sm, track_list, rate, os.path.dirname(proxy or ""))
-    # AND SAID, each in the voice of who says it (user, 2026-12-28: "everywhere subtitles appear
-    # without voices should now just be generated voices for those characters"; voices.py). Before
+    # AND SAID, each in the voice of who says it (the user's rule, 2026-12-28; voices.py). Before
     # the picture is made, because a line that is said is not printed: what could not be said well
     # enough stays a caption. Never a gate.
     said_rec, voice_info = voices_for(sm, heard, heard_info, track_list, rate, source, _aidx,
@@ -1913,7 +1912,8 @@ def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, 
             astreams[aidx], mute_spans(word_mutes(sm), rate), cues, transcript, heard_info.get("track"), out_dir,
             avoid=mute_spans(approved_visual(sm), rate), level=sm.get("tier"), abort=abort,
             on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)),
-            sentences=sentences_for(sm, track_list, rate, cues, transcript) if muted else [])
+            sentences=sentences_for(sm, track_list, rate, cues, transcript) if muted else [],
+            shots=sm.get("shots"), black=[(t["start_frame"], t["end_frame"]) for t in track_list or []])
     except Exception as e:  # noqa: BLE001 - a voice must never be what fails a render
         return None, dict(none, why="the voices could not be made: %s" % e)
 

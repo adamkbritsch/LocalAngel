@@ -1,16 +1,20 @@
 """Which sentence each muted word is said again in, for the voice worker (worker/lib/gapword.py).
 
-User-dictated 2026-12-28: "I want every mute covered with an audio thing", of a trial in which a
-clean word in the speaker's own voice stood where the swear word was. muteword.cover says what the
+The user's rule of 2026-12-28, after a trial in which a clean word in the speaker's own voice stood
+where the swear word was: no mute is to be left empty. muteword.cover says what the
 clean word is and in which line; this says how much of the film round it is listened to: its whole
 line, with every other muted word of it, and the lines beside it where one alone is too little of a
 voice to learn (SPEECH_S), or the next line with a muted word where those are too little too. Never
 across a mute that nothing is said in: that is silence in the only sound the worker has.
 
-ONLY WHAT A WORD CAN COVER. A mute muteword calls wide is said again as a whole line, which is
-another way of making it."""
+A mute wider than its word has the rest of its line said in it too, by the same way, up to
+LONG_MUTE_S. A longer one is several lines, maybe of several people, and none of this.
+
+WHO SPEAKS is never asked here, only where somebody else may begin to: a line break in "line", and
+when, in "turns". The worker says nothing in a mute that has taken all of what one person said."""
 import hashlib
 import json
+import re
 from fractions import Fraction
 
 import spoken
@@ -22,6 +26,7 @@ SPEECH_S = 4.0                  # of the film round a word, at least, where ther
 NEAR_S = 1.2                    # a line this close is the same talk
 LONGEST_S = 12.0
 TOUCH_S = 0.005                 # times are rounded on their way here
+LONG_MUTE_S = 4.5
 
 
 def _seconds(frame, rate):
@@ -52,6 +57,25 @@ def _room(lo, hi, never):
     return max(inside, key=lambda s: s[1] - s[0]) if inside else (lo, hi)
 
 
+def _turns(said):
+    """PURE. [[text, [a, b]]]: the captions `said` [(a, b, text)] in a row, a new one wherever
+    somebody else may begin to speak: a caption is one person's, or two people's with a dash each
+    (nobody knows when the second begins: None), and goes on in the next one if it has not ended."""
+    out = []
+    for a, b, text in said:
+        two = text.lstrip()[:1] == "-"
+        for n, part in enumerate(re.split(r"(?:^|\s)-\s*(?=\S)", text) if two else [text]):
+            part = " ".join(part.split())
+            if not part:
+                continue
+            if out and not two and re.search(r"[\w,;:]$", out[-1][0]):
+                last = out[-1]
+                out[-1] = [last[0] + " " + part, [last[1][0], b] if last[1] else None]
+            else:
+                out.append([part, None if two else [round(a, 3), round(b, 3)]])
+    return out
+
+
 def _grown(g, film, never):
     """What is listened to round the mutes of one group: ([(a, b, text)] said there, a, b, the seconds
     of it that are not muted)."""
@@ -77,15 +101,15 @@ def _grown(g, film, never):
 
 
 def sentences(rows, cues, words, rate, never):
-    """PURE. [{"id", "a", "b", "line", "of", "gaps": [{"id", "lo", "hi", "word", "start_frame",
+    """PURE. [{"id", "a", "b", "line", "turns", "of", "gaps": [{"id", "lo", "hi", "word", "start_frame",
     "end_frame"}]}]. `rows` are muteword.cover's, `never` the seconds of every mute. `a`..`b` is what
-    is listened to, `line` what is said there in this edition's words ("" when nobody knows), `lo`..
-    `hi` the mute in samples. `of` names the question: the same one has the same answer."""
+    is listened to, `line` what is said there in this edition's words ("" when nobody knows), a line
+    break where somebody else may begin to speak and `turns` the seconds of each (_turns), `lo`..`hi` the mute in samples. `of` names the question: the same one has the same answer."""
     todo = []
     for r in rows or []:
-        if not r.get("word") or r.get("wide"):
-            continue
         a, b = _seconds(r["start_frame"], rate), _seconds(r["end_frame"], rate)
+        if not r.get("word") or (r.get("wide") and (b - a > LONG_MUTE_S or not r.get("lines"))):
+            continue
         said = [(_seconds(l["start_frame"], rate), _seconds(l["end_frame"], rate),
                  " ".join(l["text"].split())) for l in r.get("lines") or []]
         todo.append({"row": r, "at": _room(a, b, never), "said": said,
@@ -115,7 +139,8 @@ def sentences(rows, cues, words, rate, never):
             n += 1
     out = []
     for n, (g, (said, a, b, _speech)) in enumerate(zip(groups, grown)):
-        s = {"a": a, "b": b, "line": " ".join(t for _a, _b, t in said), "gaps": []}
+        turns = _turns(said)
+        s = {"a": a, "b": b, "line": "\n".join(t for t, _at in turns), "turns": [at for _t, at in turns], "gaps": []}
         for k, t in enumerate(g["of"]):
             s["gaps"].append({"id": "w%04d.%d" % (n + 1, k + 1), "word": t["row"]["word"],
                               "lo": int(round(t["at"][0] * RATE)), "hi": int(round(t["at"][1] * RATE)),

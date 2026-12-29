@@ -1109,12 +1109,10 @@ voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=
 
 ## How a line is said again in its own voice (engine/voices.py, worker/lib/run_voice.py)
 
-User, 2026-12-28, of the captions on a silent black screen: "everywhere subtitles appear without
-voices should now just be generated voices for those characters". Before that: "if a character says
-something during a sex scene that the ai deems important, re-say it in that character's voice at
-that time, but without the sexual undertones (hard breathing, etc)", "this should only happen if the
-screen is black". And of what is said there: it "should still stick to the plot, that's the 2nd most
-important point, immediately behind censorship".
+The user's rules of 2026-12-28. What would only be READ on a silent black screen is SAID by the
+character, in a generated voice. Of a sex scene, what matters to the story is said again in that
+character's voice, at its time, with nothing sexual in the way it is said, and only while the screen
+is black. And what is said there stays with the story: that comes second, right after censorship.
 
 - **The lines are `pass2.spoken_for`'s rows**, already worded for the level by `lineword.fit`, and
   nothing else is asked for or reworded here. `voices.utterances` makes sentences of them (one said
@@ -1159,8 +1157,8 @@ important point, immediately behind censorship".
 
 ### A clean word in every mute (engine/cleanword.py, worker/lib/gapword.py)
 
-User, 2026-12-28, of a trial in which a word in the speaker's own voice stood where the swear word was:
-"I want every mute covered with an audio thing". Whether the picture shows or not.
+The user's rule of 2026-12-28, after a trial in which a word in the speaker's own voice stood where the
+swear word was: no mute is to be left empty, whether the picture shows or not.
 
 - **Which word**: `muteword.cover`'s, so `lineword.py`'s at every level (at G the silly ones). **In what**:
   `cleanword.sentences` gives the worker the line the word stands in, with the lines beside it where one
@@ -1170,6 +1168,20 @@ User, 2026-12-28, of a trial in which a word in the speaker's own voice stood wh
   and says what is missing, so nobody has to know who speaks. MEASURED on Drive at G: a new word is as like
   its sentence (.31) as an equally short piece of that sentence itself is (.35), and .07 like the
   others. Of the takes that say their word the likest is kept (`_likest`); it ranks and never refuses.
+- **But it must be THEIR line that is heard beside it.** A caption is one person's, two with dashes, and
+  the sentence goes to the worker with a line break wherever somebody else may begin (`cleanword._turns`).
+  A word is said only where some of its own line is heard: one of its words, or `OWN_S` of voice in the
+  line's own time outside the mutes (a listener leaves out what is murmured). Else it would come in the
+  voice of whoever answers (`WHOSE`). What a mute swallowed of the NEXT line is not said in it.
+- **A mute up to `LONG_MUTE_S`** (VidAngel's slots): over `LONG_S` the word is said at the pace of talk in a
+  part of it, right beside its speaker's own voice, and the rest stays quiet. With no line for it nobody
+  knows where in it the word was (`TOO_LONG`), and it is left to the film's background.
+- **Each row also keeps** `times` (of its words, wordplace.py), `shots`, `sha256` and `who` (a voice's number,
+  only where the prints are sure): docs/NEW-AUDIO.md. None of them can fail a word.
+- **MEASURED 2026-12-29 on the Ally, 16 kHz sound:** Drive at G 33 of 47 words in 118 s (2.5 s a word);
+  Pulp Fiction at PG 256 of 348 in about 18 minutes (3.1 s a word; its refused sentences were made again
+  after the last changes, not the whole film). Most of what is left is a line wholly inside its mute, so
+  nobody can tell whose it is: a mute closer round its word is what helps there, not another take.
 - **Nothing from a mute reaches a model** (user, standing): the worker blanks every mute to the sample
   itself (`run_voice._Film`), since ffmpeg switches one on in steps of 5 ms.
 - **A mute is longer than its word** and takes a bit of its neighbours. `gapword.parts` lays what is
@@ -1182,8 +1194,10 @@ User, 2026-12-28, of a trial in which a word in the speaker's own voice stood wh
 - **What counts as the same word** is `spelling.py`, for lines and words: a name spelled another way and what
   nobody can tell apart by ear ("to", "too"). NEVER one vowel: "what" was taken for "that", and "where"
   is one vowel from a word that is muted.
-- **Listening is what it costs** (whisper is three quarters of the time), so one take is made and heard
-  before two more, then three of the word with only as much beside it as there is time to say.
+- **Listening is what it costs** (whisper is half of the time), so one take is made and heard before two
+  more, then three of the word with only as much beside it as there is time to say. Whisper takes the
+  first graphics card it finds, on the Ally the small one in the processor: 24 lines took 28 s there and
+  6.7 s on the NVIDIA card, so the worker looks that one up by name (`run_voice.card_number`).
 - A mute no word can be made for keeps the film's background (soundfill), with the reason in the report:
   nobody heard near it, too short, or no take that says it.
 

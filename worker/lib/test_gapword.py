@@ -53,6 +53,16 @@ class SwallowedTests(unittest.TestCase):
         self.assertEqual(self.said("How's the frizzling leg?", ["frizzling"], ["", ""]),
                          ["", "How's the frizzling leg?", ""])
 
+    def test_words_a_listener_runs_together_are_told_by_their_letters(self):
+        """One word heard where the line has three: all three were heard."""
+        line = "laugh at her frizzling jokes, and that's it."
+        for heard in ("Clothes, laughter.", "laughter"):
+            got = gapword.parts(line, ["frizzling"], [heard, "jokes, and that's it."])
+            self.assertEqual(got[1], "frizzling", heard)
+            self.assertIn("laugh at her", got[0])
+        got = gapword.parts("They all want to play frizzling games", ["frizzling"], ["They all wanna", "games"])
+        self.assertEqual(got[1], "play frizzling")
+
     def test_a_shorter_way_of_saying_it_keeps_the_nearest_words(self):
         self.assertEqual(gapword.nearest("How's the frizzling leg?", "frizzling", 14), "the frizzling")
         self.assertEqual(gapword.nearest("How's the frizzling leg?", "frizzling", 99), "How's the frizzling leg?")
@@ -71,6 +81,19 @@ class SwallowedTests(unittest.TestCase):
     def test_nothing_is_said_in_two_mutes(self):
         self.assertEqual(self.said("Forget you! Go on and forget you too!", ["Forget", "forget"], ["", "", "you too"]),
                          ["", "Forget you! Go on and", "", "forget", "you too!"])
+
+    def test_the_words_of_somebody_else_are_not_said(self):
+        """The line breaks where another may begin to speak. What a mute took of him stays away."""
+        said, own = gapword.lay("What did he say?\nFudge you, man.", ["Fudge"], ["What did he", "man"])
+        self.assertEqual(said, ["What did he", "Fudge you,", "man."])
+        self.assertEqual(own, [gapword.Own(heard=True, after=True, turn=1)])
+
+    def test_a_line_that_is_all_in_its_mute_is_nobodys(self):
+        said, own = gapword.lay("What did he say?\nFudge you.\nCome on.", ["Fudge"], ["What did he say", "come on"])
+        self.assertEqual((said[1], own), ("Fudge you.", [gapword.Own(heard=False, after=False, turn=1)]))
+        self.assertIsNone(gapword.lay("", ["Fudge"], ["What", "come on"])[1])
+        _said, own = gapword.lay("Fudge you, and fudge him.", ["Fudge", "fudge"], ["", "", ""])
+        self.assertEqual([o.heard for o in own], [False, False])
 
     def test_two_mutes_in_one_sentence(self):
         self.assertEqual(self.said("We pay 300 fudging grand for this piece of shrimp?", ["fudging", "shrimp"],

@@ -1,5 +1,5 @@
-"""The generated voices, engine side (user, 2026-12-28: "everywhere subtitles appear without
-voices should now just be generated voices for those characters")."""
+"""The generated voices, engine side (voices.py: what would only be read is said)."""
+import hashlib
 import json
 import os
 import shutil
@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 from fractions import Fraction
 from unittest import mock
 
@@ -102,7 +103,7 @@ class TalkTests(unittest.TestCase):
         self.assertAlmostEqual(got[0]["a"], 1.0)
 
     def test_nothing_from_the_time_of_a_swear_word_is_ever_a_sample(self):
-        # User, 2026-12-27: "don't use any audio that happens at the same time as the swear word".
+        # The user's rule, 2026-12-27.
         got = voices.talk(self.CUES, [], "s3", [(11.9, 12.4)])
         self.assertNotIn("Take the car.", [t["text"] for t in got])
         # Nor the breath either side of it: a mute ends a little before a word's last sound can.
@@ -199,8 +200,7 @@ class RecordTests(unittest.TestCase):
         self.us = said(self.rows)
 
     def test_a_caption_is_not_printed_once_it_is_spoken(self):
-        # User, 2026-12-28: "everywhere subtitles appear without voices should now just be
-        # generated voices".
+        # The user's rule, 2026-12-28.
         lines = voices.settle(self.us, answer(self.us), 10 ** 6)
         self.assertTrue(all(l["ok"] for l in lines))
         self.assertEqual(voices.printed(self.rows, lines), [])
@@ -256,6 +256,24 @@ class RecordTests(unittest.TestCase):
         self.assertEqual((lines[2]["ok"], bool(lines[2]["why"])), (False, True))
 
 
+class ShotTests(unittest.TestCase):
+    """A picture may be made to fit the sound later (docs/NEW-AUDIO.md): the shots a piece touches, and
+    whether each shows."""
+    SHOTS = [[0, 100], [100, 180], [180, 400]]
+
+    def test_the_shots_a_piece_touches(self):
+        self.assertEqual(voices.shots_of(90, 120, self.SHOTS, []),
+                         [{"first": 90, "last": 99, "picture": True}, {"first": 100, "last": 119, "picture": True}])
+        self.assertEqual(voices.shots_of(100, 101, self.SHOTS, []), [{"first": 100, "last": 100, "picture": True}])
+
+    def test_black_needs_no_mouth(self):
+        got = voices.shots_of(90, 200, self.SHOTS, [(80, 150), (150, 181)])
+        self.assertEqual([s["picture"] for s in got], [False, False, True])     # one frame of the last is black
+
+    def test_a_film_without_shots_is_one(self):
+        self.assertEqual(voices.shots_of(5, 9, None, None), [{"first": 5, "last": 8, "picture": True}])
+
+
 class EnsureTests(unittest.TestCase):
     STREAM = {"channel_layout": "5.1", "channels": 6, "sample_rate": "48000"}
 
@@ -309,9 +327,53 @@ class EnsureTests(unittest.TestCase):
             p = mock.patch.object(voices.procs, name, side_effect=fn)
             p.start()
             self.addCleanup(p.stop)
+        self.timed = []
+
+        def times(takes, folder, abort=None, **_k):
+            for t in takes:
+                with wave.open(t["wav"]) as w:
+                    self.timed.append((t["text"], w.getframerate(), w.getnchannels(), w.getnframes()))
+            return [[{"text": w, "start": .1, "end": .2, "score": -.1, "letters": []} for w in t["text"].split()]
+                    for t in takes], None
+        p = mock.patch.object(voices.wordplace, "times", side_effect=times)
+        self.times = p.start()
+        self.addCleanup(p.stop)
         self.worker = mock.patch.object(voices.worker, "run_voice", side_effect=work)
         self.work = self.worker.start()
         self.addCleanup(self.worker.stop)
+
+    def test_when_each_word_is_said_is_kept(self):
+        """docs/NEW-AUDIO.md: "closed lips on b, m and p first"."""
+        self.bad = ("v0002",)
+        rec, _info = self.ensure()
+        self.assertEqual(self.timed, [("Good evening.", 48000, 1, 24000)])
+        self.assertEqual([w["text"] for w in rec["lines"][0]["times"]], ["Good", "evening."])
+        self.assertNotIn("times", rec["lines"][1])
+        self.assertEqual([f for f in os.listdir(os.path.dirname(rec["path"])) if f not in ("voices.json", "voices.f32")], [])
+        self.ensure()
+        self.assertEqual(len(self.timed), 1)                    # an answer that is kept has them
+
+    def test_a_voice_never_waits_for_it(self):
+        for fault in ({"return_value": ([None, None], "the word aligner is not on this machine")},
+                      {"side_effect": RuntimeError("no")}):
+            self.setUp()
+            self.times.side_effect = None
+            self.times.configure_mock(**fault)
+            rec, info = self.ensure()
+            self.assertEqual((info["spoken"], info["why"]), (2, ""))
+            self.assertEqual([l["times"] for l in rec["lines"]], [None, None])
+
+    def test_what_a_picture_would_need_to_follow_it_is_kept(self):
+        rec, _info = self.ensure(shots=[[0, 30], [30, 500]], black=[(0, 30)])
+        a = rec["lines"][0]
+        self.assertEqual([(s["first"], s["picture"]) for s in a["shots"]], [(24, False), (30, True)])
+        with open(rec["sound"], "rb") as f:
+            f.seek(4 * a["offset"])
+            x = f.read(4 * (a["hi"] - a["lo"]))
+        self.assertEqual(a["sha256"], hashlib.sha256(x).hexdigest())
+        rec, info = self.ensure(shots=[[0, 30], [30, 500]], black=[(0, 500)])      # and is never out of date
+        self.assertTrue(info["kept"])
+        self.assertEqual([s["picture"] for s in rec["lines"][0]["shots"]], [False, False])
 
     def ensure(self, rows=None, spans=((5.0, 6.0),), **k):
         return voices.ensure(self.rows if rows is None else rows, QUIET, RATE, "film.mkv", 0,
@@ -526,7 +588,7 @@ class EnsureTests(unittest.TestCase):
 
 
 class WordRowTests(unittest.TestCase):
-    """A clean word in its mute (user, 2026-12-28: "I want every mute covered with an audio thing")."""
+    """A clean word in its mute: no mute is to be left empty (the user's rule, 2026-12-28)."""
 
     def settled(self, got=None, size=48000):
         return voices.settle(voices.word_lines([SENTENCE]), got or spoken_words(), size, lexicon.Lexicon())

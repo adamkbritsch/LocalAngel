@@ -1,7 +1,7 @@
 """F5-TTS, the part of it that speaks: a line said in the voice of a few seconds of somebody.
 
-WHY (user-dictated 2026-12-28: "everywhere subtitles appear without voices should now just be
-generated voices for those characters"). run_voice.py asks; this answers.
+WHY: what would only be read in an edition is said by the character (run_voice.py asks; this
+answers).
 
 A PORT, NOT THE PACKAGE. `f5-tts` brings a trainer and some eighty packages with it, numba and
 librosa among them (they cap numpy below what the worker has: requirements.txt). What saying a

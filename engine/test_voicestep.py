@@ -1,6 +1,5 @@
 """The generated voices' step in the render (pass2): after a silent scene's lines are worded for the
-level, before its picture is made (user, 2026-12-28: "everywhere subtitles appear without voices
-should now just be generated voices for those characters")."""
+level, before its picture is made."""
 import inspect
 import unittest
 from unittest import mock
@@ -41,9 +40,10 @@ class StepTests(unittest.TestCase):
                                    ["word"], "s1", "/out"))
         self.assertEqual(k["avoid"], [(10.0, 20.0), (40.0, 50.0)])
         self.assertEqual(k["level"], "PG")
+        self.assertEqual(k["black"], [(240, 480), (960, 1200)])
 
     def test_every_muted_word_is_asked_for_with_its_sentence(self):
-        """User, 2026-12-28: "I want every mute covered with an audio thing"."""
+        """No mute is to be left empty (the user's rule, 2026-12-28)."""
         cues = [{"track": "s1", "start_cs": 2300, "end_cs": 2700, "text": "Give me the damn thing, will you?"}]
         with mock.patch.object(pass2.spoken, "load", return_value=(cues, [], "")), \
                 mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 0})) as ensure:

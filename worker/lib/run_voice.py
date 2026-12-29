@@ -4,9 +4,8 @@ and a clean word in every mute, in the voice of who swore.
 Same seam as the other workers: files on disk plus line markers on stdout.
 Markers: PROGRESS <n>/<total>, VOICES <path>, NOTE <text>, ERR <reason>.
 
-WHY (user-dictated 2026-12-28: "everywhere subtitles appear without voices should now just be
-generated voices for those characters"; of a sex scene, "re-say it in that character's voice at
-that time, but without the sexual undertones (hard breathing, etc)"). The engine (engine/voices.py)
+WHY (the user's rules of 2026-12-28): what would only be read on a black screen is said by the
+character, and what is said again of a sex scene has nothing sexual in the way it is said. The engine (engine/voices.py)
 says which lines and when; this makes them:
   1. WHO. Every line of the film is given a voice print, the prints are sorted into the film's
      voices, and each line to say goes to the one its own sound is most like (voiceprint.py).
@@ -19,8 +18,7 @@ says which lines and when; this makes them:
      and no other's in the scene, nothing strained is heard in it (CED: breathing, gasps, moans,
      shouts), and it fits its time. A line without a take that passes is not said, and says why.
 
-A CLEAN WORD IN ITS MUTE (user, 2026-12-28: "I want every mute covered with an audio thing";
-gapword.py) needs neither 1 nor 2: the sentence round the mute is the sample, and the model is
+A CLEAN WORD IN ITS MUTE (gapword.py; no mute is to be left empty) needs neither 1 nor 2: the sentence round the mute is the sample, and the model is
 given all of it but the mute. It is heard back in that sentence, and exactly its words must be
 there. It is as long as its mute, to the sample.
 
@@ -74,6 +72,10 @@ LEAST_S = 0.55
 FASTEST = 1.25                  # a line with too little room is hurried by this much,
 QUICK = 20.0                    # or to this many letters a second, whichever is faster: people talk so
 RUSHED = 30.0                   # nobody says a word this fast
+LONG_S = 1.5                    # a mute longer than this is more than a word and its neighbours,
+PACE = 12.0                     # so it is said at this many letters a second in a part of it
+OWN_S = 0.3                     # so much of a line outside its mutes tells whose it is,
+UP_TO_S = 0.3                   # and who speaks this close to a mute is speaking in it
 ENOUGH = 0.20                   # how like the voice round it a word is good enough at once: nine in ten
                                 # pieces as short of the film's own sentences are (half are .35)
 TAKES_OF_A_WORD = (1, 2, 3)     # each round's: most come out at once, and hearing them back is the cost
@@ -100,6 +102,8 @@ HEARD = 0.003                   # a film's dialogue under -50 dB is its silence
 NOBODY = "it is not certain who says it"
 NO_SAMPLE = "there is nothing calm enough of that voice to go by"
 NO_ROOM = "it takes longer to say than there is"
+WHOSE = "nobody can tell whose voice it is: all of the line is muted"
+TOO_LONG = "nobody knows where in it the word is, and it is long"
 NOBODY_NEAR = "nobody is heard beside it to learn the voice from"
 
 
@@ -373,7 +377,7 @@ def run(spec, kit, on_progress=None):
 
     talk = spec["talk"]
     prints = kit.prints([at16(t["a"], t["b"]) for t in talk]) \
-        if any(u["id"] not in done for u in spec["lines"]) else []
+        if any(u["id"] not in done for u in spec["lines"] + [g for s in asked for g in s["gaps"]]) else []
     size = next((len(p) for p in prints if p is not None), 1)
     cast = voiceprint.Cast(talk if prints else [], np.array(
         [np.zeros(size) if p is None else p for p in prints]).reshape(len(prints), size))
@@ -416,8 +420,14 @@ def run(spec, kit, on_progress=None):
 
     left = [s for s in asked if any(g["id"] not in done for g in s["gaps"])]
     for lo in range(0, len(left), AT_ONCE):
-        batch = [{"s": s, "best": {}, "why": {}, "info": {}, "all": ""} for s in left[lo:lo + AT_ONCE]]
+        batch = [{"s": s, "best": {}, "why": {}, "info": {}, "all": "", "left": set(),
+                  "turn": {}, "who": {}}
+                 for s in left[lo:lo + AT_ONCE]]
         _try(batch, lambda some: _fill(some, film, kit))
+        said = [(b, i) for b in batch for i in b["best"] if b["turn"].get(i)]
+        for (b, i), v in zip(said, kit.prints([at16(*b["turn"][i]) for b, i in said]) if said else []):
+            w = cast.whose(v, *b["turn"][i])
+            b["who"][i] = w[0] if voiceprint.sure(w) else None
         answer([row for b in batch for row in _gaps(b) if row[0]["id"] not in done])
     return doc
 
@@ -443,8 +453,11 @@ def _try(batch, make):
     except Exception as e:
         if "out of memory" in str(e).lower():
             raise
+        print("WARN a batch of %d was not made: %s" % (len(batch), str(e)[:200] or type(e).__name__), file=sys.stderr,
+              flush=True)
         for b in batch:
-            b["best"] = {} if "s" in b else None
+            b.update({"best": {}, "why": {}, "info": {}, "all": "", "left": set(), "turn": {}, "who": {}}
+                     if "s" in b else {"best": None})
         if len(batch) == 1:
             batch[0]["all" if "s" in batch[0] else "why"] = "it could not be made: %s" % (
                 str(e)[:120] or type(e).__name__)
@@ -496,7 +509,7 @@ def _gaps(b):
     for i, g in enumerate(s["gaps"]):
         y, _good = b["best"].get(i) or (None, 0)
         row = {"id": g["id"], "ok": y is not None, "why": "" if y is not None else
-               b["all"] or b["why"].get(i) or "it was not made", "who": None, "lo": g["lo"],
+               b["all"] or b["why"].get(i) or "it was not made", "who": b["who"].get(i), "lo": g["lo"],
                "hi": g["hi"], "offset": None, "info": b["info"].get(i) or {}}
         out.append((row, y))
     return out
@@ -514,7 +527,7 @@ def _fill(batch, film, kit):
         x = np.array(kit.lift(x))
         for p, q in b["gaps"]:                  # what a lift smears into the silence is not the film's
             x[p:q] = 0
-        b["x"], b["at"], b["heard"] = x, {}, [""] * (len(b["gaps"]) + 1)
+        b["x"], b["at"], b["heard"], b["fill"] = x, {}, [""] * (len(b["gaps"]) + 1), list(b["gaps"])
         ends = [0] + [t for gap in b["gaps"] for t in gap] + [len(x)]
         for n in range(len(b["gaps"]) + 1):
             p, q = ends[2 * n], ends[2 * n + 1]
@@ -525,8 +538,10 @@ def _fill(batch, film, kit):
                 pieces.append((b, n, x[p + at[0]:p + at[1]]))
     sounds = [resample(x, FILM_RATE, voiceprint.RATE) for _b, _n, x in pieces]
     for (b, n, _x), x, text in zip(pieces, sounds, kit.hear(sounds) if pieces else []):
-        # A listener makes words of music and of a scream. What the line does not have is looked at.
-        if set(spelling.words(text)) & set(spelling.words(b["s"].get("line"))) or kit.talks(x):
+        # A listener makes words of music and of a scream. What the line does not have is looked at,
+        # but where a subtitle is up somebody talks.
+        if set(spelling.words(text)) & set(spelling.words(b["s"].get("line"))) or kit.talks(x) \
+                or any(_voiced(b, k, n) >= OWN_S for k in range(len(b["s"].get("turns") or []))):
             b["heard"][n] = text
         else:
             del b["at"][n]
@@ -535,27 +550,44 @@ def _fill(batch, film, kit):
         if sum(q - p for p, q in b["at"].values()) < BESIDE_S * FILM_RATE:
             b["all"] = NOBODY_NEAR
             continue
-        b["said"] = gapword.parts(b["s"].get("line"), words, b["heard"])
+        b["said"], own = gapword.lay(b["s"].get("line"), words, b["heard"])
         if any(len("".join(spelling.words(w))) > RUSHED * (q - p) / FILM_RATE
                for w, (p, q) in zip(words, b["gaps"])):
             b["all"] = NO_ROOM                  # and the sentence round it could not be said either
+        for i, (p, q) in enumerate(b["gaps"]):
+            long = (q - p) / float(FILM_RATE)
+            if own is None:                     # whose it is, is told by who speaks right up to it
+                known = (i in b["at"] and p - b["at"][i][1] <= UP_TO_S * FILM_RATE) or \
+                    (i + 1 in b["at"] and b["at"][i + 1][0] - q <= UP_TO_S * FILM_RATE)
+            else:                               # or by the line's own time: a listener leaves words out
+                known = own[i].heard or _voiced(b, own[i].turn) >= OWN_S
+                b["turn"][i] = dict(enumerate(b["s"].get("turns") or [])).get(own[i].turn)
+            b["info"][i] = {"said": b["said"][2 * i + 1], "beside": b["heard"][i:i + 2], "tried": []}
+            why = WHOSE if not known else TOO_LONG if long > LONG_S and own is None else ""
+            if why:
+                b["why"][i], b["left"], b["said"][2 * i + 1] = why, b["left"] | {i}, ""
+            elif long > LONG_S:                 # right beside what its speaker is heard to say
+                n = int(max(LEAST_S, gapword.length(b["said"][2 * i + 1]) / PACE) * FILM_RATE)
+                after = own[i].after if own[i].heard else _voiced(b, own[i].turn, i) < _voiced(b, own[i].turn, i + 1)
+                b["fill"][i] = (max(p, q - n), q) if after else (p, min(q, p + n))
     for turn, count in enumerate(TAKES_OF_A_WORD):
         takes, last = [], turn == len(TAKES_OF_A_WORD) - 1
         for b in batch:
             enough = -1.0 if last else ENOUGH
-            if b["all"] or all(i in b["best"] and b["best"][i][1] >= enough for i in range(len(b["gaps"]))):
+            live = [i for i in range(len(b["gaps"])) if i not in b["left"]]
+            if b["all"] or all(i in b["best"] and b["best"][i][1] >= enough for i in live):
                 continue
             if last:                                # only as much as there is time for
                 for i, (p, q) in enumerate(b["gaps"]):
-                    if i in b["best"]:
+                    if i in b["best"] or i in b["left"]:
                         continue
                     b["said"][2 * i + 1] = gapword.nearest(b["said"][2 * i + 1], b["s"]["gaps"][i]["word"],
                                                            QUICK * (q - p) / FILM_RATE)
             seeds = [1000 * turn + k for k in range(count)]
             text = " ".join(p for p in b["said"] if p)
-            for seed, y in zip(seeds, kit.fill(b["x"], b["gaps"], text, seeds)):
-                cuts = [gapword.cut(y, b["x"], b["gaps"], i, g["hi"] - g["lo"])
-                        for i, g in enumerate(b["s"]["gaps"])]
+            for seed, y in zip(seeds, kit.fill(b["x"], [b["fill"][i] for i in live], text, seeds)):
+                cuts = [_in_its_mute(gapword.cut(y, b["x"], b["fill"], i, _long(b, i)), b, i)
+                        for i in range(len(b["gaps"]))]
                 whole = resample(b["x"], FILM_RATE, voiceprint.RATE).copy()
                 for (p, _q), c in zip(b["gaps"], cuts):
                     c = resample(c, RATE, voiceprint.RATE)
@@ -582,6 +614,21 @@ def _fill(batch, film, kit):
         _likest(good, kit)
 
 
+def _long(b, i):
+    """How long the i-th take is, in samples of the answer."""
+    g, (p, q) = b["s"]["gaps"][i], b["fill"][i]
+    return g["hi"] - g["lo"] if (p, q) == b["gaps"][i] else min(g["hi"] - g["lo"], (q - p) * RATE // FILM_RATE)
+
+
+def _in_its_mute(y, b, i):
+    """A take that is part of its mute, with the quiet that is the rest of it."""
+    g = b["s"]["gaps"][i]
+    out = np.zeros(g["hi"] - g["lo"], dtype=np.float32)
+    at = min(len(out) - len(y), (b["fill"][i][0] - b["gaps"][i][0]) * RATE // FILM_RATE)
+    out[at:at + len(y)] = y
+    return out
+
+
 def _likest(good, kit):
     """Keep the likest of the takes that say their words, [(b, mute, sound, info)]: like who speaks
     round the mute. It ranks and never refuses: half a second has little of a voice in it."""
@@ -599,12 +646,31 @@ def _likest(good, kit):
             b["best"][i], b["info"][i] = (y, like), dict(info, like=round(like, 3))
 
 
+def _voiced(b, turn, piece=None):
+    """The seconds somebody is heard in the time of one line of a sentence, its mutes aside, in one
+    piece of what is between them or in all where there is a voice (b["at"])."""
+    turns = b["s"].get("turns") or []
+    at = turns[turn] if turn < len(turns) else None
+    if not at:
+        return 0.0
+    lo, out = int(b["s"]["a"] * FILM_RATE), 0.0
+    ends = [0] + [t for gap in b["gaps"] for t in gap] + [len(b["x"])]
+    for n in b["at"] if piece is None else (piece,):
+        p, q = max(ends[2 * n], int(at[0] * FILM_RATE) - lo), min(ends[2 * n + 1], int(at[1] * FILM_RATE) - lo)
+        if q > p:
+            e, k = _envelope(b["x"][p:q], FILM_RATE)
+            out += float((e >= HEARD).sum()) * k / FILM_RATE
+    return out
+
+
 def _hear(b, seed, turn, cuts, text, good, again):
     """Which mutes of a sentence this take of it is good for: [(b, mute, sound, info)] goes to
     `good`, or to `again` when the mute is to be heard alone first."""
     lo = int(b["s"]["a"] * FILM_RATE)
     ends = list(b["at"].values()) + b["gaps"]
     for i, y in enumerate(cuts):
+        if i in b["left"]:
+            continue
         why, there = gapword.wrong(b["said"], 2 * i + 1, text)
         info = {"heard": there, "said": b["said"][2 * i + 1], "sentence": text,
                 "seed": seed, "round": turn, "sample": [b["s"]["a"], b["s"]["b"]],
@@ -614,12 +680,26 @@ def _hear(b, seed, turn, cuts, text, good, again):
                 again.append((b, i, y, info))
             b["why"][i] = why or "no words are heard in it"
             if i not in b["best"]:
-                b["info"].setdefault(i, {"tried": []})["tried"].append(text)
+                b["info"][i]["tried"].append(text)
         else:
             good.append((b, i, y, info))
 
 
 # --- the models ------------------------------------------------------------------------------
+
+WHICH_CARD = "GGML_VK_VISIBLE_DEVICES"      # how whisper is told which card to use
+
+
+def card_number(says, name):
+    """PURE. The number whisper gives the graphics card `name`, read off what it says when it starts
+    ("ggml_vulkan: 1 = NVIDIA GeForce RTX 3080 Laptop GPU (NVIDIA) | ..."), or None."""
+    for line in str(says).splitlines():
+        head, eq, rest = line.partition(" = ")
+        number = head.replace("ggml_vulkan:", "").strip()
+        if eq and name and head.startswith("ggml_vulkan:") and number.isdigit() and rest.startswith(name + " ("):
+            return int(number)
+    return None
+
 
 class Kit(object):
     """The real ones."""
@@ -630,6 +710,10 @@ class Kit(object):
         self.speaker = f5.Speaker(spec["model"], device)
         self.print_ = voiceprint.Print(os.path.join(spec["model"], "speaker.onnx"), threads=1)
         self.device, self.separator, self.session = device, None, None
+        self.card, self.env = None, None
+        if device == "cuda":
+            import torch
+            self.card = torch.cuda.get_device_name(0)
         if spec.get("listener"):
             import audio_events
             self.session = audio_events.make_session(spec["listener"])
@@ -668,8 +752,21 @@ class Kit(object):
         now = gapword.outside(x, gaps)
         return self.speaker.fill(x * (.1 / max(now, 1e-6)), gaps, text, seeds)
 
+    def _listens_on(self):
+        """The environment whisper is run in: it takes the first card it finds, on the Ally the small
+        one in the processor, four times slower than the one the voices are made on. As it is where
+        that one is not among those it finds, or somebody has said which."""
+        env = dict(os.environ)
+        if self.card and WHICH_CARD not in env:
+            r = subprocess.run([self.spec["whisper"], "--help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            n = card_number(r.stdout.decode("utf-8", "replace"), self.card)
+            if n is not None:
+                env[WHICH_CARD] = str(n)
+        return env
+
     def hear(self, sounds):
         """What whisper hears in each, every file on its own."""
+        self.env = self.env or self._listens_on()
         d = os.path.join(self.spec["work"], "hear")
         shutil.rmtree(d, ignore_errors=True)
         os.makedirs(d)
@@ -686,7 +783,7 @@ class Kit(object):
                "-np", "-oj"]
         for p in paths:
             cmd += ["-f", p]
-        self.child = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.child = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=self.env)
         _out, err = self.child.communicate()
         code, self.child = self.child.returncode, None
         if code != 0:

@@ -1,8 +1,8 @@
 """A clean word where a swear word was, in the voice of who swore: the sentence round the mute is
 given to the voice model and it says what is missing (f5.Speaker.fill). run_voice.py asks.
 
-WHY (user, 2026-12-28: "I want every mute covered with an audio thing", of a trial in which a word
-said this way stood in for a muted one). The voice is learned from the same sentence, just before
+WHY (the user's rule of 2026-12-28, after a trial in which a word said this way stood in for a muted
+one): no mute is to be left empty. The voice is learned from the same sentence, just before
 and after the mute, so nobody needs to know who speaks, and how it is said comes with it.
 
 THE MUTE IS LONGER THAN THE WORD: it often takes a bit of its neighbours, and a sentence that comes
@@ -13,6 +13,7 @@ the clean word (`parts`).
 PROOF (`wrong`): the whole sentence is listened to again with the take in its place, and in the
 mute there must be exactly those words."""
 
+import collections
 import difflib
 import re
 
@@ -23,6 +24,11 @@ import spelling
 RATE = 24000
 PEAK = 0.89                     # -1 dBFS
 FADE_S = 0.012
+
+
+# Of one mute: is any of what its speaker says heard beside it, only after it, and which line of the
+# text is it in?
+Own = collections.namedtuple("Own", "heard after turn")
 
 
 def _bare(token):
@@ -60,9 +66,27 @@ def _open(text):
 
 
 def parts(line, words, heard):
-    """PURE. [text, word, text, word, ..., text]: the sentence as it is to be said, by what is heard
-    of it and what is not. `line` is its subtitle in this edition's words, `words` the clean word of
-    each mute, `heard` what is heard before, between and after the mutes (one more than `words`)."""
+    """PURE. lay()'s sentence alone."""
+    return lay(line, words, heard)[0]
+
+
+def _reach(line, heard):
+    """PURE. (of `line`, of `heard`): how many of the line's words, from the first on, the last words
+    heard before a mute are. What sounds like them is them ("laughter" is "laugh at her"); else a
+    word heard is a word said. For the words after a mute, both come backwards."""
+    best = max([(spelling.ratio(a, b), k, m) for k in range(1, len(line) + 1) for m in range(1, len(heard) + 1)
+                for a, b in [("".join(line[:k]), "".join(heard[-m:]))]] or [(0.0, 0, 0)])
+    return best[1:] if best[0] >= spelling.ALIKE else (min(len(line), len(heard)), len(heard))
+
+
+def lay(line, words, heard):
+    """PURE. ([text, word, text, word, ..., text], [Own of each mute]): the sentence as it is to be
+    said, by what is heard of it and what is not. `line` is its subtitle in this edition's words,
+    with a line break where somebody else may begin to speak, `words` the clean word of each mute,
+    `heard` what is heard before, between and after the mutes (one more than `words`).
+    What a mute took of somebody else is not said in it. None for the second when the line does
+    not have the words: nobody knows then who says them."""
+    turns = [n for n, t in enumerate(str(line or "").split("\n")) for _t in _tokens(t)]
     line = _tokens(line)
     heard = [_tokens(h) for h in heard]
     places = _places(line, words)
@@ -71,7 +95,7 @@ def parts(line, words, heard):
         for i, h in enumerate(heard):
             text = " ".join(h)
             out += [_open(text) if i < len(words) else text] + ([str(words[i])] if i < len(words) else [])
-        return out
+        return out, None
     clean = set(i for a, b in places for i in range(a, b))
     left = [i for i in range(len(line)) if i not in clean]
     flat = [(n, t) for n, h in enumerate(heard) for t in h]
@@ -85,6 +109,7 @@ def parts(line, words, heard):
                 of[j] = i
     mine = [[j for j in range(len(flat)) if flat[j][0] == n] for n in range(len(heard))]
     text = [[line[of[j]] if j in of else flat[j][1] for j in m] for m in mine]
+    muted = set()
     out, told = [], 0                           # the line up to here is in a side of a mute already
     for n, (a, b) in enumerate(places):
         # What is said in the mute: from after the last word heard before it to before the first heard
@@ -94,21 +119,34 @@ def parts(line, words, heard):
         hi = places[n + 1][0] if n + 1 < len(places) else len(line)
         seen = [k for k, j in enumerate(mine[n]) if j in of]
         known, at = (seen[-1] + 1, of[mine[n][seen[-1]]] + 1) if seen else (0, lo)
-        first = min(a, at + len(mine[n]) - known)
-        if seen or len(mine[n]) <= a - lo + 1:
-            text[n][len(text[n]) - len(mine[n]) + known:] = line[at:first]
+        more, m = _reach([_bare(t) for t in line[at:a]], [_bare(flat[j][1]) for j in mine[n][known:]])
+        first = at + more
+        if seen or m <= a - lo + 1:
+            text[n][len(text[n]) - m:] = line[at:first]
         after = mine[n + 1]
         seen = [k for k, j in enumerate(after) if j in of]
         known, at = (seen[0], of[after[seen[0]]]) if seen else (len(after), hi)
-        last = max(b, at - known)
+        more, m = _reach([_bare(t)[::-1] for t in line[b:at][::-1]],
+                         [_bare(flat[j][1])[::-1] for j in after[:known][::-1]])
+        last = at - more
         if not after and n + 1 < len(places):   # nothing between two mutes: the first says it all
             last = told = hi
-        if seen or len(after) <= hi - b + 1:
+        if seen or m <= hi - b + 1:
             told = max(told, at)
-            text[n + 1][:known] = line[last:at]
-            mine[n + 1] = after[known:]
-        out += [" ".join(text[n]), " ".join(line[first:last])]
-    return out + [" ".join(text[-1])]
+            text[n + 1][:m] = line[last:at]
+            mine[n + 1] = after[m:]
+        muted |= set(range(first, last))
+        out += [" ".join(text[n]), " ".join(line[i] for i in range(first, last) if turns[i] == turns[a])]
+    own = []
+    for a, _b in places:
+        there = [i for i in range(len(line)) if turns[i] == turns[a] and i not in muted]
+        own.append(Own(bool(there), bool(there) and there[0] > a, turns[a]))
+    return out + [" ".join(text[-1])], own
+
+
+def length(text):
+    """PURE. How much there is to say, in letters."""
+    return sum(_letters(t) for t in _tokens(text))
 
 
 def nearest(text, word, letters):
