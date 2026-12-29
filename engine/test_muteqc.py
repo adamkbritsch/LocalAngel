@@ -23,6 +23,13 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(len(wins), 1)
         self.assertEqual(skipped, 1)
 
+    def test_a_mute_after_the_sound_has_ended_is_not_listened_for(self):
+        """Some films' sound ends before their picture (The Iron Claw, 51 s of silent credits): a
+        mute there read as one the track stopped short of. Up to the end it is heard as ever."""
+        wins = [(1.0, 2.0), (7.5, 9.0), (7.98, 9.0), (8.5, 9.0)]
+        self.assertEqual(muteqc.before(wins, 8.0), [(1.0, 2.0), (7.5, 8.0)])
+        self.assertEqual(muteqc.before(wins, None), wins)
+
     def test_nothing_muted_is_nothing_to_hear(self):
         self.assertEqual(muteqc.windows([]), ([], 0))
         self.assertEqual(muteqc.windows(None), ([], 0))

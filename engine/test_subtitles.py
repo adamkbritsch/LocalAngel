@@ -48,10 +48,10 @@ class TrackTests(unittest.TestCase):
         self.assertEqual(got[0]["kind"], "unsupported")
 
     def test_extraction_shares_the_wavs_clock(self):
-        """No -copyts: the WAV starts at the input's start, so must the cues (measured 2026-10-07 on a
-        file starting at 0.977 s: cue 1.00 s with -copyts, 0.02 s without, audio at 0.023 s)."""
+        """The file's own times, less the first picture's (read_all): the WAV begins there. Real
+        files with every kind of start: test_soundclock.test_a_subtitle_is_on_it_too."""
         argv = st.build_extract_command("ffmpeg", "/f.mkv", {"index": 6, "kind": "pgs"}, "/o.sup")
-        self.assertNotIn("-copyts", argv)
+        self.assertLess(argv.index("-copyts"), argv.index("-i"))
         self.assertEqual(argv[argv.index("-map") + 1], "0:6")
         self.assertIn("sup", argv)
         argv = st.build_extract_command("ffmpeg", "/f.mkv", {"index": 3, "kind": "text"}, "/o.srt")

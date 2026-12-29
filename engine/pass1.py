@@ -278,6 +278,10 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     wav = os.path.join(out_dir, "audio.wav")
     audio_streams = probe.audio_streams(j)
     aidx = probe.pick_english_audio(audio_streams)
+    # EVERYTHING HEARD, READ AND SAMPLED COUNTS FROM THE FIRST PICTURE, as the edition does
+    # (render.on_picture_clock). In a step's identity only where that is not the file's 0 (36 of
+    # 790 films): no other film's scan was made any differently before 2026-12-28.
+    clock = {"picture_start": str(vs.get("start_time"))} if probe.start_of(vs) else {}
     cuts_file = os.path.join(out_dir, "cuts.txt")
     crop_file = os.path.join(out_dir, "crop.txt")
     film_s = timing.frames_to_seconds(total_frames, rate) or 0.0
@@ -291,20 +295,24 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         return _cancelled()
     if aidx is not None:
         t0 = time.time()
-        params_a = {"audio_index": aidx}
+        params_a = dict(clock, audio_index=aidx)
         recorded = (resume.load(out_dir).get("stages") or {}).get("audio")
         # A WAV from before the sound had a step of its own (the old single decode wrote it) is
         # adopted when it is the film's length; one recorded for another track is not.
-        whole = (os.path.exists(wav)
-                 and os.path.getsize(wav) >= max(0.0, film_s - 3.0) * 32000
-                 and (recorded is None or resume.reusable(out_dir, fp, "audio", params_a)))
+        # One recorded for this one is whole whatever its length: a film's sound may end long
+        # before its picture (The Iron Claw, 51 s), and it was pulled again at every Start, which
+        # threw away every stretch already heard twice (asr.WindowMemory is that file's).
+        whole = os.path.exists(wav) and (
+            resume.reusable(out_dir, fp, "audio", params_a) if recorded is not None
+            else not clock and os.path.getsize(wav) >= max(0.0, film_s - 3.0) * 32000)
         if whole:
             if recorded is None:
                 resume.done(out_dir, fp, "audio", params_a, adopted=True)
             _say("audio: reusing the sound pulled by an earlier run")
         else:
             resume.forget(out_dir, "audio")
-            ok, why = frames_mod.extract_audio(source, wav, aidx, abort=abort)
+            ok, why = frames_mod.extract_audio(source, wav, aidx, abort=abort,
+                                               picture_start=vs.get("start_time"))
             if cancel.stopped(abort):
                 return _cancelled()
             if not ok:
@@ -381,7 +389,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # of that file.
     hear = asr.remembering(os.path.join(out_dir, "subs", "windows.json"), wav)
     subtitles.save_json(custom, sorted(lx.index))
-    params_s = subtitles.stage_params(j.get("streams") or [], subtitles.reader_name())
+    params_s = dict(clock, **subtitles.stage_params(j.get("streams") or [], subtitles.reader_name()))
     cached = subtitles.load(out_dir) if resume.reusable(out_dir, fp, "subtitles", params_s) else None
     if (cached and isinstance(cached.get("cues"), list)
             and subtitles.was_read(cached.get("report"))):
@@ -394,7 +402,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             ocr=lambda m, o, c, cb, ab: worker.run_ocr(m, o, c, on_progress=cb, abort=ab),
             custom_words=custom, run=lambda argv, ab: procs.run_capture(argv, abort=ab),
             abort=abort, say=_say,
-            on_progress=lambda d, t: progress.progress("subtitles", d, t, "subtitle lines"))
+            on_progress=lambda d, t: progress.progress("subtitles", d, t, "subtitle lines"),
+            picture_start=vs.get("start_time"))
         if cancel.stopped(abort):
             return _cancelled()
         subtitles.save(out_dir, {"schema": 1, "tier": tier, "report": sub_report, "cues": cues})
@@ -635,10 +644,11 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     params_x = {"stride": stride, "persons": bool(ddir), "hdr": bool(hdr),
                 "total_frames": total_frames, "size": size,
                 "detail_windows": [list(w) for w in detail_windows] if detail_windows else None}
+    params_x.update(clock)
     detail_expected = (frames_mod.expected_samples_in(total_frames, stride, detail_windows)
                        if detail_windows else None)
     reuse_x = resume.reusable(out_dir, fp, "extract", params_x)
-    if not reuse_x:
+    if not reuse_x and not clock:
         okx, whyx = _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate, tb,
                                      vs, total_frames, False, j,
                                      detail_expected=detail_expected)
@@ -661,6 +671,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                      cuts_file=cuts_file, crop_file=crop_file,
                                      pix_fmt=vs.get("pix_fmt"), detail_dir=ddir, abort=abort,
                                      detail_windows=detail_windows, asr_audio=False,
+                                     picture_start=vs.get("start_time"),
                                      on_frames=lambda n: progress.progress(
                                          "extract", n, expected_x, "frames"))
         if cancel.stopped(abort):

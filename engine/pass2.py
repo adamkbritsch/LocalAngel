@@ -1042,9 +1042,20 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     _astreams = probe.audio_streams(j)
     _aidx = probe.pick_english_audio(_astreams)
     if _aidx is not None:
-        ok, why_audio = render.audio_preflight(_astreams, _aidx)
-        if not ok:
-            return None, {"error": why_audio}
+        if is_cut:
+            ok, why_audio = render.audio_preflight(_astreams, _aidx)
+            if not ok:
+                return None, {"error": why_audio}
+        else:
+            # EVERY DECODE OF THIS TRACK IS ON THE PICTURE'S CLOCK (render.on_picture_clock). It
+            # rides on the track's own description, which the plain command, the fill and the
+            # voices are all given: one that was left out would be off by the film's own offset.
+            _late = probe.start_of(_astreams[_aidx]) - probe.start_of(vs)
+            _astreams[_aidx]["clock"] = render.on_picture_clock(
+                vs.get("start_time"), timing.frames_to_seconds(total_frames, rate))
+            if abs(_late) > render.AUDIO_START_TOLERANCE_S:
+                _say("audio: the film's sound starts %.3f s %s its picture, and is kept there"
+                     % (abs(_late), "after" if _late > 0 else "before"))
         lang = probe.audio_language(_astreams, _aidx)
         if lang and lang not in ("eng", "en"):
             _say("audio: WARNING chosen track %d is tagged '%s', not English — the language filter "
@@ -1406,7 +1417,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     audio_path = None
     # What the mute gate will listen for after the mux: exactly the spans and speakers the audio
     # command below is given, so the two can never disagree about what was decided.
-    listen_for, fills = None, None
+    listen_for, fills, sound_seconds = None, None, None
     if aidx is not None:
         # TWO KINDS OF MUTE, BOTH ON EVERY SPEAKER: a word where it is said (word_mutes),
         # and a picture moment decided "black screen and muted" for its whole span
@@ -1497,24 +1508,34 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # code is 0 for a track that stopped twenty minutes early. In cut mode the track covers the
         # KEPT frames, so the expectation is the output frame count, not the source length.
         picture_seconds = timing.frames_to_seconds(out_frames, rate) or 0.0
-        got = render.audio_duration(audio_path)
+        got = render.audio_duration(audio_path, abort=abort)
+        if cancel.stopped(abort):
+            return None, {"error": cancel.REASON, "cancelled": True}
         if got is None:
             return None, {"error": "filtered audio duration is unreadable against %.3fs of picture — "
                                    "refusing to mux a track that cannot be checked" % picture_seconds}
-        if abs(got - picture_seconds) > render.AUDIO_TOLERANCE_S:
-            # SAY WHICH WAY. The message used to read "does not cover the film" whichever way the
-            # mismatch went, and the first real film it stopped had 109 s MORE audio than picture —
-            # so the one line the operator gets said the opposite of what happened.
-            short = got < picture_seconds
-            return None, {"error": "filtered audio is %.3fs against %.3fs of picture, %.3fs %s the "
-                                   "tolerance of %.3fs — refusing to mux a track that %s the film"
-                                   % (got, picture_seconds, abs(got - picture_seconds),
-                                      "outside", render.AUDIO_TOLERANCE_S,
-                                      "does not cover" if short else "runs past the end of")}
+        ok, why_length, sound_seconds = render.sound_length_verdict(got, picture_seconds)
+        if not ok and got < picture_seconds and not is_cut:
+            # Is the FILM's sound as short? Its packets say, and the whole file is read for it, so
+            # only a track that came out short is asked about.
+            film_end = render.audio_duration(source, index=aidx, abort=abort)
+            if cancel.stopped(abort):
+                return None, {"error": cancel.REASON, "cancelled": True}
+            ok, why_length, sound_seconds = render.sound_length_verdict(
+                got, picture_seconds,
+                None if film_end is None else film_end - float(probe.start_of(vs)))
+        if not ok:
+            return None, {"error": why_length}
+        if not is_cut:
+            over = (probe.length_of(_astreams[aidx]) or 0.0) - picture_seconds
+            if over > 1.0:
+                why_length = ("as long as the picture; %.1f s of sound after the last picture left "
+                              "out" % over)
+            _say("audio: " + why_length)
         report["stages"]["audio"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                      "mutes": len(spans),
                                      "full_mutes": len(full),
-                                     "duration_s": round(got, 3),
+                                     "duration_s": round(got, 3), "length": why_length,
                                      "muted_seconds": round(sum(h - l for l, h in spans), 2),
                                      "full_muted_seconds": round(sum(h - l for l, h in full), 2)}
         _say("audio: E-AC3 640k with %d word mute(s) (%.1fs) and %d full mute(s) (%.1fs), in %.0fs"
@@ -1553,6 +1574,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     note = {"identity": render_digest(sm, described, filled_by, voiced_by), "has_dv": has_dv,
             "mastering": master_display is not None, "fills": (fills or {}).get("path"),
             "audio": len(_astreams) if (is_cut and audio_path) else (1 if audio_path else 0),
+            "sound_s": sound_seconds,
             "sound": report.get("sound_fill")}
     if not is_cut:
         # FROM HERE A STOP COSTS ONE CHECK, not the join, the sound and the mux (keep_made).
@@ -1601,7 +1623,8 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
             return refuse(why)
         # Cut mode ships EVERY track in a container; copy mode ships the single filtered E-AC3.
         aok, awhy = render.verify_audio(
-            out_path, timing.frames_to_seconds(out_frames, rate) or 0.0, note["audio"])
+            out_path, note.get("sound_s") or timing.frames_to_seconds(out_frames, rate) or 0.0,
+            note["audio"])
         if not aok:
             return refuse(awhy)
         passes("counts", why + "; " + awhy)
@@ -1654,7 +1677,8 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
         # A filled word is held to its fill, the stricter question (muteqc.check, `fills`):
         # the film's own sound from that time under the same limit a silent mute is held to.
         qok, qreport = muteqc.check(out_path, listen_for[0], listen_for[1], listen_for[2],
-                                    abort=abort, on_stage=listening, fills=fills)
+                                    abort=abort, on_stage=listening, fills=fills,
+                                    ends=note.get("sound_s"))
         report["mute_qc"] = qreport
         if not qok:
             return refuse(qreport.get("error") or "mute QC failed", qreport)
@@ -1853,7 +1877,8 @@ def plain_sound(source, aidx, astream, spans, full, rate, audio_path):
     return render.build_audio_command(
         versions.FFMPEG, source, aidx, spans, audio_path, rate,
         layout=(astream or {}).get("channel_layout"), channel_mutes=None,
-        source_channels=(astream or {}).get("channels"), full_mutes=full)
+        source_channels=(astream or {}).get("channels"), full_mutes=full,
+        clock=(astream or {}).get("clock"))
 
 
 def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, fill=None,

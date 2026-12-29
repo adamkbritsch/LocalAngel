@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 
+import procs
 import versions
 
 FFMPEG = versions.FFMPEG
@@ -370,9 +371,36 @@ def build_x265_command(x265, rpu, out_hevc, cap_mbps, master_display=None, max_c
     return cmd
 
 
+def on_picture_clock(picture_start, seconds=None):
+    """PURE. The filter that puts a film's sound on the PICTURE's clock: its first sample is the
+    one heard with the first picture, a hole in it stays a hole, and it ends with the picture.
+    For a command that reads the file's own timestamps (`-copyts`), first in its chain.
+
+    MEASURED 2026-12-28 on the headers of 790 of Adam's films. 110 have sound that does not start
+    at 0 and were refused: a plain re-encode drops the start, and every mute after it is that
+    far from its word. 214 end their sound more than 50 ms before or after the picture and were
+    refused once the whole picture had been encoded. In 36 the picture is what starts late, two
+    of them by 1.9 s: those passed, with the sound that far off the picture. A hole in the
+    sound closed up the same way.
+
+    `async=1` fills and trims and never stretches: the samples of a film that starts at 0 are the
+    ones it always had. The scan's WAV is made with the same filter (frames.build_audio_command),
+    so a word is muted on the clock it was heard on. What plays after the last picture goes: a
+    mute is a frame number, and there is no frame there to mute it by."""
+    import probe
+    start = probe.start_of({"start_time": picture_start})
+    # The stamps are moved and `first_pts` stays 0: MEASURED, it counts in the rate that comes IN,
+    # which nobody here knows for sure, and 1.9 s of a 48 kHz film was 0.63 s in the scan's WAV.
+    chain = ["asetpts=PTS-round(%.6f/TB)" % float(start)] if start else []
+    chain.append("aresample=async=1:first_pts=0")
+    if seconds:
+        chain.append("atrim=end=%.6f" % seconds)
+    return ",".join(chain)
+
+
 def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
                         bitrate=AUDIO_BITRATE, layout=None, channel_mutes=None,
-                        source_channels=None, full_mutes=None):
+                        source_channels=None, full_mutes=None, clock=None):
     """PURE. The one filtered audio track: E-AC3, with the approved mutes applied.
 
     A mute changes PCM samples, so the track must be decoded and re-encoded — Atmos survives no
@@ -392,7 +420,9 @@ def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
     mix, after any per-speaker gate, on the shipping layout.
 
     Mutes are in SECONDS rather than frames, because audio has no frames; the caller converts from the
-    frame-exact spans."""
+    frame-exact spans.
+
+    `clock` is on_picture_clock's filter: the seconds are the picture's."""
     import channels as channels_mod
     whole = [g for g in (channels_mod.gate(full_mutes),) if g]
     af, fc = None, None
@@ -408,9 +438,12 @@ def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
     if fc is None:
         parts = [g for g in (channels_mod.gate(mute_spans),) if g] + whole
         # Regrouped first for the same reason the per-speaker graph is (channels.REGROUP).
-        af = ",".join([channels_mod.REGROUP] + parts) if parts else "anull"
-    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-           "-i", src]
+        af = ",".join(([clock] if clock else []) + ([channels_mod.REGROUP] + parts if parts else [])
+                      ) or "anull"
+    elif clock:
+        raise ValueError("the per-speaker mutes have no picture clock")
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
+    cmd += (["-copyts"] if clock else []) + ["-i", src]
     if fc is not None:
         cmd += ["-filter_complex", fc, "-map", "[a]"]
     else:
@@ -927,14 +960,14 @@ def parse_audio_span(text):
     return float(Fraction(last) * tb)
 
 
-def audio_duration(path, ffprobe=FFPROBE, index=0, timeout=600):
-    """End time of one audio stream in seconds, or None on anything unreadable."""
+def audio_duration(path, ffprobe=FFPROBE, index=0, timeout=600, abort=None):
+    """End time of one audio stream in seconds, or None on anything unreadable, and on a stop."""
     try:
-        r = subprocess.run(build_audio_span_command(ffprobe, path, index),
-                           capture_output=True, text=True, timeout=timeout)
+        r = procs.run_capture(build_audio_span_command(ffprobe, path, index), timeout=timeout,
+                              abort=abort)
     except (subprocess.SubprocessError, OSError):
         return None
-    return parse_audio_span(r.stdout)
+    return None if r.aborted else parse_audio_span(r.stdout)
 
 
 # A source audio stream may legitimately start a few milliseconds off the video's own start; beyond
@@ -969,6 +1002,33 @@ def audio_preflight(astreams, index, tolerance=AUDIO_START_TOLERANCE_S):
 # One E-AC3 frame is 1536 samples; at 48 kHz that is 32 ms, and the encoder can only end on a frame
 # boundary. Anything beyond that is a real difference in content, not framing.
 AUDIO_TOLERANCE_S = 0.05
+
+
+# One E-AC3 frame at 44.1 kHz, the longest there is: a track that ends where the film's own does
+# still runs to the end of its last frame.
+AUDIO_LAST_FRAME_S = 0.035
+
+
+def sound_length_verdict(got, picture_s, film_s=None):
+    """PURE. (ok, reason, the length it should have). Is a track `got` seconds long the whole of
+    the film's sound under `picture_s` seconds of picture?
+
+    It is when it is as long as the picture. A SHORTER ONE IS WHOLE ONLY WHERE THE FILM'S OWN IS
+    AS SHORT (`film_s`: where the source's sound ends on the picture's clock, measured by its
+    packets; None = not known): 92 of 743 films end their sound early, most in silent credits
+    (2026-12-28). Until then they were refused as cut off, and a track that really was cut off
+    still is. A longer one never is: on_picture_clock ends it with the picture."""
+    off = got - picture_s
+    if abs(off) <= AUDIO_TOLERANCE_S:
+        return True, "as long as the picture", picture_s
+    if (off < 0 and film_s is not None
+            and -AUDIO_TOLERANCE_S <= got - film_s <= AUDIO_TOLERANCE_S + AUDIO_LAST_FRAME_S):
+        return True, "ends %.1f s before the picture, as the film's own sound does" % -off, film_s
+    return False, ("filtered audio is %.3fs against %.3fs of picture%s, %.3fs outside the tolerance "
+                   "of %.3fs — refusing to mux a track that %s the film"
+                   % (got, picture_s, "" if film_s is None or off > 0 else
+                      " (the film's own ends at %.3fs)" % film_s, abs(off), AUDIO_TOLERANCE_S,
+                      "does not cover" if off < 0 else "runs past the end of")), picture_s
 
 
 def verify_audio(path, expected_seconds, expected_tracks, ffprobe=FFPROBE):

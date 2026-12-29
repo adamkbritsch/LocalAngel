@@ -1432,10 +1432,8 @@ class AudioGateTests(unittest.TestCase):
         self.assertLess(pre, enc, "the audio precondition must precede any segment encode")
 
     def test_the_duration_gate_says_which_direction_the_mismatch_went(self):
-        import inspect
-        src = inspect.getsource(pass2.run)
-        self.assertIn("runs past the end of", src)
-        self.assertIn("does not cover", src)
+        self.assertIn("runs past the end of", render.sound_length_verdict(110.0, 10.0)[1])
+        self.assertIn("does not cover", render.sound_length_verdict(9.0, 10.0)[1])
 
     def test_the_output_audio_gate_runs_and_can_reject(self):
         import inspect

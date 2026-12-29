@@ -5,8 +5,8 @@ then cross reference that with the subtitles, that way we know where specific wo
 sure we don't miss certain words".
 
 The audio transcript stays the primary signal; the subtitles are a second, independent reading of the
-same dialogue on the same clock (both pass1's WAV and the tracks are extracted WITHOUT -copyts, so
-both start at the input's start — see build_extract_command). For every listed word the subtitles
+same dialogue on the same clock (both pass1's WAV and the cues count from the film's first picture:
+build_extract_command, read_all). For every listed word the subtitles
 carry:
 
   - HEARD AND READ: the transcript has the same word (same lexicon entry) in or near that cue. The
@@ -83,12 +83,11 @@ def pick_tracks(streams):
 def build_extract_command(ffmpeg, src, track, out_path):
     """PURE. ffmpeg argv extracting one subtitle stream.
 
-    NO -copyts: pass1's WAV is extracted without it, so its sample 0 is the input's START, and the cues
-    must be on that same clock. Measured 2026-10-07 on a file starting at 0.977 s: with -copyts a cue
-    came out at 1.00 s, without it at 0.02 s, and the WAV put the matching audio at 0.023 s. (The first
-    version used -copyts on the reasoning that the WAV was pinned to container time 0; review caught
-    that it is pinned to the input's start, which is not 0 on every file.)"""
-    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", src,
+    THE FILE'S OWN TIMES (-copyts), and read_all takes the first picture's off them: pass1's WAV
+    begins at the first picture (render.on_picture_clock). Without -copyts a cue is counted from
+    whichever stream of the file starts first, which is the sound in some and the picture in
+    others (MEASURED 2026-12-28, six kinds of start: this way a cue is right in every one)."""
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-copyts", "-i", src,
            "-map", "0:%d" % int(track["index"])]
     if track["kind"] == "pgs":
         cmd += ["-c", "copy", "-f", "sup"]
@@ -569,13 +568,17 @@ def carry_refined(read_only, previous):
 # ---- reading a film's subtitles (pass1, while the source is local) --------------------------------
 
 def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None, abort=None,
-             say=None, on_progress=None):
+             say=None, on_progress=None, picture_start=0):
     """(cues, report). Every usable English subtitle the film has: its embedded tracks (text parsed,
     PGS decoded here and read by the OCR worker) and any sidecar .srt the runner fetched into
     <work_dir>/subs/sidecar. A track that fails is reported and skipped — subtitles add recall, so
     their absence must never fail a scan. `ocr(manifests, out_json, custom_words, on_progress, abort)`
-    and `run(argv, abort)` (-> object with returncode/stderr/aborted) are injected by pass1."""
+    and `run(argv, abort)` (-> object with returncode/stderr/aborted) are injected by pass1.
+
+    A cue's times are the PICTURE's: `picture_start`, the picture stream's start_time, is taken
+    off every one of them."""
     import pgs
+    import probe
     say = say or (lambda m: None)
     sdir = os.path.join(work_dir, "subs")
     os.makedirs(sdir, exist_ok=True)
@@ -646,6 +649,11 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
                     c.update(track="sidecar:" + n, role=role)
                 cues += got
                 report["sidecars"] += 1
+    late = float(probe.start_of({"start_time": picture_start})) * 100.0
+    if late:
+        for c in cues:
+            c["start_cs"], c["end_cs"] = c["start_cs"] - late, c["end_cs"] - late
+        cues = [c for c in cues if c["end_cs"] > 0]
     cues.sort(key=lambda c: c["start_cs"])
     report["cues"] = len(cues)
     return cues, report

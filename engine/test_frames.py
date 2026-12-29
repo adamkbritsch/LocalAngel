@@ -97,10 +97,13 @@ class TestFilterComplex(unittest.TestCase):
         self.assertNotIn("mod(n,2)", g)
         self.assertIn("mod(n,5)", g)
 
-    def test_never_uses_setpts_so_the_proxy_keeps_the_films_timeline(self):
+    def test_the_proxy_keeps_the_films_timeline_and_begins_at_its_first_picture(self):
         """A setpts=0.5*PTS halves the proxy's duration, which would make every coverage-strip
-        position point at the wrong moment. Verified: proxy 61.73 s against source 61.71 s."""
-        self.assertNotIn("setpts", frames.build_filter_complex(12, hdr=True))
+        position point at the wrong moment. Verified: proxy 61.73 s against source 61.71 s. Its
+        start alone is moved, and only the proxy's (test_soundclock, 2026-12-28)."""
+        g = frames.build_filter_complex(12, hdr=True)
+        self.assertEqual(g.count("setpts"), 1)
+        self.assertIn("[p]setpts=PTS-STARTPTS[proxy]", g)
 
     def test_never_uses_the_fps_filter(self):
         """MEASURED: fps=N rewrites the timebase and the source frame index becomes
@@ -467,7 +470,7 @@ class TestWindowedExtraction(unittest.TestCase):
     def test_the_audio_only_command_matches_the_single_decode_audio_arguments(self):
         cmd = frames.build_audio_command("ffmpeg", "/s.mkv", "/a.wav", 2)
         self.assertEqual(cmd[-1], "/a.wav.part")
-        for arg in ("-vn", "0:a:2", "aresample=async=1:first_pts=0", "pcm_s16le", "16000"):
+        for arg in ("-vn", "0:a:2", "aresample=async=1:first_pts=0", "-copyts", "pcm_s16le", "16000"):
             self.assertIn(arg, cmd)
         self.assertEqual(cmd[cmd.index("-f") + 1], "wav")   # .part has no extension to infer from
         base = frames.build_extract_command("ffmpeg", "/s.mkv", "/f", "/p.mp4", "/a.wav", 12, False,

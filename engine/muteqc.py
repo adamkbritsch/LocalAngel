@@ -67,6 +67,15 @@ def windows(spans, start_guard=START_GUARD_S, end_guard=END_GUARD_S, min_s=MIN_W
     return sorted(out), skipped
 
 
+def before(wins, ends):
+    """PURE. The windows as far as `ends`, where the film's own sound ends before its picture does
+    (render.sound_length_verdict proved the track is that long). None: it does not."""
+    if ends is None:
+        return wins
+    cut = [(lo, min(hi, ends)) for lo, hi in wins]
+    return [(lo, hi) for lo, hi in cut if hi - lo >= MIN_WINDOW_S]
+
+
 def build_listen_command(ffmpeg, path, wins, channel_indexes=None, audio_index=0):
     """PURE. One pass over the edition's sound that prints the peak of every 10 ms frame lying
     wholly inside a window, and of no other frame.
@@ -162,7 +171,7 @@ def fill_proof(path, fills, ffmpeg=FFMPEG, abort=None, audio_index=0, work_dir=N
 
 
 def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=None,
-          audio_index=0, on_stage=None, fills=None, work_dir=None):
+          audio_index=0, on_stage=None, fills=None, work_dir=None, ends=None):
     """(ok, report) for a rendered edition against the mutes it was rendered with.
 
     `on_stage(key, n)` is called before each listen ("words", "full", then "fills") with how
@@ -181,12 +190,15 @@ def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=Non
     what of it was given a sound of its own (the record's `beds`, 2026-12-28: a scene's new
     background, a generated voice in a scene or in a word's mute), which is held to THAT sound
     the same way. Without the record a filled track is refused like any
-    track with sound in a mute."""
+    track with sound in a mute.
+
+    `ends`: where the sound ends, in seconds, when that is before the picture (before)."""
     carrying = soundfill.filled(fills) if fills else {}
     word_w, word_short = windows(soundfill.left_silent(
         fills, [s for i, s in enumerate(word_spans or []) if i not in carrying]))
     made = soundfill.anything(fills) if fills else False
     full_w, full_short = windows(soundfill.left_silent(fills, full_spans) if fills else full_spans)
+    word_w, full_w = before(word_w, ends), before(full_w, ends)
     report = {"ok": True, "error": None, "limit_db": SILENT_DB,
               "channels": list(muted_channels or []),
               "words": dict(judge([], []), too_short=word_short),

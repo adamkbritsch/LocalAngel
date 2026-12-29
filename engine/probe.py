@@ -247,6 +247,31 @@ def audio_streams(probe_json):
             if s.get("codec_type") == "audio"]
 
 
+def start_of(stream):
+    """PURE. When a stream begins on its container's clock, exactly; 0 when nobody wrote it down."""
+    from fractions import Fraction
+    try:
+        return Fraction(str((stream or {}).get("start_time")))
+    except (ValueError, ZeroDivisionError):
+        return Fraction(0)
+
+
+def length_of(stream):
+    """PURE. How long a stream says it is, in seconds, or None. A header's word, for a line in a
+    report: never a gate's (render.build_audio_span_command measures)."""
+    st = stream or {}
+    tags = st.get("tags") or {}
+    said = [st.get("duration")] + [v for k, v in sorted(tags.items())
+                                   if str(k).upper().startswith("DURATION")]
+    for v in said:
+        try:
+            parts = [float(x) for x in str(v).split(":")]
+        except ValueError:
+            continue
+        return sum(x * 60 ** i for i, x in enumerate(reversed(parts)))
+    return None
+
+
 def subtitle_streams(probe_json):
     """PURE. All subtitle stream dicts, in container order."""
     return [s for s in (probe_json or {}).get("streams") or []

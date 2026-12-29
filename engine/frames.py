@@ -213,7 +213,7 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
                       "metadata=print:file=%s[cropout]" % (max(1, crop_div), filter_path(crop_file)))
     else:
         chains.append("[sdr]split=2[p][i]")
-    chains.append("[p]null[proxy]")
+    chains.append("[p]setpts=PTS-STARTPTS[proxy]")
     iwin = window_expr(windows, proxy_div)
     if inner > 1 or iwin:
         chains.append("[i]select='not(mod(n,%d))%s',scale=w=%d:h=%d[infer]"
@@ -242,7 +242,7 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                           infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT, proxy_h=PROXY_HEIGHT,
                           cuts_file=None, crop_file=None, pix_fmt="yuv420p10le",
                           detail_dir=None, detail_h=DETAIL_HEIGHT, windows=None,
-                          detail_windows=None, asr_audio=True, progress=False):
+                          detail_windows=None, asr_audio=True, progress=False, picture_start=0):
     """PURE. The single-decode command: inference JPEGs + review proxy + ASR audio in one pass.
 
     `progress=True` has ffmpeg say how far it is on STDOUT (PROGRESS_ARGS), which this command
@@ -251,6 +251,12 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     `asr_audio=False` leaves the WAV out: since 2026-12-27 the audio is pulled FIRST, by itself
     (build_audio_command), so the transcript and the VidAngel version check exist before this
     decode starts. The proxy keeps its own audio either way.
+
+    EVERY TIME IN IT IS THE FILE'S OWN (`-copyts`), and the readers take the picture's start off
+    (shots.parse_cuts, sample_consistency). Without it ffmpeg counts from whichever stream starts
+    first, and the cuts of a film whose streams all start at 0.084 came out two frames early. The
+    small copy begins at the first picture (`picture_start`), its sound too: it is read at
+    frame / rate, and with a picture 1.9 s late that was another scene (2026-12-28).
 
     `-frame_pts 1` names each JPEG by its SOURCE pts, which is the whole point: combined with
     `-fps_mode passthrough` the sampled frames keep their native timebase, so the filename converts
@@ -262,12 +268,14 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     streams and ffmpeg fails the WHOLE command with "Output file does not contain any stream"
     (live-caught 2026-09-22 on a video-only DV excerpt). Silent films, video-only remuxes and
     Visionary's own DV masters all hit this."""
+    import render
+    clock = render.on_picture_clock(picture_start)
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y"]
     if progress:
         cmd += PROGRESS_ARGS
     if hwaccel:
         cmd += ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
-    cmd += ["-i", src,
+    cmd += ["-copyts", "-i", src,
             "-filter_complex", build_filter_complex(stride, hdr, infer_w, infer_h, proxy_h, hwaccel,
                                                     cuts_file=cuts_file, crop_file=crop_file,
                                                     pix_fmt=pix_fmt, detail=bool(detail_dir),
@@ -293,17 +301,17 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
         # "unknown / 6 channels", and its own native aac DECODER-side encoder then refuses to
         # re-encode it — which made every review preview clip cut from this proxy 0 bytes. A review
         # proxy has no use for surround, and stereo is also what AVPlayer wants.
-        cmd += ["-ac", "2", "-c:a", "aac", "-b:a", "128k"]
+        cmd += ["-af", clock, "-ac", "2", "-c:a", "aac", "-b:a", "128k"]
     cmd += ["-movflags", "+faststart", proxy_path]
     # ASR audio — omitted entirely when there is none, never emitted as an empty output
     if with_audio and asr_audio:
-        # `first_pts=0` pads the head with silence so the WAV's sample 0 IS container time 0. Raw PCM
+        # The clock pads the head with silence so the WAV's sample 0 IS the first picture. Raw PCM
         # has nowhere to record a start offset, so without this a source whose audio stream starts
         # late (3.000 s on a real release here) yields a transcript on a clock shifted by exactly that
         # much, and every mute in the film is placed that far from its word with nothing to show it.
-        # On the common case — audio already starting at 0 — it pads nothing and is a no-op.
+        # On the common case, both starting at 0, it pads nothing and is a no-op.
         cmd += ["-map", "0:a:%d" % audio_index, "-vn", "-ac", "1", "-ar", str(ASR_RATE),
-                "-af", "aresample=async=1:first_pts=0", "-c:a", "pcm_s16le", audio_path]
+                "-af", clock, "-c:a", "pcm_s16le", audio_path]
     # The analysis branches produce metadata files, not media; they still need a mapped sink.
     if cuts_file:
         cmd += ["-map", "[scdout]", "-f", "null", "-"]
@@ -312,21 +320,24 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     return cmd
 
 
-def build_audio_command(ffmpeg, src, audio_path, audio_index=0):
+def build_audio_command(ffmpeg, src, audio_path, audio_index=0, picture_start=0):
     """PURE. The ASR WAV by itself — no picture decoded at all, so two and a half hours of film
-    take about a minute. EXACTLY the audio arguments the single decode used (mono, 16 kHz,
-    `first_pts=0` so the WAV's sample 0 is container time 0): the transcript's clock must not
-    depend on which command made the WAV."""
-    return [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", src,
+    take about a minute. Mono, 16 kHz, and sample 0 is THE FIRST PICTURE (`picture_start`,
+    the picture stream's start_time): the edition's sound is put on that clock too
+    (render.on_picture_clock), and a word is muted where it was heard. It was the container's
+    start until 2026-12-28, which is the same moment in all but 36 of 790 films."""
+    import render
+    return [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-copyts", "-i", src,
             "-map", "0:a:%d" % audio_index, "-vn", "-sn", "-dn", "-ac", "1", "-ar", str(ASR_RATE),
-            "-af", "aresample=async=1:first_pts=0", "-c:a", "pcm_s16le", "-f", "wav",
+            "-af", render.on_picture_clock(picture_start), "-c:a", "pcm_s16le", "-f", "wav",
             audio_path + ".part"]
 
 
-def extract_audio(src, audio_path, audio_index=0, ffmpeg=FFMPEG, timeout=None, abort=None):
+def extract_audio(src, audio_path, audio_index=0, ffmpeg=FFMPEG, timeout=None, abort=None,
+                  picture_start=0):
     """Run it. (ok, reason). Published atomically: a killed run must not leave half a WAV that a
     resume would transcribe as the whole film."""
-    cmd = build_audio_command(ffmpeg, src, audio_path, audio_index)
+    cmd = build_audio_command(ffmpeg, src, audio_path, audio_index, picture_start)
     try:
         r = procs.run_capture(cmd, timeout=timeout, abort=abort)
     except (subprocess.SubprocessError, OSError) as e:
@@ -558,7 +569,8 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None, start_time
 def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
             audio_index=0, hwaccel=DEFAULT_HWACCEL, with_audio=True, ffmpeg=FFMPEG, timeout=None,
             cuts_file=None, crop_file=None, pix_fmt="yuv420p10le", detail_dir=None,
-            abort=None, windows=None, detail_windows=None, asr_audio=True, on_frames=None):
+            abort=None, windows=None, detail_windows=None, asr_audio=True, on_frames=None,
+            picture_start=0):
     """Run the single decode. Returns (ok, reason).
 
     `on_frames(n)` is called with the number of sampled frames written so far (live-caught
@@ -580,6 +592,7 @@ def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
                                 cuts_file=cuts_file, crop_file=crop_file, pix_fmt=pix_fmt,
                                 detail_dir=detail_dir, windows=windows,
                                 detail_windows=detail_windows, asr_audio=asr_audio,
+                                picture_start=picture_start,
                                 progress=on_frames is not None)
     heard = None
     if on_frames is not None:

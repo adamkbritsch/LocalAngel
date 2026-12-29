@@ -328,11 +328,10 @@ def language_moments(flagged, rate, shots, stride=1):
     not heard), `unheard` and `subtitle` (the cue it was read in); they ride onto the moment (2026-10-07,
     subtitle cross-check).
 
-    THE AUDIO CLOCK, deliberately — no video start_time. A first version subtracted it, "correcting"
-    language onto the picture clock; review caught that pass2.mute_spans turns these frames back into
-    seconds as frame/rate on the AUDIO filter's clock and never adds it back, so every mute would have
-    landed early by the video's start offset. Words, cues and mutes all live on the clock of pass1's
-    WAV (the input's start), and frames here are just that clock counted in frames."""
+    NO VIDEO start_time IS TAKEN OFF HERE: the words and the cues are already on the picture's clock.
+    pass1's WAV begins at the first picture and so does the edition's sound
+    (render.on_picture_clock), so a mute's frame / rate is the same moment in all of them. Taken
+    off a second time it would put every mute early by that much."""
     import asr
     import shots as shots_mod
     out = []
