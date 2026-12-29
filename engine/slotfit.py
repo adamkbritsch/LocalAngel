@@ -22,7 +22,7 @@ holds in every stretch of the film, and returns a VERDICT the scan acts on:
 
   fits            one offset explains the tags everywhere; every timestamp can be pinned
   different_cut   some stretch lines up convincingly at ANOTHER offset — reject the file
-  no_match        nothing lines up better than chance — reject the file
+  no_match        nothing lines up better than chance, or hardly any of it does — reject the file
   unverified      too few spoken-word tags to tell (a clean film); the caller proceeds, visibly
                   unconfirmed ("unknown is not a no")
 
@@ -58,6 +58,11 @@ MIN_TAGS = 5
 # many tags more than chance does.
 FIT_ODDS = 1e-3
 MIN_LIFT = 4
+# ...and it must place this share of the marked words. The odds take the heard words as spread evenly, and
+# swearing comes in rows: one film's row on another's beat them in 8 of 1,800 wrong pairs. Measured
+# 2026-12-29: those eight placed 7% to 25%, and one refused as another cut 32%; the three right ones
+# 84% and more, and 56% with half of their swear words taken out of the transcript.
+MIN_SHARE = 0.4
 # HOW WELL THE OFFSET IS KNOWN (live-caught 2026-12-27 on Drive). The count above is the same
 # across about a second of offsets, and one tag more or less moved its top by 0.9 s: this Mac
 # fitted +9.25 s and the Ally +10.375 s for the same file, so every black screen sat 27 frames
@@ -764,7 +769,11 @@ def fit(tags, events, words=None):
         # What nobody named cannot be missing.
         out["reasons"].append("VidAngel marks only %d word%s by name in this title, too few to check that this "
                               "file is the same cut" % (named, "" if named == 1 else "s"))
-    elif not significant:
+    elif not significant and count >= MIN_SHARE * n:
+        # Five of five is what the right list looks like, and a wrong one can come to it by luck.
+        out["reasons"].append("%d of the %d words VidAngel marks in this title line up, too few to be sure that "
+                              "this file is the same cut" % (count, n))
+    elif not significant or count < MIN_SHARE * n:
         out["verdict"] = "no_match"
         out["reasons"].append(
             "VidAngel's timestamps do not line up with this file at any offset: the best one "

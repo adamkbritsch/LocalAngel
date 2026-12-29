@@ -265,7 +265,11 @@ its whole slot range; a word is pinned to the heard word of its kind inside its 
 refused as the wrong version: 121 of the 3,463 films there is a list of. Seven such marks alone now place
 Pulp Fiction. A sentence about what is said has no vote. With fewer than `MIN_TAGS` words marked by name the
 answer is "too few to check", never "the wrong version"; a film whose filters were chosen from the list is
-still not made then (pass1, "could not be confirmed"): 201 of the 3,463. `join["events"]` stays the listed words alone: an unlisted one in it would
+still not made then (pass1, "could not be confirmed"): 201 of the 3,463.
+**A list fits only when it places 40% of its words** (`slotfit.MIN_SHARE`, 2026-12-29). The odds take
+swearing as spread evenly; it comes in rows, and a row on another film's row beat them in 8 of 1,800 wrong
+pairs. Those placed 25% at most, the right ones place 84% and more. A few marks that line up (5 of 5)
+but that luck could still explain are "too few to be sure", not "the wrong version". `join["events"]` stays the listed words alone: an unlisted one in it would
 count as pinned and be muted nowhere.
 
 **The offset is known to a span, and a scene is covered across all of it** (live-caught

@@ -79,6 +79,29 @@ class FitTests(unittest.TestCase):
         self.assertTrue(slotfit.rejects(f))
         self.assertIn("do not line up", f["reasons"][0])
 
+    def test_one_row_of_swearing_on_another_is_no_fit(self):
+        """Swearing comes in rows, so the row of one film meets the row of another at some offset: more
+        words than luck allows, and still hardly any of the list (8 of 1,800 wrong pairs, 2026-12-29)."""
+        words = lambda ts: [{"start": t, "end": t + 0.3, "base": "fuck", "index": i, "text": "fuck"}
+                            for i, t in enumerate(ts)]
+        row = [2000.0 + 23 * i for i in range(14)]
+        heard = words(row)
+        other = words([60.0 + 41.3 * i for i in range(25)] + [t + 100 for t in row]
+                      + [3500.0 + 53.7 * i for i in range(25)])
+        f = slotfit.fit(tags_for(other, lambda t: 0.0), heard)
+        self.assertLess(f["matched"], f["typed"] / 3.0)
+        self.assertEqual(f["verdict"], "no_match")
+        self.assertIn("%d of %d" % (f["matched"], f["typed"]), f["reasons"][0])
+
+    def test_all_of_a_few_marks_in_place_is_not_the_wrong_version(self):
+        """Five of five was "do not line up at any offset": too few to rule luck out is all it shows."""
+        ev = film(n=200, seed=8, bases=("fuck", "shit"))
+        f = slotfit.fit(tags_for(ev, lambda t: 4.0, keep=lambda i: i % 40 == 0), ev)
+        self.assertEqual((f["matched"], f["typed"]), (5, 5))
+        self.assertEqual(f["verdict"], "unverified")
+        self.assertFalse(slotfit.usable(f))
+        self.assertIn("5 of the 5", f["reasons"][0])
+
     def test_a_profanity_dense_film_is_not_rejected_by_chance_matches(self):
         """Pulp Fiction's shape: one word so common that a third of its tags find it at ANY
         offset. Chance must not read as a second offset, and a stretch the ASR could not hear
