@@ -16,6 +16,7 @@ import numpy as np
 
 import channels
 import muteqc
+import shotsound
 import soundfill
 import test_soundfill
 import worker
@@ -744,14 +745,28 @@ class WhichScenesTests(unittest.TestCase):
         fight, drug = _m("c", "violence", "Graphic Violence", 960, 1200, "blackout"), _m("d", "violence", "Drugs & Alcohol", 1300, 1400, "blackout+mute")
         sex = _m("e", "nudity", "Sex", 1500, 1700, "blackout+mute")
         rows = lambda **how: pass2.remade_scenes(dict({"moments": [gun, late, fight, drug, sex]}, **how), "24/1")
-        want = [(10.0, 30.0, "violent", True, ((10.0, 20.0, "door"), (400 / 24.0, 30.0, "thud"))),
+        want = [(10.0, 30.0, "violent", True, ((10.0, 20.0, "lock"), (400 / 24.0, 30.0, "thud"))),
                 (40.0, 50.0, "violent", False, ()), (1300 / 24.0, 1400 / 24.0, "other", False, ()), (62.5, 1700 / 24.0, "sex")]
         self.assertEqual(rows(tier="G"), want)
         self.assertEqual(rows(tier="PG", no_shots=True), want)
         self.assertEqual(rows(tier="PG", plan={"set": {"shots": True}}), want, "a map from before it was written there")
+        self.assertEqual(rows(tier="G", chosen={"shots": {"a": "clank", "b": "horse", "c": "chair"}})[0][4],
+                         ((10.0, 20.0, "clank"), (400 / 24.0, 30.0, "thud")), "an answer counts where it was asked for and offered")
+        self.assertEqual(rows(tier="G", chosen={"shots": None}), want)
         soft = [(10.0, 30.0, "violent", True), (40.0, 50.0, "violent"), (1300 / 24.0, 1400 / 24.0, "other"), (62.5, 1700 / 24.0, "sex")]
         for how in ({"tier": "PG"}, {"tier": "PG-13"}, {"tier": "G", "no_shots": False}, {}):
             self.assertEqual(rows(**how), soft, how)
+
+    def test_the_chooser_is_asked_of_every_black_screen_with_a_shot_and_of_no_other(self):
+        import pass2
+        gun = _m("a", "violence", "Non-graphic Violence", 240, 480, "blackout")
+        gun["vidangel"] = {"descriptions": ["A guard waits. A guard shoots the lock off a door."]}
+        moments = [gun, _m("b", "violence", "Graphic Violence", 960, 1200, "blackout"), dict(gun, id="c", decision="keep")]
+        (q,) = pass2.shot_questions({"moments": moments, "tier": "G"})
+        self.assertEqual((q["id"], q["start_frame"], q["end_frame"], q["told"]), ("a", 240, 480, ["A guard shoots the lock off a door."]))
+        self.assertEqual(q["answers"], shotsound.answers(gun))
+        self.assertEqual(pass2.shot_questions({"moments": moments, "tier": "PG"}), [])
+        self.assertEqual(pass2.shot_questions({"moments": moments, "tier": "G", "no_shots": False}), [])
 
     def test_the_worker_is_told_what_stands_for_a_shot(self):
         spec = lambda *more: soundfill.worker_spec("/p", ["FC"], [], [], "/f", film="/s", film_ranges=[(0, 1)], listener="/c",

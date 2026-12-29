@@ -1445,6 +1445,14 @@ what is worth keeping of the voices and the background is picked out, everything
   Blows, cries and glass are as at every level. MEASURED on eight split scenes: 43 windows with something violent in
   them, 0 after; with soft shots 13 and 7 on the four with a gun in them. In `soundfill.story` such a shot is
   `"now": "other"`, `"as"` the sound.
+  - THE SOUNDS are kinds of `worker/lib/softsounds/` (Stable Audio 3 Small SFX, like the soft shots): 28 names in
+    `shotsound.SAYS`, each said as a whole short sentence and with at least two takes the listener knows for what they are
+    and hears nothing violent in (but that glass breaks). The rule reads the verb (`NAMES`, five of them) and then the
+    place: in the street it drops on the ground, who falls into water is a splash. A new name needs its takes; a test asks.
+  - THE CHOOSER may name a better one: `pass2.shot_questions(sm)` says for each black screen what is told and which 3 to 8
+    sounds may stand there (`shotsound.answers`: the rule's own first, then what the sentence names beside it, no two
+    nearly the same, `ALIKE`: the model weighs one against the other), and its answers are read from the map,
+    `sm["chosen"]["shots"]` = {moment id: name}. One that was not offered counts for nothing.
   - WHERE MAKING IT FAILS the shot goes all the same: with no splitter, together with all that is heard in its moment
     (`softscene.whole`); a piece the gate refuses is silence, never the film's own again (`soundfill._films_own`); and
     with nothing that can listen, a scene the list tells of a shot in is silent. Where a soft shot is allowed, a scene

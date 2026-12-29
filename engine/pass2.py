@@ -172,7 +172,8 @@ def remade_scenes(sm, rate):
     is muted, then one that plays. Under SHORTEST_SCENE_S it is left to room tone (soundfill).
     A violent one in which the list tells of a gun (dialogue.gun_told) has True after its kind.
     Where no shot may be heard (no_shots) every one but a plain sex scene has that and then what stands for a shot
-    in it: ((start_s, end_s, name), ...) of the moments that tell of one (shotsound.stands_for)."""
+    in it: ((start_s, end_s, name), ...) of the moments that tell of one (shotsound.stands_for). The chooser's answers
+    are in the map as sm["chosen"]["shots"], {moment id: name} (shot_questions says what it is asked)."""
     off = [(m, dialogue.remade(m)) for m in sound_off(sm)]
     played = mute_spans([m for m in approved_visual(sm) if m.get("decision") == dialogue.SOUND_ON
                          and dialogue.remade(m) == "violent"], rate)
@@ -186,7 +187,8 @@ def remade_scenes(sm, rate):
             if b - a >= SHORTEST_SCENE_S:
                 out.append((a, b, "sex+violent" if both else kind))
         taken = taken + spans
-    guns = sorted(s + (shotsound.stands_for(m),) for m in sm.get("moments") or [] if dialogue.gun_told(m)
+    chosen = (sm.get("chosen") or {}).get("shots") or {}
+    guns = sorted(s + (shotsound.stands_for(m, chosen.get(m.get("id"))),) for m in sm.get("moments") or [] if dialogue.gun_told(m)
                   for s in mute_spans([m], rate))
     quiet, rows = no_shots(sm), []
     for a, b, kind in sorted(out):
@@ -201,6 +203,14 @@ def no_shots(sm):
     before that was written there goes by its plan and its level."""
     own = sm.get("no_shots")
     return own if isinstance(own, bool) else plan_mod.no_shots(sm.get("plan"), sm.get("tier"))
+
+
+def shot_questions(sm):
+    """PURE. What the chooser is asked of the sounds: [{"id", "start_frame", "end_frame", "told", "answers"}] of each black
+    screen whose list tells of a shot, where none may be heard. "told": VidAngel's sentences that tell of it; "answers":
+    shotsound.answers, today's first."""
+    return [{"id": m.get("id"), "start_frame": m["start_frame"], "end_frame": m["end_frame"], "told": dialogue.goes_off(m),
+             "answers": shotsound.answers(m)} for m in approved_visual(sm) if dialogue.gun_told(m)] if no_shots(sm) else []
 
 
 def remade_frames(sm, rate, filled_by):
