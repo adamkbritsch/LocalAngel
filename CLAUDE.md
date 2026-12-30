@@ -149,6 +149,9 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   - **THE HARD RULES ARE TWO** (2026-12-30). `levels.floor` holds under every switch and stays as it is, to the letter: a film
     without Trust comes out as it did. `harder.py` knows more words for the same kinds (a whip, a needle, blood that runs, a
     child held by the throat), and only Trust asks it, for what a reading answers for (`judge.floor`): either is enough.
+  - **GUNSHOTS ON TRUST** (`shotlevel.py`, 2026-12-30): the film's own shot, a soft one or another sound, one answer for PG-13 and
+    one for PG, each by itself. Rules, no learning: what counts as ultra violent is a short list. `of(moment)` answers for a
+    scene; nothing asks it yet (shotsound does, when Trust reaches the sound). G never asks.
   - `plan.judged` is the one place that asks: the entry's `read`, else its sentence (`plan.alone`: `judge.grade`; a word, and
     what is only heard, goes by the level's own table). The judge of single sentences is `plan.JUDGE`: it is asked
     for the kinds of `plan.READ` on Trust and nowhere else, so nothing moves with Trust off. Without an answer it is filtered. A reading may be as strict as it
