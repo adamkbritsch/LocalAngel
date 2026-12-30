@@ -120,7 +120,7 @@ def why_not(client_ip, headers, method, path, want, owner=webfront.owner, system
 # reader's (renames.py) wait their turn behind a handler's instead of racing it (2026-12-27).
 _LOCK = worklist.LOCK
 
-# The supervisor is created here and started by /api/automation, never at import: importing this
+# The supervisor is created here and started when a film is activated, never at import: importing this
 # module must not begin downloading a 33 GB film. Visionary learned the same lesson — a module that
 # does work on import cannot be tested, and cannot be imported by a tool that only wants to read.
 _SUP = {"supervisor": None, "events": []}
@@ -149,11 +149,18 @@ def _refresh_renames(queued_path):
 
 
 def _films_renamed(move, paths):
-    """renames.FOLLOWED: queued films whose file Magnet just moved. One parked as "not found"
-    under its old location gets its turn again without waiting for Activate."""
+    """renames.FOLLOWED: queued films whose file Magnet just moved. One parked as "not found" under its
+    old location is active again while the pipeline is on; with it off, its button is back."""
     sup = _SUP["supervisor"]
-    if sup is not None:
+    if sup is not None and sup.armed():
         sup.unpark(paths)
+    with _LOCK:
+        wl, _why = worklist.load(worklist.list_path(STATE_DIR))
+        held = [i for i in wl["items"] if i.get("remote_path") in paths and i.get("lacks")]
+        for i in held:
+            i.pop("lacks")
+        if held:
+            worklist.save(wl, worklist.list_path(STATE_DIR))
 
 
 def _renames_loop():
@@ -790,7 +797,7 @@ def set_level(wl, remote_path, tier):
     if _working_on(remote_path):
         return False, "this film is already being made"
     if fp and (segmap.load(segmap.map_path(MAPS_DIR, fp))[0] or {}).get("state") == "done":
-        return False, "this film is already done; another level is another edition, made by Start"
+        return False, "this film is already done; another level is another edition, made by Activate"
     ok, why = worklist.set_tier(wl, remote_path, tier)
     if ok:
         # 2026-12-27: the map follows the queue item (_retier_map). A film not scanned yet has none,
@@ -838,6 +845,8 @@ def save_plan(remote_path, raw, restart=False, tier=None):
         # A page from before 2026-12-29 sends every row it shows; ours only what he moved.
         plan = dict(plan_mod.by_hand(plan, lx, tier if tier in segmap.TIERS else item.get("tier") or "PG"),
                     rule=plan_mod.RULE)
+        if restart and _working_on(remote_path) and not worklist.active(item):
+            return False, "it is still being stopped; try again in a moment"
         if restart and item.get("plan") is None and item.get("decide") in ("none", "checking"):
             return False, ("still looking this title up"
                            if item.get("decide") == "checking"
@@ -904,6 +913,7 @@ def save_plan(remote_path, raw, restart=False, tier=None):
                 # A failure from before a map existed is the queue record's own (worklist.retry).
                 item.pop("failed", None)
                 item.pop("note", None)
+                worklist.switch(wl, remote_path, True)
             worklist.save(wl, path)
     if ok and again:
         # A NEW LIFE on the queue, as for a film that is added: the steps the page shows are
@@ -922,11 +932,12 @@ def _stopped_on_an_error(remote_path):
 
 
 def start_film(remote_path, raw, arm=None, tier=None):
-    """(ok, reason). START: the page works like VidAngel's, and where VidAngel would play the film
-    this starts the processing (decided 2026-12-27). One press does all of it: the filters as they stand
+    """(ok, reason). ACTIVATE, in the film's own pane (decided 2026-12-29; it was Start there, beside one
+    switch for the whole line at the top of the page). The page works like VidAngel's, and where VidAngel
+    would play the film this starts the processing. One press does all of it: the filters as they stand
     are saved, a film that failed is put back in line, a film that is finished is put in line for
-    another edition (at `tier` when one is sent: save_plan), and the pipeline is switched on.
-    Nothing is switched on for a press that was refused.
+    another edition (at `tier` when one is sent: save_plan), the film is active, and the engine is on.
+    Behind another film it waits for its turn. Nothing is switched on for a press that was refused.
 
     A film SET ASIDE (no room, a download that kept failing) gets its turn back here: switching
     the pipeline on does that only when it was off, so Start pressed while another film was
@@ -936,9 +947,79 @@ def start_film(remote_path, raw, arm=None, tier=None):
         return False, why
     sup = _SUP.get("supervisor")
     if sup is not None:
-        sup.unpark([remote_path], "Start was pressed")
-    (arm or (lambda: supervisor().start()))()
-    return True, "started"
+        sup.unpark([remote_path], "it was activated")
+    why = (arm or _switch_on)()
+    if why:
+        _switch_film(remote_path, False)
+        return False, why
+    return True, "activated"
+
+
+def _switch_on():
+    """The engine works from here on. Why it does not, or None."""
+    sup = supervisor()
+    if not sup.start() and not sup.running():
+        return sup.last_error or "the engine did not start"
+    return None
+
+
+def _switch_film(remote_path, on):
+    """(was it on the list, is any film active now)."""
+    path = worklist.list_path(STATE_DIR)
+    with _LOCK:
+        wl, _why = worklist.load(path)
+        there = worklist.switch(wl, remote_path, on)
+        if there:
+            worklist.save(wl, path)
+        return there, bool(worklist.lined_up(wl))
+
+
+def stop_film(remote_path):
+    """(ok, reason). DEACTIVATE, in the film's own pane: this film alone stops, at once, and goes on
+    from where it was when it is activated again (resume.py). The others stay active and the next in line
+    begins; when none is left the engine is off, and what it holds of Visionary is given back now."""
+    there, others = _switch_film(remote_path, False)
+    if not there:
+        return False, "not queued"
+    sup = _SUP.get("supervisor")
+    if sup is None:
+        return True, "deactivated"
+    if others:
+        cancel.cancel(remote_path)
+        return True, "deactivated"
+    sup.disarm()
+    with _LOCK:
+        others = worklist.lined_up(worklist.load(worklist.list_path(STATE_DIR))[0])
+    if others:
+        sup.start()             # activated in the moment this one was the last: it was switched off with it
+    return True, "deactivated"
+
+
+def switch_all(on):
+    """The one switch for every film, which the page had until 2026-12-29 (/api/automation) and scripts
+    still use. On: every film that was started once and is not finished. Off: none is active."""
+    path = worklist.list_path(STATE_DIR)
+    with _LOCK:
+        wl, _why = worklist.load(path)
+        maps = {f.get("fingerprint"): f for f in _maps() if f.get("fingerprint")}
+        for i in wl["items"]:
+            if not on or (not worklist.active(i) and worklist.next_work({"items": [i]}, maps)[0]):
+                worklist.switch(wl, i.get("remote_path"), on)
+        worklist.save(wl, path)
+
+
+def carry_on(sup):
+    """The engine has come up: the films that were active are active again, and work goes on with the one
+    it was cut off in (decided 2026-12-29). With none, it stays off."""
+    path = worklist.list_path(STATE_DIR)
+    with _LOCK:
+        wl, _why = worklist.load(path)
+        if worklist.settle(wl, sup.load_maps()):
+            worklist.save(wl, path)
+        if not worklist.lined_up(wl):
+            return False
+    arm_pipeline("the engine was restarted", get=lambda: sup)
+    return True
 
 
 def _pipeline_view(remote_path, sm, transcript_pending, sup, plan=None, decide=None):
@@ -1074,99 +1155,88 @@ def _name_editions(rows, items):
         threading.Thread(target=_look_beside, args=(due,), daemon=True, name="editions").start()
 
 
-def _films_by_need(rows):
-    """PURE. {need: how many films}: what each film on the screen is waiting for, one bucket each,
-    in the words of the page (web/words.js phaseOf): a film the review era left "awaiting review" has
-    a Start button there, so it waits for Start here too."""
-    out = {"start": 0, "lookup": 0, "none": 0, "failed": 0, "line": 0, "done": 0}
-    for r in rows:
-        if not r.get("remote_path"):
-            continue            # a map whose film left the queue: nothing on its page starts it
-        state = r.get("state") or "unscanned"
-        if state == "failed" or (r.get("pipeline") or {}).get("error"):
-            key = "failed"
-        elif state == "done":
-            key = "done"
-        elif r.get("unavailable"):
-            key = "none"
-        elif r.get("needs_decision"):
-            key = "lookup" if r.get("decide") == "checking" else "start"
-        elif state.startswith("awaiting_"):
-            key = "start"
-        else:
-            key = "line"
-        out[key] += 1
+_THERE = {}                     # {remote_path: {"tried": when, "here": was the file seen since}}
+
+
+def _look_for(due):
+    """Is the file that was not found on the NAS there now? One listing of each one's folder."""
+    try:
+        got = _list_folders(sorted({os.path.dirname(p) for p in due.values()}))
+    except Exception:  # noqa: BLE001 — no NAS now; the next look is due as always
+        return
+    with _BESIDE_LOCK:
+        for name, path in due.items():
+            rows = got.get(os.path.dirname(path))
+            if rows is not None and name in _THERE:
+                _THERE[name]["here"] = any(n == os.path.basename(path) for n, is_dir in rows if not is_dir)
+
+
+def _cannot_start(items, now=None, free=None):
+    """{remote_path: why}: the films that activating would only set aside again, for what they lacked the
+    last time ("lacks", runners._set_aside): the page has this in the button's place, and the button again
+    once there is room, or the file is back. The disk is asked each time. The NAS never by a poll: a look
+    that is due starts behind it."""
+    now, out, due = time.time() if now is None else now, {}, {}
+    with _BESIDE_LOCK:
+        for i in items:
+            name, lacks = i.get("remote_path"), i.get("lacks") or {}
+            if lacks.get("room"):
+                free = diskroom.free_gb(getattr(_SUP["supervisor"], "scratch", runners.SCRATCH)) if free is None else free
+                ok, why = diskroom.verdict(free, lacks["room"].get("size"), lacks["room"].get("held") or 0.0)
+                if not ok:
+                    out[name] = why
+            if not lacks.get("file"):
+                _THERE.pop(name, None)
+                continue
+            seen = _THERE.setdefault(name, {"tried": None, "here": False})
+            if not seen["here"]:
+                out[name] = "its file is not on the NAS"
+            if DECIDE_LOOKUPS["on"] and (seen["tried"] is None or not 0 <= now - seen["tried"] <= catalog.LIBRARY_S):
+                seen["tried"] = now
+                due[name] = worklist.nas_path(i)
+        for gone in set(_THERE) - {i.get("remote_path") for i in items}:
+            del _THERE[gone]
+    if due:
+        threading.Thread(target=_look_for, args=(due,), daemon=True, name="files").start()
     return out
 
 
-def _need_words(need):
-    """PURE. What is left for a person, as the words of one sentence; "" when nothing is."""
-    bits = []
-    for key, one, many in (
-            ("start", "1 film is waiting for you to press Start", "%d films are waiting for you to press Start"),
-            ("lookup", "1 film is being looked up", "%d films are being looked up"),
-            ("failed", "1 film failed", "%d films failed"),
-            ("none", "there are no filters for 1 film", "there are no filters for %d films")):
-        n = need[key]
-        if n:
-            bits.append(one if n == 1 else many % n)
-    said = ", ".join(bits)
-    return said[:1].upper() + said[1:]
-
-
 def at_work(automation, rows):
-    """PURE. What is being done at this moment in three pieces, {"film", "step", "count"}, or None while
-    no film is worked on: the page keeps the count in sight where the line is too long for it."""
-    current = automation.get("current")
-    if not (automation.get("running") and automation.get("enabled") and current) or automation.get("ai_paused"):
+    """PURE. What the engine is doing at this moment in four pieces, {"film", "step", "count", "path"}, or
+    None while nothing is: the page's header keeps the count in sight where the line is too long for it,
+    and leads to the film's pane. Between two films it is the one whose turn comes."""
+    if not (automation.get("running") and automation.get("enabled")) or automation.get("ai_paused"):
         return None
-    kind, path = current[0], current[1]
-    row = next((r for r in rows if r.get("remote_path") == path), None) or {}
-    name = short_name(row.get("title") or os.path.basename(path or ""))
-    level = "the %s edition of " % row["tier"] if row.get("tier") else "the edition of " if kind != "pass1" else ""
-    pipe = row.get("pipeline") or {}
-    step, count = progress.how_far(pipe) if pipe.get("steps") else (pipe.get("summary") or "", None)
-    return {"film": "%s %s%s" % ("Preparing" if kind == "pass1" else "Making", level, name),
-            "step": step[:1].upper() + step[1:], "count": count}
+    active, current = [r for r in rows if r.get("active")], automation.get("current") or (None, None)
+    row = next((r for r in active if r.get("remote_path") == current[1]), None)
+    step, count = "starting", None
+    if row:
+        pipe = row.get("pipeline") or {}
+        step, count = progress.how_far(pipe) if pipe.get("steps") else (pipe.get("summary") or step, None)
+    row = row or next((r for r in active if not r.get("after")), None)
+    if row is None:
+        return None
+    return {"film": short_name(row.get("title") or os.path.basename(row.get("remote_path") or "")),
+            "step": step if step[1:2].isupper() else step[:1].lower() + step[1:],
+            "count": count, "path": row.get("remote_path")}
 
 
 def status_line(automation, rows):
-    """PURE. The one sentence under the title: is it on, what is it doing, and if nothing — why.
-
-    Decided 2026-10-06: the header says what is being done at this moment. The old one said Running or
-    Stopped, which is true of a film downloading at 80 MB/s and of one sitting behind a Plex stream
-    for an hour alike."""
-    if automation.get("running") and not automation.get("enabled"):
-        return "Deactivated. Stopping the work in progress; Activate continues from where it stopped."
-    if not automation.get("running"):
-        need = _films_by_need(rows)
-        if need["line"]:
-            return ("Off. 1 film is in line; Activate carries on with it." if need["line"] == 1
-                    else "Off. %d films are in line; Activate carries on with them." % need["line"])
-        # An error from earlier in the run is on its film, and the failed film is counted: leading
-        # with it read as "it stopped because of an error". On no film, it is all there is to say.
-        if (automation.get("last_error") and not need["failed"]
-                and not (automation.get("stopped") or {}).get("auto")):
-            return "Off: %s" % automation["last_error"]
-        return "Off. %s." % _at_rest(need)
+    """PURE. The one line of the page's header: what is being done at this moment, and "" while no film is
+    active (decided 2026-12-29: each film's own pane says why it is not being made, and has the button)."""
+    if not any(r.get("active") for r in rows):
+        return ""
     if automation.get("ai_paused"):
-        # Said INSTEAD of "Preparing ...": the work is frozen, and a sentence that names a film
+        # Said INSTEAD of "Drive: ...": the work is frozen, and a sentence that names a film
         # beside a bar that does not move reads as a hang (review 2026-12-27).
         return ("Paused while a local AI chat is open on this machine. "
                 "It carries on by itself when the chat ends.")
     now = at_work(automation, rows)
     if now:
-        tail = "%s (%s)" % (now["step"], now["count"]) if now["count"] else now["step"]
-        return now["film"] + (". " + tail if tail else "")
-    need = _films_by_need(rows)
-    if automation.get("waiting") or need["line"]:
-        return "Starting the next film."
-    return "Idle. %s." % _at_rest(need)
-
-
-def _at_rest(need):
-    """PURE. Why nothing is being worked on."""
-    return _need_words(need) or ("Every film is finished" if need["done"] else "No films yet")
+        return "%s: %s%s" % (now["film"], now["step"], ", %s" % now["count"] if now["count"] else "")
+    if not automation.get("running") and automation.get("last_error"):
+        return "The engine is off: %s" % automation["last_error"]
+    return ""
 
 
 def state_answer():
@@ -1195,6 +1265,7 @@ def build_state():
     wl, _why = worklist.load(worklist.list_path(STATE_DIR))
 
     rows, claimed = [], set()
+    cannot = _cannot_start(wl.get("items") or [])
     for item in (wl.get("items") or []):
         fp = item.get("fingerprint")
         sm = by_fp.get(fp)
@@ -1218,6 +1289,8 @@ def build_state():
         row["unavailable"] = bool(worklist.unavailable(item)
                                   and row.get("state") in worklist.PASS1_READY)
         row["refused"] = item.get("refused") if row["unavailable"] else None
+        row["active"] = worklist.active(item)
+        row["cannot"] = cannot.get(item.get("remote_path"))
         # A SCAN THAT FAILED BEFORE A MAP EXISTED keeps its failure on the work-list item
         # (worklist.state_of). Drawn as `unscanned` it read as queued — and counted as waiting, so
         # the header said "Starting the next film." over a film that would never start (2026-10-06).
@@ -1235,6 +1308,11 @@ def build_state():
             rows.append(_film_row(f))
 
     _name_editions(rows, wl.get("items") or [])
+    # "Starts after Drive": the film before each one in the order the runner takes them.
+    before, by_path = None, {r.get("remote_path"): r for r in rows}
+    for item in worklist.lined_up(wl):
+        row = by_path[item.get("remote_path")]
+        row["after"], before = before, short_name(row.get("title") or "")
 
     # THE RUNNER, so the app can both start it and see what it is doing. The supervisor is read
     # from _SUP directly rather than through supervisor(), because that accessor CREATES one and a
@@ -1245,9 +1323,6 @@ def build_state():
                                        bool(r.get("transcript_pending")), sup,
                                        r.get("plan"), r.get("decide"))
     wl_items = wl.get("items") or []
-    # Set aside until Start is pressed on it, or the pipeline is switched off and on: not what
-    # Activate, or the runner, is about to start.
-    aside = sup.parked() if sup else {}
     automation = {
         "running": bool(sup and sup.running()),
         # ARMED: running and not asked to stop. Visionary prefers this over `running` when deciding
@@ -1265,18 +1340,11 @@ def build_state():
         # Frozen for a local AI session (runners.AiSessionPause, 2026-12-26) — the app shows it in
         # the header so "why is nothing moving" has an answer while a chat holds the GPU.
         "ai_paused": bool(sup and sup.ai_paused),
-        # What the runner would actually find to do. The queue it drains is the WORKLIST, and a
-        # film shown here can be a map with no worklist entry — real work to review, nothing to
-        # scan. Without this the button would arm an empty runner and look broken.
+        # What the runner would actually find to do: the active films it has not scanned yet.
         "queued": len(wl_items),
-        "waiting": sum(1 for i in wl_items
-                       if not (i.get("failed") and not by_fp.get(i.get("fingerprint")))
-                       and not worklist.held(i) and i.get("remote_path") not in aside
-                       and (by_fp.get(i.get("fingerprint")) or {}).get("state")
-                       in (None, "unscanned", "pass1_queued")),
-        # Films waiting for a PERSON before anything is processed: not "queued" in the sense the
-        # Activate button means, or the header would say "1 film queued; activate" over a film
-        # that Activate will not start.
+        "waiting": sum(1 for i in worklist.lined_up(wl)
+                       if worklist.next_work({"items": [i]}, by_fp)[0] == "pass1"),
+        # Films waiting for a PERSON before anything is processed.
         "undecided": sum(1 for i in wl_items
                          if not (i.get("failed") and not by_fp.get(i.get("fingerprint")))
                          and worklist.needs_decision(i)
@@ -1463,6 +1531,9 @@ class Handler(BaseHTTPRequestHandler):
             ok, why = start_film(rpath, body.get("plan"),
                                  tier=(body.get("tier") or "").strip() or None)
             self._json({"ok": ok, "reason": why}, 200 if ok else 400)
+        elif self.path.startswith("/api/stop"):
+            ok, why = stop_film((body.get("remote_path") or "").strip())
+            self._json({"ok": ok, "reason": why}, 200 if ok else 400)
         elif self.path.startswith("/api/queue"):
             action = (body.get("action") or "").strip()
             path = worklist.list_path(STATE_DIR)
@@ -1476,9 +1547,8 @@ class Handler(BaseHTTPRequestHandler):
                         # path is not what this one has done.
                         forget_pipeline((body.get("remote_path") or "").strip())
                     if ok and DECIDE_LOOKUPS["on"]:
-                        # HELD until VidAngel has been asked (resolve_decide_async below): a film
-                        # with a list waits for its choices, and Activate pressed in the second
-                        # the lookup takes must not start it without them.
+                        # HELD until VidAngel has been asked (resolve_decide_async below): Activate
+                        # pressed in the second the lookup takes must not start it without a list.
                         worklist.set_decide(wl, (body.get("remote_path") or "").strip(), "checking")
                 elif action == "remove":
                     rpath = (body.get("remote_path") or "").strip() or None
@@ -1506,6 +1576,8 @@ class Handler(BaseHTTPRequestHandler):
                     ok, why = set_level(wl, (body.get("remote_path") or "").strip(), body.get("tier") or "PG")
                 elif action == "retry":
                     ok, why = worklist.retry(wl, (body.get("remote_path") or "").strip())
+                    if ok:
+                        worklist.switch(wl, (body.get("remote_path") or "").strip(), True)
                 else:
                     ok, why = False, "unknown action %r" % action
                 if ok:
@@ -1523,6 +1595,7 @@ class Handler(BaseHTTPRequestHandler):
             # cancelled and continues from where it stopped on the next Activate (resume.py).
             want = bool(body.get("enabled"))
             sup = supervisor()
+            switch_all(want)
             if want:
                 started = sup.start()
                 self._json({"ok": True, "running": sup.running(), "started": started})
@@ -1769,6 +1842,7 @@ def main():
     start_reading_ratings()
     start_backup()
     supervisor().reset_running()   # no pass can be going on yet: what says so was cut off
+    carry_on(supervisor())
     # This machine alone (2026-12-29). The relay asks on 127.0.0.1 and nothing else calls from outside since the
     # Mac app went; on every address the home network reached the port, in plain http.
     srv = Listener(("127.0.0.1", versions.DISCRETION_PORT), Handler)

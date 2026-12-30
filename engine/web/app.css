@@ -30,24 +30,23 @@ main:focus { outline: none; }
 .dim { color: var(--dim); font-size: 14px; }
 
 /* ---- the bar across the top ---- */
-.top { position: sticky; top: 0; z-index: 3; display: grid; grid-template: "brand gear power" auto "status status status" auto / 1fr auto auto; align-items: center; gap: 0 8px;
+.top { position: sticky; top: 0; z-index: 3; display: grid; grid-template: "brand gear" auto "status status" auto / 1fr auto; align-items: center; gap: 0 8px;
   padding: calc(var(--safe-t) + 6px) calc(var(--side) + var(--safe-r)) 8px calc(var(--side) + var(--safe-l)); background: var(--bg); border-bottom: 1px solid var(--line); }
 .brand { grid-area: brand; display: flex; align-items: center; gap: 10px; min-height: var(--press); font-size: 17px; justify-self: start; }
 .brand img { border-radius: 6px; outline: 1px solid var(--edge); }
 .status { grid-area: status; font-size: 13px; color: var(--soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-height: 1.45em; }
 .status.bad { color: var(--bad); }
 /* What is being done: the film on a line of its own, then the step. Too long, they end in dots; how far
-   it is never does. */
-.status.now { display: flex; flex-wrap: wrap; gap: 0 6px; }
+   it is never does. The whole of it is the way to the film's pane. */
+.status.now { display: flex; flex-wrap: wrap; align-content: center; gap: 0 6px; min-height: var(--press); }
 .status.now span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status.now .whole { flex: 0 0 100%; }
 .status.now .whole + span { max-width: calc(100% - 13ch); }
 .status.now .whole + span:last-child { max-width: 100%; white-space: normal; }
 .status.now b { flex: none; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-.readout { display: none; }
+.readout { display: none; grid-area: readout; }
 .gear { grid-area: gear; }
 .gear.forward { color: var(--lit); }
-.power { grid-area: power; }
 
 .x { width: var(--press); height: var(--press); display: grid; place-items: center; color: var(--soft); border-radius: var(--r); flex: none; }
 .x.bad { color: var(--bad); }
@@ -118,8 +117,11 @@ input[type="search"]::-webkit-search-decoration { display: none; }
 .films-head h2 { font-size: 20px; }
 .films-head > span { color: var(--dim); font-size: 14px; }
 .films-head .btn { margin-left: auto; }
-.film { position: relative; display: flex; align-items: center; border-top: 1px solid var(--line); }
-.film > a { flex: 1; min-width: 0; display: flex; gap: 12px; padding: 14px 0; }
+.film { position: relative; display: grid; grid-template: "film x" auto "act act" auto / minmax(0, 1fr) auto; align-items: center; border-top: 1px solid var(--line); }
+.film > a { grid-area: film; display: flex; gap: 12px; padding: 14px 0; }
+.film > .x { grid-area: x; }
+/* Its own button, under its name and in line with it. */
+.film > .act { grid-area: act; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 0 0 16px 32px; font-size: 14px; }
 .film .sign { width: 20px; display: grid; place-items: center; height: 22px; color: var(--soft); flex: none; }
 .film .what { min-width: 0; display: grid; gap: 3px; flex: 1; }
 .film b { font-weight: 600; }
@@ -165,6 +167,8 @@ input[type="search"]::-webkit-search-decoration { display: none; }
    says as each one is moved what the edition would be. */
 .startbar { position: fixed !important; inset: auto 0 calc(var(--tabs) + var(--safe-b)); z-index: 2; display: grid; gap: 6px; justify-items: stretch; padding: 10px calc(var(--side) + var(--safe-r)) 10px calc(var(--side) + var(--safe-l)); background: var(--card); border-top: 1px solid var(--line); text-align: center; }
 .startbar p { font-size: 13px; line-height: 1.35; max-width: none; }
+.presses { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; flex: none; }
+.presses .start { padding: 0 16px; }
 
 /* ---- cards ---- */
 .card { background: var(--card); border: solid var(--line); border-width: 1px 0; margin: 0 calc(-1 * var(--side)); padding: 8px var(--side) 16px; display: grid; gap: 12px; min-width: 0; }
@@ -363,10 +367,10 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
 @media (min-width: 900px) {
   :root { --side: 28px; --top: 58px; }
   body { font-size: 15px; }
-  .top { grid-template: "brand status readout gear power" auto / auto 1fr auto auto auto; gap: 14px; height: var(--top); padding: 0 20px; }
+  .top { grid-template: "brand status readout gear" auto / auto 1fr auto auto; gap: 14px; height: var(--top); padding: 0 20px; }
   .brand { font-size: 16px; }
   .status { -webkit-line-clamp: 1; line-clamp: 1; min-height: 0; }
-  .status.now { flex-wrap: nowrap; }
+  .status.now { flex-wrap: nowrap; align-items: center; }
   .status.now .whole { flex: 0 1 auto; }
   .status.now .whole + span, .status.now .whole + span:last-child { max-width: none; white-space: nowrap; }
   .readout { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); }
@@ -465,13 +469,15 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
   .shelves { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .startbar { display: flex; align-items: center; justify-content: center; gap: 18px; }
   .page.startable { padding-bottom: 76px; }
+  .film { grid-template: "film act x" auto / minmax(0, 1fr) auto auto; }
+  .film > .act { padding: 0 6px; }
 }
 /* On its side a phone is 375 px high: the top bar scrolls away and the tabs are one line. */
 @media (max-height: 480px) and (max-width: 899px) {
   :root { --tabs: 42px; }
-  .top { position: static; grid-template: "brand status gear power" auto / auto 1fr auto auto; gap: 14px; }
+  .top { position: static; grid-template: "brand status gear" auto / auto 1fr auto; gap: 14px; }
   .status { -webkit-line-clamp: 1; line-clamp: 1; min-height: 0; }
-  .status.now { flex-wrap: nowrap; }
+  .status.now { flex-wrap: nowrap; align-items: center; }
   .status.now .whole { flex: 0 1 auto; }
   .status.now .whole + span, .status.now .whole + span:last-child { max-width: none; white-space: nowrap; }
   .tabs a { grid-auto-flow: column; gap: 8px; justify-content: center; align-items: center; font-size: 13px; }

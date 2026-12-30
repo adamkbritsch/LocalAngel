@@ -69,7 +69,7 @@ class Harness(unittest.TestCase):
         wl = worklist.new_list()
         for path, fp, tier in specs:
             worklist.add(wl, path, tier)
-            wl["items"][-1]["fingerprint"] = fp
+            wl["items"][-1].update(fingerprint=fp, active=True)
         worklist.save(wl, worklist.list_path(self.tmp), "2026-09-23T00:00:00Z")
         return wl
 
@@ -106,12 +106,12 @@ class Harness(unittest.TestCase):
 
 
 class OrderingTests(Harness):
-    def test_pass1_is_taken_before_pass2(self):
-        self._map("f1", "ready_for_pass_2")
-        self._map("f2", "unscanned")
+    def test_the_films_go_in_the_order_of_the_list(self):
+        self._map("f1", "unscanned")
+        self._map("f2", "ready_for_pass_2")
         self._queue(("/Media/a.mkv", "f1", "PG"), ("/Media/b.mkv", "f2", "PG"))
         kind, _d = self._sup().tick()
-        self.assertEqual(kind, "pass1")
+        self.assertEqual((kind, self.renders), ("pass1", []), "the second is further on; the first is first")
         self.assertEqual(self.scans[0][1], "PG")
 
     def test_an_idle_queue_does_nothing_and_says_so(self):
@@ -124,6 +124,153 @@ class OrderingTests(Harness):
         self._queue(("/Media/a.mkv", "f1", "G"))
         self._sup().tick()
         self.assertEqual(self.scans[0][1], "G")
+
+
+class ActiveTests(Harness):
+    """Every film has its own Activate (decided 2026-12-29): the pipeline works on the films that were
+    activated and on no other, one after the other, and stopping one leaves the rest alone."""
+    A, B, C = "/Media/a.mkv", "/Media/b.mkv", "/Media/c.mkv"
+
+    def _three(self, *active):
+        """Three films with their filters chosen, as the page starts them; those named are active."""
+        for fp in ("fa", "fb", "fc"):
+            self._map(fp, "unscanned")
+        wl = self._queue((self.A, "fa", "PG"), (self.B, "fb", "PG"), (self.C, "fc", "PG"))
+        for i in wl["items"]:
+            i.update(plan={"groups": {}, "tags": {}}, active=i["remote_path"] in active)
+        worklist.save(wl, worklist.list_path(self.tmp))
+
+    def _through(self, **kw):
+        """A supervisor whose scan leads straight to the render, and what it did, in order."""
+        did = []
+
+        def scan(local, tier, plan=None, abort=None):
+            did.append("scan " + os.path.basename(local)[0])
+            return self._map("f" + os.path.basename(local)[0], "ready_for_pass_2"), {"ok": True}
+
+        def render(local, sm, remote_dir, abort=None):
+            did.append("render " + os.path.basename(local)[0])
+            return "/out/x.mkv", {"ok": True}
+        return self._sup(scan=kw.pop("scan", scan), render=kw.pop("render", render), **kw), did
+
+    def _switch(self, path, on):
+        with worklist.LOCK:
+            wl, _w = worklist.load(worklist.list_path(self.tmp))
+            worklist.switch(wl, path, on)
+            worklist.save(wl, worklist.list_path(self.tmp))
+
+    def _active(self):
+        return [i["remote_path"] for i in worklist.lined_up(worklist.load(worklist.list_path(self.tmp))[0])]
+
+    def test_only_what_was_activated_is_worked_on_in_the_order_of_the_list(self):
+        self._three(self.C, self.A)
+        s, did = self._through()
+        s.start()
+        self.assertTrue(_wait_stopped(s), "with no film active the engine is off")
+        self.assertEqual(did, ["scan a", "render a", "scan c", "render c"])
+        self.assertEqual(self._active(), [], "a finished film switches itself off")
+
+    def test_a_film_that_is_being_made_is_not_interrupted_by_one_before_it(self):
+        self._three(self.B)
+        s, did = self._through()
+        s.tick()
+        self._switch(self.A, True)
+        s.tick()
+        self.assertEqual(did, ["scan b", "render b"])
+        s.tick()
+        self.assertEqual(did[2:], ["scan a"])
+
+    def test_nor_by_a_restart_of_the_engine(self):
+        self._three(self.B)
+        s, did = self._through()
+        s.tick()
+        self._switch(self.A, True)
+        again, did = self._through()
+        again.reconcile()
+        again.tick()
+        self.assertEqual(did, ["render b"])
+
+    def test_a_film_deactivated_in_the_middle_stops_alone_and_goes_on_later(self):
+        self._three(self.A, self.B)
+        seen = {}
+
+        def scan(local, tier, plan=None, abort=None):
+            name = os.path.basename(local)[0]
+            if name == "a" and "a" not in seen:
+                seen["a"] = s.armed()
+                self._switch(self.A, False)
+                cancel.cancel(self.A)
+                self.assertTrue(abort.is_set())
+                return None, {"error": "killed"}
+            seen[name] = seen.get(name, 0) + 1
+            return self._map("f" + name, "ready_for_pass_2"), {"ok": True}
+        s, did = self._through(scan=scan)
+        s.start()
+        self.assertTrue(_wait_stopped(s))
+        self.assertEqual((seen["b"], did), (1, ["render b"]), "the other one was made")
+        item = s.load_list()["items"][0]
+        self.assertIsNone(item.get("failed"), "stopping is not failing")
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")), "its download stays")
+        self._switch(self.A, True)
+        s.start()
+        self.assertTrue(_wait_stopped(s))
+        self.assertEqual(did, ["render b", "render a"])
+
+    def test_one_deactivated_before_its_pass_had_a_token_does_not_begin(self):
+        """The press lands after the runner chose the film and before there is anything to cancel."""
+        for state in ("unscanned", "ready_for_pass_2"):
+            self._three(self.A, self.B)
+            self._map("fa", state)
+            s, did = self._through()
+            real = s._take_up
+
+            def pressed(path, real=real):
+                took = real(path)
+                self._switch(self.A, False)
+                return took
+            s._take_up = pressed
+            s.tick()
+            self.assertEqual((did, self.downloads), ([], []), state)
+            s, did = self._through()
+            real_ready = s.ready
+
+            def earlier(kind=None):
+                self._switch(self.B, False)
+                return real_ready(kind)
+            s.ready = earlier
+            self.assertEqual(s.tick(), (None, "switched off"))
+
+    def test_a_failed_film_and_one_set_aside_switch_themselves_off_and_the_next_begins(self):
+        self._three(self.A, self.B, self.C)
+
+        def scan(local, tier, plan=None, abort=None):
+            return None, {"error": "no sound in it"}
+        s, _did = self._through(scan=scan)
+        real = s._download
+        s._download = lambda p, into, abort=None: (
+            (False, p, "not found on the NAS (SIZE refused)") if p == self.B else real(p, into, abort=abort))
+        s.start()
+        self.assertTrue(_wait_stopped(s))
+        items, maps = s.load_list()["items"], s.load_maps()
+        self.assertEqual([maps[f]["state"] for f in ("fa", "fb", "fc")], ["failed", "unscanned", "failed"],
+                         "a scan that fails for the second time is not begun without end")
+        self.assertEqual((self._active(), [i.get("lacks") for i in items]), ([], [None, {"file": True}, None]))
+
+    def test_a_film_there_is_no_room_for_keeps_what_it_lacked(self):
+        self._three(self.A)
+        s, did = self._through(disk_free=lambda _p: 20.0, remote_size=lambda *_a, **_k: 30 * 1024 ** 3)
+        s.tick()
+        item = s.load_list()["items"][0]
+        self.assertEqual((did, item["active"], item["lacks"]["room"]["size"]), ([], False, 30 * 1024 ** 3))
+        self._switch(self.A, True)
+        self.assertNotIn("lacks", s.load_list()["items"][0], "activated again it is asked again")
+
+    def test_a_film_whose_download_is_tried_again_stays_active(self):
+        self._three(self.A)
+        s, _did = self._through()
+        s._download = lambda p, into, abort=None: (False, p, "timed out")
+        s.tick()
+        self.assertEqual(self._active(), [self.A])
 
 
 class Pass1Tests(Harness):
@@ -580,7 +727,7 @@ class AutoStopTests(Harness):
         self._map("f2", "unscanned")
         wl = s.load_list()
         worklist.add(wl, "/Media/b.mkv", "PG")
-        wl["items"][-1]["fingerprint"] = "f2"
+        wl["items"][-1].update(fingerprint="f2", active=True)
         s.save_list(wl)
         self.assertTrue(s.start())
         self.assertTrue(_wait_stopped(s))

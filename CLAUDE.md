@@ -2,10 +2,10 @@
 
 Expurgate (renamed from Discretion 2026-09-24; the repo directory is still `~/discretion`) makes
 a filtered edition of a movie from a 4K HDR/Dolby Vision Plex library. Since 2026-12-27 it is
-**VidAngel's experience with Start in place of Play** (user-dictated): a film opens on its title
+**VidAngel's experience with Activate in place of Play** (user-dictated; until 2026-12-30 it was called Start): a film opens on its title
 page (poster, rating, length, description) with VidAngel's filters for that title laid out on
 three shelves (Language, Sex & Nudity, Violence; a fourth, Other, when the film has a drug, a
-medical or an unnamed scene), every one with a switch, down to single entries. Start saves the
+medical or an unnamed scene), every one with a switch, down to single entries. Activate saves the
 switches and runs the film straight through to its edition.
 
 What a filter does is fixed, not a preference: a word is silenced where it is said, on every
@@ -303,7 +303,7 @@ already done"), so a second level of the same film (G after PG) took Remove, add
 the lookup and Start, four steps nothing on the page led to.
 - **A finished film's switches move again, and its level menu is back.** While they say
   what the edition was made with there is nothing to start (the same edition again is the
-  file it already has). Moved, the page offers "Start another edition".
+  file it already has). Moved, the page has its Activate button again, and says it makes another edition.
 - **The level is the page's until Start**, like the switches. Moving the menu asks the
   engine where THAT level starts every switch (`GET /api/plan?path=&tier=`, which changes
   nothing; what he switched himself stays switched). Start sends
@@ -330,7 +330,7 @@ Phase 0 verification results live in
 ## Filters first, then straight through
 
 Visionary is fully automatic. Expurgate takes one thing from a person, before anything is
-downloaded: the filter switches and a press of Start (`POST /api/start`). After that there is no
+downloaded: the filter switches and a press of Activate (`POST /api/start`). After that there is no
 stop in the middle: download, scan, render, checks, upload. Adam hand-picks at most **5 films**.
 There is no per-moment review, no player and no covered stills any more; an edition is
 checked by watching it.
@@ -619,6 +619,28 @@ card in the film's map (`add_cards`), a made voice that sounds like a listed wor
 - After `lastlisten.ROUNDS` more tries the film fails with the word and its time. So does a hearing that did not
   work, and a sound that came out the same: none of them is clean. Start again is a new set of tries.
 - The runner takes the map's moments from the disk after a render. It wrote its own older copy over them.
+
+## Every film has its own Activate
+
+Decided 2026-12-29: the one switch at the top of the page is gone, and each film's pane has the button, in the list
+(where the list is the page) and on its own page, one component (`films.power`).
+- **A film is active or it is not, and that is kept in the queue file** (`worklist.active`). The runner is shown
+  the active films alone (`Supervisor._workable`), in the order of the list. One it has begun (`turn`) goes on through
+  its render before any other, and over a restart: activating a film never interrupts another.
+- **Activate is the start step** (`POST /api/start`, `start_film`): it saves the switches as they stand in that pane,
+  activates the film and switches the engine on. From the list, a film nobody has opened goes with its level's own.
+- **Deactivate stops that film alone, at once** (`POST /api/stop`, `stop_film`): its switch goes off first and then its
+  pass is cancelled, so a pass that has no token yet sees the switch (`_stopped_first`). The next in line begins.
+- **A finished film, a failed one and one set aside switch themselves off** (`worklist.settle`, after every pass).
+  With none active the engine is off: `automation.enabled`, which Visionary reads, and the lease follow that.
+- **After a restart the active films go on by themselves** (`server.carry_on`). A restart is no way to stop a film.
+- **What activating would only fail on again has its reason in the button's place** (`cannot` in a film's row): no
+  filters, no room, the file not on the NAS. The last two are noted when the film is set aside (`lacks`) and asked
+  again since: the disk with every poll, the NAS behind it now and then. The button comes back by itself.
+- `POST /api/automation` still switches all of them, for scripts: on is every film that was started once and is not
+  finished.
+- A film that was scanned before and whose new scan failed kept its failure where nobody read it, and was scanned
+  again without end (found with this, 2026-12-30). It fails like any other.
 
 ## Stopping is not failing: Deactivate, a restart, an AI session
 
@@ -2411,14 +2433,14 @@ nobody says it, and the word itself stayed on the screen, at G too.
 - **Written for a phone first**, widened at 900 px (the films stand beside the page) and for a
   phone on its side. What a finger presses is 44 px at every width: the smaller sizes hang on `pointer: fine`,
   since a tablet and a large phone on its side are wide too. Inputs are 16 px (iOS zooms in on less), nothing
-  is said by hovering alone, Start stands above the tabs while the switches scroll, and what opens
+  is said by hovering alone, a film's button stands above the tabs while the switches scroll, and what opens
   over the page is a sheet from the bottom with its X.
 - **What is where:** `dom.js` drawing (`h` makes, `morph` changes what is on screen into it, so a
   poll never closes a list, moves the scroll or steals the caret; `still` keeps a large part from
   being made again), `store.js` what the engine says and what is sent, `words.js` wording and a
   film's phase, `picks.js` the switches, `films.js` the list and a film's page, `titles.js`
   VidAngel's pages, `panels.js` settings, add and remove, `places.js` the address after the #.
-- A film's switches are the page's until Start; the engine holds them from then on. Every other
+- A film's switches are the page's until Activate; the engine holds them from then on. Every other
   thing pressed goes to the engine at once and the page shows what it answered, never a guess.
 - **The level** is the engine's before the first Start. On a film that was started or is finished it is the
   page's and goes with Start (`films.waits`), and the film is scanned again: moved alone, a scan already made
@@ -2436,8 +2458,9 @@ nobody says it, and the word itself stayed on the screen, at G too.
   A level, its settings and the list change on the page in ONE draw, when the engine has answered for the new
   level; until then the level pressed is only marked (`p.going`). A setting moved in between is moved again at the
   new level (`p.late`), and Start in between sends the new one.
-- **What is being made is said in three pieces** (`at_work` in the state: film with its level, step, count), so
-  a phone cuts the first two with dots and never the count.
+- **What is being made is one line at the top, in three pieces** (`at_work` in the state: film, step, count), so
+  a phone cuts the first two with dots and never the count. It leads to that film's pane, and there is none while no
+  film is active: why a film is not being made is said in its own pane.
 - **It is open on a phone and a computer at once.** What one of them saved is asked for again by the
   other (a film's `plan` in the poll), or its next Start would write the old switches over them; and
   the engine refuses a level for a film that is being made or done (`server.set_level`).

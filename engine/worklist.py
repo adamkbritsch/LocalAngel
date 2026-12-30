@@ -61,7 +61,10 @@ def new_item(path, tier="PG", fingerprint=None):
             # `plan` None = not decided; `decide` says whether there is anything to decide FROM:
             # "checking" (VidAngel is being asked), "needed" (it has a list: the film waits for the
             # choices), "none" (VidAngel has no list for it: the film is not made).
-            "plan": None, "decide": None}
+            "plan": None, "decide": None,
+            # ACTIVATED IN ITS OWN PANE (decided 2026-12-29): the pipeline works on the films that say
+            # so and on no other. Kept here, so a film goes on by itself after a restart of the engine.
+            "active": False}
 
 
 def nas_path(item):
@@ -179,6 +182,58 @@ def unavailable(item):
 def held(item):
     """PURE. Is this film NOT the pipeline's to start: waiting for its filters, or without any?"""
     return needs_decision(item) or unavailable(item)
+
+
+def active(item):
+    """PURE. Is this film activated: worked on, or waiting for its turn?"""
+    return bool((item or {}).get("active"))
+
+
+def switch(wl, path, on):
+    """Mutates. Was the film on the list: Activate, or Deactivate, on this film alone. What kept it from
+    being started ("lacks") is tried again with the first, and its turn goes with the second: stopped
+    and activated later it is in line like any other."""
+    for i in wl.get("items") or []:
+        if i.get("remote_path") == path:
+            i["active"] = bool(on)
+            i.pop("lacks" if on else "turn", None)
+            return True
+    return False
+
+
+def lined_up(wl):
+    """PURE. The active films in the order they are worked on: the list's, behind the one that was
+    taken up already ("turn"). A film that is being made is not interrupted, neither between its scan
+    and its render nor by a restart, because one that stands before it in the list was activated."""
+    return sorted((i for i in (wl.get("items") or []) if active(i)), key=lambda i: not i.get("turn"))
+
+
+def on_turn(wl, maps, aside=()):
+    """PURE. The active film to work on now, or None."""
+    return next((i for i in lined_up(wl) if i.get("remote_path") not in aside
+                 and next_work({"items": [i]}, maps)[0]), None)
+
+
+def take_up(wl, path):
+    """Mutates. Is the film still active? Then the turn is its own from here on."""
+    item = next((i for i in lined_up(wl) if i.get("remote_path") == path), None)
+    if item is None:
+        return False
+    for i in wl["items"]:
+        i.pop("turn", None)
+    item["turn"] = True
+    return True
+
+
+def settle(wl, maps):
+    """Mutates. The films switched off here: active, with nothing left that is done without a person.
+    A finished film and a failed one switch themselves off (decided 2026-12-29). One that says
+    "running" is left alone: its pass was cut off, and it is put back in line (runners.reconcile)."""
+    off = [i for i in lined_up(wl) if not next_work({"items": [i]}, maps)[0]
+           and not state_of(i, maps).endswith("_running")]
+    for i in off:
+        switch(wl, i.get("remote_path"), False)
+    return [i.get("remote_path") for i in off]
 
 
 def set_plan(wl, path, plan):

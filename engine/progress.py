@@ -308,7 +308,7 @@ def decide_step(plan, decide=None, started=False, scanned=False):
         # said anything else would contradict the reason nothing is happening (live-caught
         # 2026-12-27: a film added again after an old run read "stops for review" while it sat
         # waiting for choices).
-        return {"status": "running", "detail": "waiting for you: set the filters and press Start"}
+        return {"status": "running", "detail": "waiting for you: set the filters and press Activate"}
     if decide == "needed":
         # Scanned before anything was chosen: it is in review, and nothing holds it. The list is
         # still there to choose from, which decides every card at once.

@@ -248,7 +248,7 @@ class LivePipelineTests(_Maps):
         server._SUP["supervisor"] = _Sup()
         st = server.build_state()
         self.assertEqual((st["automation"]["running"], st["automation"]["enabled"]), (True, False))
-        self.assertIn("Deactivated", st["status_line"])
+        self.assertEqual((st["status_line"], st["at_work"]), ("", None))
 
 
 class FailedBeforeAMapTests(_Maps):
@@ -263,11 +263,6 @@ class FailedBeforeAMapTests(_Maps):
         self.assertEqual(row["state"], "failed")
         self.assertIn("Trailing garbage", row["note"])
         self.assertEqual(st["automation"]["waiting"], 0)
-
-    def test_an_idle_runner_with_a_failure_says_so(self):
-        line = server.status_line({"running": True, "enabled": True, "waiting": 0},
-                                  [{"remote_path": "/M/a.mkv", "state": "failed"}])
-        self.assertIn("1 film failed", line)
 
 
 class SettingsEndpointTests(_Maps):
@@ -419,94 +414,53 @@ class ArmPipelineTests(unittest.TestCase):
 
 
 class StatusLineTests(unittest.TestCase):
-    """The sentence under the app's name. Every count in it comes off the films on the screen."""
-
-    OFF = {"running": False}
-    IDLE = {"running": True, "enabled": True}
+    """The one line of the header: what is being done at this moment, and nothing while no film is active
+    (decided 2026-12-29). Why a film is not being made is said in its own pane."""
+    ON = {"running": True, "enabled": True}
+    TITLE = "Drive (2011) {edition-Theatrical} [2160p].mkv"
 
     @staticmethod
     def row(**kw):
-        return dict({"remote_path": "/M/%d.mkv" % id(kw), "state": "unscanned", "plan": None}, **kw)
+        return dict({"remote_path": "/M/a.mkv", "title": StatusLineTests.TITLE, "state": "unscanned", "plan": {},
+                     "tier": "G", "active": True, "after": None}, **kw)
 
-    def test_finished_films_are_said_to_be_finished(self):
-        """Seen 2026-12-28 with two films done: "Off." and, with the pipeline on, "Idle. Nothing
-        queued." over a queue of two."""
-        done = [self.row(state="done", plan={}), self.row(state="done", plan={})]
-        self.assertEqual(server.status_line(self.OFF, done), "Off. Every film is finished.")
-        self.assertEqual(server.status_line(self.IDLE, done), "Idle. Every film is finished.")
-        self.assertEqual(server.status_line(
-            {"running": False, "stopped": {"auto": True, "left": {}}}, done), "Off. Every film is finished.")
+    def test_nothing_where_no_film_is_active(self):
+        rows = [self.row(active=False), self.row(active=False, state="failed"), self.row(active=False, state="done")]
+        for auto in (self.ON, {"running": False}, {"running": True, "enabled": False, "current": ["pass1", "/M/a.mkv"]},
+                     {"running": False, "last_error": "OSError: x265 exited 1"}):
+            self.assertEqual((server.status_line(auto, rows), server.at_work(auto, rows)), ("", None), auto)
+            self.assertEqual(server.status_line(auto, []), "")
 
-    def test_an_empty_queue(self):
-        self.assertEqual(server.status_line(self.OFF, []), "Off. No films yet.")
-        self.assertEqual(server.status_line(self.IDLE, []), "Idle. No films yet.")
+    def test_an_active_film_the_engine_could_not_begin_says_why(self):
+        self.assertEqual(server.status_line({"running": False, "last_error": "no scan function"}, [self.row()]),
+                         "The engine is off: no scan function")
 
-    def test_a_film_nobody_started_waits_for_start(self):
-        rows = [self.row(decide="needed", needs_decision=True), self.row(state="done", plan={})]
-        self.assertEqual(server.status_line(self.OFF, rows), "Off. 1 film is waiting for you to press Start.")
-
-    def test_a_film_still_being_looked_up_does_not_wait_for_a_person(self):
-        """It has no Start button yet; the header used to send you to press it."""
-        rows = [self.row(decide="checking", needs_decision=True)]
-        self.assertEqual(server.status_line(self.OFF, rows), "Off. 1 film is being looked up.")
-
-    def test_each_reason_is_counted_once(self):
-        rows = [self.row(state="failed", plan={}), self.row(unavailable=True, decide="none"),
-                self.row(decide="needed", needs_decision=True), self.row(decide="needed", needs_decision=True),
-                self.row(plan={}, pipeline={"error": {"step": "download", "message": "no room"}})]
-        self.assertEqual(server.status_line(self.OFF, rows),
-                         "Off. 2 films are waiting for you to press Start, 2 films failed, "
-                         "there are no filters for 1 film.")
-        self.assertEqual(server.status_line(self.OFF, rows[1:2]), "Off. There are no filters for 1 film.")
-
-    def test_the_words_of_the_review_that_is_gone_are_never_said(self):
-        for state in ("awaiting_review", "awaiting_mask_qc"):
-            line = server.status_line(self.IDLE, [self.row(state=state)])
-            self.assertEqual(line, "Idle. 1 film is waiting for you to press Start.")
-
-    def test_an_old_error_does_not_lead_over_the_film_it_is_on(self):
-        auto = {"running": False, "last_error": "OSError: x265 exited 1", "stopped": {"auto": True, "left": {"failed": 1}}}
-        failed = [self.row(state="failed", plan={})]
-        self.assertEqual(server.status_line(auto, failed), "Off. 1 film failed.")
-        self.assertEqual(server.status_line(dict(auto, stopped=None), failed), "Off. 1 film failed.")
-        self.assertEqual(server.status_line({"running": False, "last_error": "the disk is gone"}, []),
-                         "Off: the disk is gone")
-
-    def test_off_with_work_says_what_to_do(self):
-        """Also a film stopped after its scan: `waiting` counted only unscanned ones, so a film
-        stopped in the middle of its render left the header at "Off."."""
-        for state in ("unscanned", "ready_for_pass_2"):
-            line = server.status_line(self.OFF, [self.row(state=state, plan={})])
-            self.assertEqual(line, "Off. 1 film is in line; Activate carries on with it.")
-
-    def test_working_names_the_film_and_the_step(self):
-        rows = [{"remote_path": "/M/a.mkv", "title": "a.mkv",
-                 "pipeline": {"summary": "waiting: someone is streaming from Plex"}}]
-        for kind, said in (("pass1", "Preparing a."), ("pass2", "Making the edition of a.")):
-            line = server.status_line({"running": True, "enabled": True, "current": [kind, "/M/a.mkv"]}, rows)
-            self.assertEqual(line, said + " Waiting: someone is streaming from Plex")
-
-    def test_working_says_the_level_and_how_far_it_is(self):
+    def test_working_names_the_film_the_step_and_how_far_it_is(self):
         """The count is what moves: it comes apart, so that a narrow screen cuts something else."""
-        title = "Drive (2011) {edition-Theatrical} [2160p].mkv"
         steps = [dict(key="render", title="Render", status="running", total=None, done=0,
                       detail="describing what is behind the black screens (133 of 140)")]
-        auto = {"running": True, "enabled": True, "current": ["pass2", "/M/a.mkv"]}
-        row = {"remote_path": "/M/a.mkv", "title": title, "tier": "G",
-               "pipeline": {"steps": steps, "summary": "Render, describing what is behind the black screens (133 of 140)"}}
+        auto = dict(self.ON, current=["pass2", "/M/a.mkv"])
+        row = self.row(pipeline={"steps": steps, "summary": "Render"})
         self.assertEqual(server.at_work(auto, [row]), {
-            "film": "Making the G edition of Drive (2011), Theatrical",
-            "step": "Render, describing what is behind the black screens", "count": "133 of 140"})
-        self.assertEqual(server.status_line(auto, [row]), "Making the G edition of Drive (2011), Theatrical. "
-                         "Render, describing what is behind the black screens (133 of 140)")
+            "film": "Drive (2011), Theatrical", "path": "/M/a.mkv",
+            "step": "render, describing what is behind the black screens", "count": "133 of 140"})
+        self.assertEqual(server.status_line(auto, [row]), "Drive (2011), Theatrical: render, describing "
+                         "what is behind the black screens, 133 of 140")
         steps[0].update(detail="listening to the finished sound once more (42%)")
         self.assertEqual(server.at_work(auto, [row])["count"], "42%")
         steps[0].update(total=200, done=113, detail="")
         self.assertEqual(server.at_work(auto, [row])["count"], "56%")
-        self.assertEqual(server.at_work(dict(auto, current=["pass1", "/M/a.mkv"]), [row])["film"],
-                         "Preparing the G edition of Drive (2011), Theatrical")
-        for still in ({"enabled": False}, {"running": False}, {"ai_paused": True}, {"current": None}):
+        self.assertEqual(server.status_line(auto, [self.row(pipeline={"summary": "waiting: someone is streaming from Plex"})]),
+                         "Drive (2011), Theatrical: waiting: someone is streaming from Plex")
+        for still in ({"enabled": False}, {"running": False}, {"ai_paused": True}):
             self.assertIsNone(server.at_work(dict(auto, **still), [row]), still)
+
+    def test_between_two_films_it_is_the_one_whose_turn_comes(self):
+        a = self.row(active=False)                       # deactivated, and its pass is on its way out
+        b = self.row(remote_path="/M/b.mkv", title="B (2001).mkv")
+        c = self.row(remote_path="/M/c.mkv", title="C (2002).mkv", after="B (2001)")
+        for current in (["pass1", "/M/a.mkv"], None):
+            self.assertEqual(server.status_line(dict(self.ON, current=current), [a, c, b]), "B (2001): starting")
 
 
 class ShortNameTests(unittest.TestCase):
@@ -839,9 +793,6 @@ class TestUnnamed(unittest.TestCase):
         self.assertEqual(sent, [{"error": "The filter list could not be reached (timed out)", "path": "/M/VidAngel.mkv"}])
         for kind in server.EVENT_WORDS:
             self.assertNotIn("vidangel", server.event_text(kind, {"path": "/M/Up (2009).mkv", "why": "x"}).lower())
-        for key in ("start", "lookup", "failed", "none"):
-            for n in (1, 2):
-                self.assertNotIn("vidangel", server._need_words(dict({"start": 0, "lookup": 0, "failed": 0, "none": 0, "line": 0}, **{key: n})).lower())
 
 
 class TestTVLibraryBrowse(unittest.TestCase):
@@ -1304,19 +1255,182 @@ class AiPauseStatusTests(unittest.TestCase):
     def test_a_frozen_pass_says_it_is_paused_and_why(self):
         line = server.status_line({"running": True, "enabled": True, "ai_paused": True,
                                    "current": ["pass1", "/Media/a.mkv"]},
-                                  [{"remote_path": "/Media/a.mkv", "title": "A"}])
+                                  [{"remote_path": "/Media/a.mkv", "title": "A", "active": True}])
         self.assertIn("Paused", line)
         self.assertIn("AI", line)
         self.assertNotIn("Preparing", line)
 
     def test_paused_with_nothing_running_still_says_so(self):
         line = server.status_line({"running": True, "enabled": True, "ai_paused": True,
-                                   "waiting": 2}, [])
+                                   "waiting": 2}, [{"active": True}])
         self.assertIn("Paused", line)
 
-    def test_off_wins_over_paused(self):
-        line = server.status_line({"running": False, "ai_paused": True, "waiting": 0}, [])
-        self.assertTrue(line.startswith("Off"))
+    def test_with_no_film_active_there_is_nothing_to_say(self):
+        self.assertEqual(server.status_line({"running": True, "ai_paused": True}, [{"active": False}]), "")
+
+
+class ActivateTests(_Maps):
+    """Activate and Deactivate are each film's own (decided 2026-12-29): in its pane, not at the top of the page."""
+    A, B, C = "/M/A (2001)/A (2001).mkv", "/M/B (2002)/B (2002).mkv", "/M/C (2003)/C (2003).mkv"
+    CHOSEN = {"groups": {}, "tags": {}}
+
+    class _Sup(object):
+        """What of the runner the server uses. `pressed` runs in the moment it is switched off."""
+        last_error = lease_state = stopped_because = current = None
+        ai_paused, scratch, pressed = False, "/", staticmethod(lambda: None)
+
+        def __init__(self, on=False, starts=True):
+            self.on, self.starts, self.did = on, starts, []
+
+        def start(self):
+            self.did.append("on")
+            was, self.on = self.on, self.starts
+            return self.starts and not was
+
+        def disarm(self):
+            self.did.append("off")
+            self.on = False
+            self.pressed()
+
+        def running(self):
+            return self.on
+        armed = running
+
+        def unpark(self, paths, why=""):
+            pass
+
+        def parked(self):
+            return {}
+
+        def pipeline_for(self, path):
+            return None
+
+        def load_maps(self):
+            return {}
+
+    def _films(self, sup=None, **active):
+        wl = worklist.new_list()
+        for path in (self.A, self.B, self.C):
+            worklist.add(wl, path, "PG")
+            wl["items"][-1].update(decide="needed", plan=dict(self.CHOSEN), active=path in active.get("active", ()))
+        worklist.save(wl, worklist.list_path(self.d))
+        self.addCleanup(server._SUP.__setitem__, "supervisor", server._SUP["supervisor"])
+        server._SUP["supervisor"] = sup
+        return sup
+
+    def _active(self):
+        return [i["remote_path"] for i in worklist.lined_up(worklist.load(worklist.list_path(self.d))[0])]
+
+    def test_activating_a_film_activates_that_film_and_turns_the_engine_on(self):
+        sup = self._films(self._Sup())
+        self.assertEqual(server.start_film(self.B, self.CHOSEN), (True, "activated"))
+        self.assertEqual((self._active(), sup.did), ([self.B], ["on"]))
+        self.assertTrue(server.start_film(self.A, self.CHOSEN)[0], "the engine is on already, and that is no failure")
+        self.assertEqual(self._active(), [self.A, self.B])
+
+    def test_an_engine_that_does_not_start_says_why_and_the_film_is_not_active(self):
+        sup = self._films(self._Sup(starts=False))
+        sup.last_error = "no scan function"
+        self.assertEqual(server.start_film(self.A, self.CHOSEN), (False, "no scan function"))
+        self.assertEqual(self._active(), [])
+
+    def test_the_pane_says_which_film_it_starts_after(self):
+        self._films(self._Sup(on=True), active=(self.A, self.C))
+        rows = lambda: [r for r in server.build_state()["queue"] if r.get("remote_path")]
+        self.assertEqual([(r["active"], r.get("after")) for r in rows()],
+                         [(True, None), (False, None), (True, "A (2001)")])
+        path = worklist.list_path(self.d)
+        wl, _w = worklist.load(path)
+        worklist.take_up(wl, self.C)
+        worklist.save(wl, path)
+        self.assertEqual([r.get("after") for r in rows()], ["C (2003)", None, None])
+
+    def test_deactivating_one_leaves_the_others_and_the_engine_alone(self):
+        sup = self._films(self._Sup(on=True), active=(self.A, self.B))
+        token = server.cancel.token(self.A)
+        self.addCleanup(server.cancel.release, self.A)
+        self.assertEqual(server.stop_film(self.A), (True, "deactivated"))
+        self.assertTrue(token.is_set(), "it stops now, not at the end of its pass")
+        self.assertEqual((self._active(), sup.did), ([self.B], []))
+
+    def test_deactivating_the_last_one_switches_the_engine_off(self):
+        sup = self._films(self._Sup(on=True), active=(self.A,))
+        self.assertTrue(server.stop_film(self.A)[0])
+        self.assertEqual((self._active(), sup.did), ([], ["off"]))
+        self.assertEqual(server.stop_film("/M/gone.mkv"), (False, "not queued"))
+
+    def test_one_activated_while_the_last_was_being_switched_off_is_not_lost(self):
+        sup = self._films(self._Sup(on=True), active=(self.A,))
+        sup.pressed = lambda: server._switch_film(self.B, True)
+        server.stop_film(self.A)
+        self.assertEqual((self._active(), sup.did, sup.on), ([self.B], ["off", "on"], True))
+
+    def test_after_a_restart_the_active_films_go_on(self):
+        sup = self._films(self._Sup(), active=(self.B,))
+        self.assertTrue(server.carry_on(sup))
+        self.assertEqual((self._active(), sup.did), ([self.B], ["on"]))
+        sup = self._films(self._Sup())
+        self.assertFalse(server.carry_on(sup))
+        self.assertEqual(sup.did, [], "none was active: it stays off")
+
+    def test_the_switch_for_all_of_them_still_answers(self):
+        """Scripts press it. It activates what was started once, not what waits for its filters."""
+        self._films(self._Sup())
+        path = worklist.list_path(self.d)
+        wl, _w = worklist.load(path)
+        wl["items"][1]["plan"] = None
+        worklist.save(wl, path)
+        server.switch_all(True)
+        self.assertEqual(self._active(), [self.A, self.C])
+        server.switch_all(False)
+        self.assertEqual(self._active(), [])
+
+    def _lacking(self, **lacks):
+        self._films()
+        path = worklist.list_path(self.d)
+        wl, _w = worklist.load(path)
+        wl["items"][0]["lacks"] = lacks
+        worklist.save(wl, path)
+        return wl["items"]
+
+    def test_no_room_stands_in_the_buttons_place_until_there_is(self):
+        items = self._lacking(room={"size": 30 * 1024 ** 3, "held": 0.0})
+        self.assertIn("more room", server._cannot_start(items, free=20.0)[self.A])
+        self.assertEqual(server._cannot_start(items, free=900.0), {})
+        with mock.patch.object(server.diskroom, "free_gb", lambda _p: 20.0):
+            row = server.build_state()["queue"][0]
+        self.assertIn("more room", row["cannot"])
+
+    def test_a_file_that_is_gone_stands_there_until_it_is_back(self):
+        items = self._lacking(file=True)
+        self.addCleanup(server._THERE.clear)
+        rows = {os.path.dirname(self.A): [("other.mkv", False)]}
+        with mock.patch.object(server, "_list_folders", lambda _roots: rows), \
+                mock.patch.dict(server.DECIDE_LOOKUPS, {"on": True}), \
+                mock.patch.object(server.threading, "Thread", lambda target, args, **_k: mock.Mock(start=lambda: target(*args))):
+            for now in (1000.0, 1010.0, 2000.0):
+                self.assertEqual(server._cannot_start(items, now=now), {self.A: "its file is not on the NAS"})
+            rows[os.path.dirname(self.A)].append((os.path.basename(self.A), False))
+            server._cannot_start(items, now=2010.0)
+            self.assertIn(self.A, server._cannot_start(items, now=2020.0), "the NAS is asked now and then, not by every poll")
+            server._cannot_start(items, now=3000.0)
+            self.assertEqual(server._cannot_start(items, now=3001.0), {})
+
+    def test_stop_is_asked_over_http(self):
+        import http.client
+        import threading
+        self._films(self._Sup(on=True), active=(self.A, self.B))
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        with mock.patch.object(server.Handler, "log_message", lambda *_a: None):
+            for path, code in ((self.A, 200), ("/M/gone.mkv", 400)):
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+                c.request("POST", "/api/stop", json.dumps({"remote_path": path}), {"Content-Type": "application/json"})
+                self.assertEqual(c.getresponse().status, code)
+                c.close()
+        self.assertEqual(self._active(), [self.B])
 
 
 class DecideFirstTests(_Maps):
@@ -1751,10 +1865,12 @@ class DecideFirstTests(_Maps):
         self.sm["state"] = "pass2_running"
         segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
         self._queue(decide="needed", fingerprint="fp1")
-        with self._working_on(self.PATH, "pass2"):
-            ok, why = server.start_film(self.PATH, {"groups": {}}, tier="G", arm=lambda: None)
-        self.assertFalse(ok)
-        self.assertIn("already", why)
+        for active, said in ((True, "already"), (False, "still being stopped")):
+            self._queue(decide="needed", fingerprint="fp1", active=active)
+            with self._working_on(self.PATH, "pass2"):
+                ok, why = server.start_film(self.PATH, {"groups": {}}, tier="G", arm=lambda: None)
+            self.assertFalse(ok)
+            self.assertIn(said, why)
         self.assertEqual(self._item()["tier"], "PG")
 
     def _remove_over_http(self, cancelled):
@@ -1872,6 +1988,7 @@ class DecideFirstTests(_Maps):
 
     def test_a_level_for_a_film_that_is_being_made_is_refused(self):
         self._paused("pass1_queued", {"groups": {}, "tags": {}})
+        self._queue(decide="needed", fingerprint="fp1", plan={"groups": {}, "tags": {}}, active=True)
         with self._working_on(self.PATH, "pass1"):
             self.assertEqual(server.start_film(self.PATH, {"groups": {}}, tier="G", arm=lambda: None), (False, "this film is already being made"))
         self.assertEqual(self._item()["tier"], "PG")
@@ -1915,13 +2032,12 @@ class DecideFirstTests(_Maps):
         self.assertEqual((row["decide"], row["plan"]), ("needed", None))
         step = [s for s in row["pipeline"]["steps"] if s["key"] == "decide"][0]
         self.assertEqual(step["status"], "running")
-        self.assertIn("press Start", step["detail"])
-        # Not "queued" in the sense Activate means: Activate will not start it.
+        self.assertIn("press Activate", step["detail"])
         self.assertEqual((st["automation"]["waiting"], st["automation"]["undecided"]), (0, 1))
-        self.assertIn("1 film is waiting for you to press Start", st["status_line"])
+        self.assertEqual((row["active"], row["cannot"], st["status_line"]), (False, None, ""))
 
     def test_once_chosen_it_is_ordinary_queued_work(self):
-        self._queue(decide="needed", plan={"groups": {}, "tags": {}})
+        self._queue(decide="needed", plan={"groups": {}, "tags": {}}, active=True)
         st = server.build_state()
         row = [r for r in st["queue"] if r.get("remote_path") == self.PATH][0]
         self.assertFalse(row["needs_decision"])
@@ -2053,7 +2169,10 @@ class RenameRecordTests(_Maps):
     def test_a_followed_film_is_unparked_and_the_log_says_so(self):
         class _Sup(object):
             def __init__(self):
-                self.freed = []
+                self.freed, self.on = [], True
+
+            def armed(self):
+                return self.on
 
             def unpark(self, paths):
                 self.freed.append(list(paths))
@@ -2067,6 +2186,14 @@ class RenameRecordTests(_Maps):
         texts = [e["text"] for e in server._SUP["events"] if e["kind"] == "film_renamed"]
         self.assertEqual(len(texts), 1)
         self.assertIn("HDR10 DV", texts[0])
+        # With the engine off nothing begins by itself, but its button is back.
+        path = worklist.list_path(self.d)
+        wl, _why = worklist.load(path)
+        wl["items"][0]["lacks"] = {"file": True}
+        worklist.save(wl, path)
+        sup.on = False
+        server._films_renamed(None, [self.OLD])
+        self.assertEqual((len(sup.freed), worklist.load(path)[0]["items"][0].get("lacks")), (1, None))
 
     def test_with_no_supervisor_yet_a_followed_film_is_still_followed(self):
         server._SUP["supervisor"] = None

@@ -277,7 +277,7 @@ class DecideStepTests(unittest.TestCase):
         self.assertEqual(pg.decide_step(None, "checking")["status"], "running")
         waiting = pg.decide_step(None, "needed")
         self.assertEqual(waiting["status"], "running")
-        self.assertIn("press Start", waiting["detail"])
+        self.assertIn("press Activate", waiting["detail"])
         none = pg.decide_step(None, "none")
         self.assertEqual(none["status"], "skipped")
         self.assertIn("no filters for this title", none["detail"])
@@ -304,7 +304,7 @@ class DecideStepTests(unittest.TestCase):
         v = pg.view(old, None, False, plan=None, decide="needed")
         step = [s for s in v["steps"] if s["key"] == "decide"][0]
         self.assertEqual(step["status"], "running")
-        self.assertIn("press Start", step["detail"])
+        self.assertIn("press Activate", step["detail"])
 
     def test_a_film_already_in_review_is_not_called_waiting(self):
         """A film scanned before anything was chosen is held by nothing: its Decide step must

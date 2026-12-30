@@ -2,7 +2,7 @@
 // and VidAngel's titles, and one page beside them. On a phone the way round is along the bottom.
 
 import { h, morph, icon, button, settlePictures } from "./dom.js";
-import { store, start, onDraw, draw, films, isArmed, isRunning, activate, linkLine, protectionOff, visionaryPaused, auto } from "./store.js";
+import { store, start, onDraw, draw, films, linkLine, protectionOff, visionaryPaused, auto } from "./store.js";
 import { here, link, follow, settle, steady, back } from "./places.js";
 import { filmKey } from "./words.js";
 import { filmList, filmPage, filmsPage, unsaved } from "./films.js";
@@ -13,18 +13,17 @@ const wide = matchMedia("(min-width: 900px)");
 wide.addEventListener("change", draw);
 
 function header() {
-  const why = linkLine(), broken = store.preflight && store.preflight.hard_ok === false, armed = isArmed();
+  const why = linkLine(), broken = store.preflight && store.preflight.hard_ok === false;
   const bad = (why && store.link !== "looking") || store.notice, now = !why && !store.notice && store.state.at_work;
+  const says = why || store.notice || store.state.status_line;
   return h("header", { class: "top" },
     h("a", { class: "brand", href: link("films"), "aria-label": "Expurgate, your films" }, h("img", { src: "/icon-192.png", alt: "", width: 28, height: 28 }), h("b", null, "Expurgate")),
-    h("p", { class: "status" + (bad ? " bad" : now ? " now" : ""), role: store.notice ? "alert" : null },
-      now ? [h("span", { class: "whole" }, now.film + "."), now.step && h("span", null, now.step), now.count && h("b", null, now.count)]
-        : why || store.notice || store.state.status_line || ""),
+    // What is being done, and the way to that film's pane, where it is stopped. Nothing where no film is active.
+    now ? h("a", { class: "status now", href: link("film", { path: now.path }) },
+      h("span", { class: "whole" }, now.film + ":"), h("span", null, now.step), now.count && h("b", null, now.count))
+      : says && h("p", { class: "status" + (bad ? " bad" : ""), role: store.notice ? "alert" : null }, says),
     visionaryPaused() && h("span", { class: "readout" }, icon("pause"), "Visionary paused"),
-    h("button", { type: "button", class: "x gear" + (broken ? " bad" : protectionOff() ? " forward" : ""), "aria-label": broken ? "Settings, Setup needs attention" : protectionOff() ? "Settings, a protection is switched off" : "Settings", onclick: openSettings }, icon("gear")),
-    // The switch for the whole line. A film's Start turns it on by itself; here is where the work is
-    // stopped, and carried on from where it stopped. Gone while no engine answers.
-    store.link === "up" && button(armed ? "Activated" : isRunning() ? "Stopping" : "Activate", () => activate(!armed), { lit: armed, glyph: "power", cls: "power" }));
+    h("button", { type: "button", class: "x gear" + (broken ? " bad" : protectionOff() ? " forward" : ""), "aria-label": broken ? "Settings, Setup needs attention" : protectionOff() ? "Settings, a protection is switched off" : "Settings", onclick: openSettings }, icon("gear")));
 }
 
 // Its name in the side bar, its icon, and on a phone's tab where that is shorter.

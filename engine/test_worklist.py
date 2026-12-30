@@ -315,5 +315,55 @@ class UnreadableListTests(unittest.TestCase):
             worklist.load(os.path.join(d, "queue.json"))
             self.assertEqual(os.listdir(d), [])
 
+
+class ActiveTests(unittest.TestCase):
+    """Each film's own switch, and whose turn it is (decided 2026-12-29)."""
+
+    def setUp(self):
+        self.wl = worklist.new_list()
+        for name in "abc":
+            worklist.add(self.wl, "/M/%s.mkv" % name)
+            self.wl["items"][-1].update(plan={}, fingerprint=name)
+        self.maps = {}
+
+    def names(self):
+        return "".join(i["fingerprint"] for i in worklist.lined_up(self.wl))
+
+    def test_a_film_that_was_only_added_is_not_active(self):
+        self.assertEqual((self.names(), worklist.on_turn(self.wl, {})), ("", None))
+        self.assertFalse(worklist.active({"plan": {}}), "nor one from a queue file from before")
+
+    def test_the_order_is_the_lists_behind_the_one_taken_up(self):
+        for name in "cab":
+            self.assertTrue(worklist.switch(self.wl, "/M/%s.mkv" % name, True))
+        self.assertEqual(self.names(), "abc")
+        self.assertTrue(worklist.take_up(self.wl, "/M/c.mkv"))
+        self.assertEqual(self.names(), "cab")
+        worklist.take_up(self.wl, "/M/b.mkv")
+        self.assertEqual(self.names(), "bac", "one film has the turn")
+        worklist.switch(self.wl, "/M/b.mkv", False)
+        worklist.switch(self.wl, "/M/b.mkv", True)
+        self.assertEqual(self.names(), "abc", "stopped and activated again it is in line like any other")
+        worklist.switch(self.wl, "/M/a.mkv", False)
+        self.assertFalse(worklist.take_up(self.wl, "/M/a.mkv"))
+        self.assertFalse(worklist.switch(self.wl, "/M/gone.mkv", True))
+
+    def test_whose_turn_it_is(self):
+        for name in "ab":
+            worklist.switch(self.wl, "/M/%s.mkv" % name, True)
+        self.assertEqual(worklist.on_turn(self.wl, {})["fingerprint"], "a")
+        self.assertEqual(worklist.on_turn(self.wl, {}, aside=("/M/a.mkv",))["fingerprint"], "b")
+        self.assertEqual(worklist.on_turn(self.wl, {"a": {"state": "pass2_running"}})["fingerprint"], "b")
+        self.wl["items"][0].update(plan=None, decide="checking")
+        self.assertEqual(worklist.on_turn(self.wl, {})["fingerprint"], "b")
+
+    def test_what_is_finished_or_failed_switches_itself_off(self):
+        for name in "abc":
+            worklist.switch(self.wl, "/M/%s.mkv" % name, True)
+        maps = {"a": {"state": "done"}, "b": {"state": "pass2_running"}, "c": {"state": "failed"}}
+        self.assertEqual(worklist.settle(self.wl, maps), ["/M/a.mkv", "/M/c.mkv"])
+        self.assertEqual(self.names(), "b", "a pass that was cut off is put back in line, not switched off")
+        self.assertEqual(worklist.settle(self.wl, {}), [])
+
 if __name__ == "__main__":
     unittest.main()

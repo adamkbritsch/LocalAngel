@@ -101,6 +101,8 @@ def waiting_on_people(wl, maps, parked=None):
 # Ally's log said "on this Mac".
 NO_VISIONARY = "no Visionary running on this machine — nothing to yield to"
 
+NOT_THERE = "not found on the NAS"      # transfer.download's own words for a file that is not where it was
+
 
 def settings_lease_pair():
     """(take, release) that ask the Settings switch "Pause Visionary while working" at CALL time.
@@ -554,7 +556,8 @@ class Supervisor(object):
         self.stopped_because = None         # {"auto", "why", "at"} for the header
         self._dl_fails = {}                 # remote path -> consecutive download failures
         self._ul_fails = {}                 # the same for its upload
-        self._parked = {}                   # remote path -> why it is skipped until the next start
+        self._parked = {}                   # remote path -> why it is skipped until it is activated again
+        self._short = {}                    # remote path -> the room it lacked, as numbers (_no_room)
         # AI-SESSION PAUSE: the watcher thread, started idempotently with start(). Probe, cadence and
         # the Settings read are injectable so tests drive the state machine without a backend.
         self._ai = AiSessionPause(probe=ai_probe, sleep=ai_sleep, enabled=ai_enabled,
@@ -792,7 +795,7 @@ class Supervisor(object):
             return None, AiSessionPause.REASON
         wl = self.load_list()
         maps, bad = self.load_maps_report()
-        kind, item = worklist.next_work(self._workable(wl), maps)
+        kind, item = worklist.next_work(self._workable(wl, maps), maps)
         if not kind:
             return None, "idle"
         ok, rwhy = self.ready(kind)
@@ -803,8 +806,11 @@ class Supervisor(object):
         if fp and fp in bad:
             # Refused, not re-scanned. See load_maps_report.
             self._mark_item_failed(item, "segment map unusable: %s" % bad[fp])
+            self._settle()
             self._on_event("map_unusable", {"path": item.get("remote_path"), "why": bad[fp]})
             return None, "map unusable: %s" % bad[fp]
+        if not self._take_up(item.get("remote_path")):
+            return None, "switched off"
         self.current = (kind, item.get("remote_path"))
         try:
             if kind == "pass1":
@@ -821,13 +827,34 @@ class Supervisor(object):
             return kind, "failed: %s" % self.last_error
         finally:
             self.current = None
+            self._settle()
 
-    def _workable(self, wl):
-        """The work list without films parked after repeated download failures."""
-        if not self._parked:
-            return wl
-        return dict(wl, items=[i for i in (wl.get("items") or [])
-                               if i.get("remote_path") not in self._parked])
+    def _workable(self, wl, maps):
+        """The work list as the runner may see it: the one film whose turn it is (worklist.on_turn), of
+        those activated in their panes and not set aside; nobody else's film is touched."""
+        one = worklist.on_turn(wl, maps, self._parked)
+        return dict(wl, items=[one] if one else [])
+
+    def _take_up(self, path):
+        """The film's turn begins, unless it was deactivated since the list was read."""
+        with worklist.LOCK:
+            wl = self.load_list()
+            had = [i.get("remote_path") for i in worklist.lined_up(wl) if i.get("turn")]
+            if not worklist.take_up(wl, path):
+                return False
+            if had != [path]:
+                self.save_list(wl)
+            return True
+
+    def _settle(self):
+        """A film that is finished or has failed switches itself off."""
+        with worklist.LOCK:
+            wl = self.load_list()
+            if worklist.settle(wl, self.load_maps()):
+                self.save_list(wl)
+
+    def _still_active(self, path):
+        return any(i.get("remote_path") == path for i in worklist.lined_up(self.load_list()))
 
     def parked(self):
         """A copy of the parked films, {remote path: why}, for the state payload."""
@@ -885,13 +912,20 @@ class Supervisor(object):
 
     def unpark(self, paths, why="its file was renamed on the NAS and has been followed"):
         """Films whose file Magnet has just moved (renames.FOLLOWED): a download parked under the
-        old location is free to try the new one at the next tick, with a clean count. Also a film
-        Start was pressed on (server.start_film). Returns the ones that were parked."""
+        old location is free to try the new one at the next tick, with a clean count, and is active
+        again, as it was until it was set aside. Also a film that was activated in its pane
+        (server.start_film). Returns the ones that were parked."""
         freed = [p for p in paths if p in self._parked]
         for p in paths:
             self._parked.pop(p, None)
             self._dl_fails.pop(p, None)
             self._ul_fails.pop(p, None)
+        if freed:
+            with worklist.LOCK:
+                wl = self.load_list()
+                for p in freed:
+                    worklist.switch(wl, p, True)
+                self.save_list(wl)
         for p in freed:
             self._on_event("download_unparked", {"path": p, "why": why})
         return freed
@@ -914,8 +948,19 @@ class Supervisor(object):
                         % (what, "once" if n == 1 else "%d times" % n, why))
 
     def _set_aside(self, path, step, reason):
-        """Park the film until the next Activate, with the reason on its own step."""
+        """Park the film until it is activated again, with the reason on its own step. What it lacks is
+        noted on the film (worklist "lacks"): while that is so its pane has the reason in the button's
+        place (server._cannot_start), for pressing it would only end here once more."""
         self._parked[path] = reason
+        short = self._short.pop(path, None)
+        lacks = {"room": short} if short else {"file": True} if NOT_THERE in reason else None
+        with worklist.LOCK:
+            wl = self.load_list()
+            worklist.switch(wl, path, False)
+            for i in wl.get("items") or []:
+                if i.get("remote_path") == path and lacks:
+                    i["lacks"] = lacks
+            self.save_list(wl)
         self._dl_fails.pop(path, None)
         self._ul_fails.pop(path, None)
         progress.failed(step, "%s. Activate to try again." % reason)
@@ -951,6 +996,8 @@ class Supervisor(object):
             except Exception:  # noqa: BLE001 — the first reading stands
                 return why
             ok, why = diskroom.verdict(free, size, held)
+        if not ok:
+            self._short[path] = {"size": size, "held": held}
         return None if ok else why
 
     def _in_words(self, why):
@@ -1006,12 +1053,13 @@ class Supervisor(object):
         wl = self.load_list()
         return any(i.get("remote_path") == path for i in (wl.get("items") or []))
 
-    def _stopped_first(self, token):
+    def _stopped_first(self, token, path):
         """Deactivate pressed before this pass had a token to cancel (2026-12-28). `disarm` raises
         the stop flag and THEN reaches for the token; a pass that had not taken one yet ran to its
         end, hours, with the pipeline switched off. So the flag is read here, once the token
-        exists: whichever of the two came first, one of them sees the other."""
-        if self._stop.is_set():
+        exists: whichever of the two came first, one of them sees the other. The same for one film
+        deactivated while others go on: its own switch goes off, and then its token is reached for."""
+        if self._stop.is_set() or not self._still_active(path):
             token.set()
         return cancel.stopped(token)
 
@@ -1218,7 +1266,7 @@ class Supervisor(object):
         # failure saying "keep" for itself, and a scan that RAISED said nothing: 46 GB deleted.
         keep_source = True
         try:
-            if self._stopped_first(token) or not self._still_queued(path):
+            if self._stopped_first(token, path) or not self._still_queued(path):
                 return self._cancelled("pass1", path)
             local = None
             if self._download:
@@ -1282,8 +1330,10 @@ class Supervisor(object):
                 # ON THE ITEM, because there is no map to carry it. This branch used to write only a
                 # `note`, which state_of does not read — so the film still reported `unscanned`, which
                 # is in PASS1_READY, and it was re-downloaded and re-scanned on every tick while the
-                # rest of the queue never got a turn.
+                # rest of the queue never got a turn. A film that was scanned before HAS a map, and that is
+                # what is read: noted on the item alone, its failed scan began again without end (2026-12-30).
                 self._mark_item_failed(item, why)
+                self._fail(item, self.load_maps(), why)
                 return "pass1", "scan failed: %s" % why
             # The fingerprint is learned here, and it is what ties the film to its map from now on.
             with worklist.LOCK:
@@ -1364,7 +1414,7 @@ class Supervisor(object):
         mpath = segmap.map_path(self._maps_dir(), fp)
         keep_source, report, beside = True, None, None           # see Pass 1
         try:
-            if self._stopped_first(token) or not self._still_queued(path):
+            if self._stopped_first(token, path) or not self._still_queued(path):
                 return self._cancelled("pass2", path)
             local = None
             if self._download:
@@ -1594,7 +1644,7 @@ class Supervisor(object):
         with self._lock:
             wl = self.load_list()
             maps = self.load_maps()
-            kind, _item = worklist.next_work(self._workable(wl), maps)
+            kind, _item = worklist.next_work(self._workable(wl, maps), maps)
             if kind:
                 return False
             self._stop.set()

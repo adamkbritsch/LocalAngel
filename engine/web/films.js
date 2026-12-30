@@ -1,9 +1,10 @@
-// His films: the list, and a film's page, which is VidAngel's title page with Start in place of
-// Play: it starts the processing (decided 2026-12-27). The switches are the page's own until Start; the engine holds them from then on.
+// His films: the list, and a film's page, which is VidAngel's title page with Activate in place of
+// Play: it starts the processing (decided 2026-12-27; in every film's own pane since 2026-12-29). The switches are
+// the page's own until then; the engine holds them from there on.
 
 import { h, icon, pulse, spinner, bar, toggleMany, choice, button, note, picture, still } from "./dom.js";
-import { store, draw, films, auto, isCurrent, isArmed, phase, since, act, press, choices, forget, linkLine, onBack, settings } from "./store.js";
-import { filmKey, shortTitle, failure, made, madeAt, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SHOTS, shotsSay, WORDINGS, EVERY_LEVEL, starred, starredTag } from "./words.js";
+import { store, draw, films, auto, isCurrent, phase, since, act, press, choices, forget, linkLine, onBack, settings } from "./store.js";
+import { filmKey, shortTitle, failure, made, madeAt, sentence, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SHOTS, shotsSay, WORDINGS, EVERY_LEVEL, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
 import { go, link } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
@@ -14,19 +15,20 @@ const SHELVES = ["Language", "Sex & Nudity", "Violence", "Other"];
 
 const stepsOf = (f) => ((f.pipeline || {}).steps || []).filter((s) => s.pass > 0 && !s.moot);
 const begun = (f) => stepsOf(f).some((s) => s.status === "done" || s.status === "running");
-/// What the button of a film that waits for him says.
-const goes = (f) => (begun(f) ? "Continue" : "Start");
+const failedSay = (f) => { const e = (f.pipeline || {}).error; return failure((e && e.message) || f.note || f.state_detail).said; };
+const afterSay = (f) => (f.after ? `Starts after ${f.after}` : "Starts next");
 
 export function lineOf(f) {
-  const p = f.pipeline || {};
+  const p = f.pipeline || {}, mine = pages.get(filmKey(f));
   switch (phase(f)) {
+    case "stopping": return "Stopping";
     case "working": return p.summary || "Starting";
     case "waiting": return `Waiting ${duration(since(p.waiting.since))}: ${p.waiting.reason || ""}`;
-    case "failed": return failure((p.error && p.error.message) || f.note || f.state_detail).said;
+    case "failed": return f.cannot ? sentence(f.cannot) : failedSay(f);
     case "checking": return f.unreached ? "The filter list could not be reached; asking again" : "Looking this title up";
     case "unavailable": return f.refused ? "More than one episode in this file" : "There are no filters for this title";
-    case "ready": return f.plan ? `Stopped; press ${goes(f)} to carry on` : `Set the filters and press ${goes(f)}`;
-    case "queued": return "In line";
+    case "ready": return begun(f) ? "Stopped; it carries on from there" : `Not active. ${!pick.equal(mine && moved(mine) ? mine.picks : pick.fromPlan(f.plan), pick.fromPlan(null)) ? "Filters as you set them" : `Filters as ${f.tier || "PG"} sets them`}`;
+    case "queued": return afterSay(f);
     default: return madeAt(f.editions);
   }
 }
@@ -34,7 +36,9 @@ export function lineOf(f) {
 const runningStep = (f) => ((f.pipeline || {}).steps || []).find((s) => s.status === "running");
 const fraction = (s) => (s && s.total > 0 ? Math.min(1, Math.max(0, (s.done || 0) / s.total)) : null);
 
-export function filmList(selected) {
+/// `panes`: the list is the page, and each film in it has the button of its own page. Beside a film's page it
+/// is the way to the others.
+export function filmList(selected, panes) {
   prune();
   const all = films(), cap = store.state.max_queue || 5;
   return h("section", { class: "films", "aria-label": "Films" },
@@ -46,6 +50,7 @@ export function filmList(selected) {
         h("a", { href: link("film", { path: key }), "aria-current": key === selected ? "page" : null },
           h("span", { class: "sign" }, ph === "working" ? pulse() : icon(GLYPH[ph])),
           h("span", { class: "what" }, h("b", null, shortTitle(f)), h("span", null, lineOf(f)), cur && at != null && bar(at))),
+        panes && paneOf(f, ph),
         // Hidden while it is worked on: removing a film in the middle of a pass orphans the work.
         store.link === "up" && !cur && !["pass1_running", "pass2_running"].includes(f.state) &&
           h("button", { type: "button", class: "x", "aria-label": `Remove ${shortTitle(f)}`, onclick: () => openRemove(f) }, icon("close")));
@@ -55,9 +60,9 @@ export function filmList(selected) {
 export function filmsPage() {
   const why = linkLine();
   if (why && !films().length) return note(why, store.link === "looking");
-  if (films().length) return h("div", { class: "page narrow" }, filmList());
+  if (films().length) return h("div", { class: "page narrow" }, filmList(null, true));
   return h("div", { class: "empty" }, icon("films"), h("h1", null, "No films yet"),
-    h("p", null, "Choose a title in Browse, or add one from the NAS. It opens on its filters and a Start button."),
+    h("p", null, "Choose a title in Browse, or add one from the NAS. It opens on its filters and its Activate button."),
     h("div", { class: "row" }, button("Browse", () => go("browse"), { lit: true }), button("Add from the NAS", openAdd)));
 }
 
@@ -79,7 +84,10 @@ function prune() {
   for (const [key, p] of pages) if (!here.has(key)) { clearTimeout(p.timer); pages.delete(key); }
 }
 /// Switches moved and not started, on any film: a new version of the page waits for them.
-export const unsaved = () => [...pages.values()].some((p) => p.view && p.view.matched && !pick.equal(p.picks, p.saved));
+const moved = (p) => !!(p.view && p.view.matched && !pick.equal(p.picks, p.saved));
+export const unsaved = () => [...pages.values()].some(moved);
+/// What the engine has of a film that its page depends on: with another one the page asks again.
+const held = (f) => JSON.stringify([f.tier, f.decide, f.plan, isCurrent(f)]);
 
 async function load(p, f) {
   clearTimeout(p.timer);
@@ -97,11 +105,10 @@ async function load(p, f) {
   if (got) {
     // What he switched and did not start is kept when the page asks again, and at another level too: a
     // level moves only what he did not switch.
-    const moved = p.view && p.view.matched && got.matched && !pick.equal(p.picks, p.saved);
-    const had = p.view && p.picks;
+    const kept = got.matched && moved(p), had = p.view && p.picks;
     p.view = got;
     p.saved = pick.fromPlan(got.plan);
-    if (!moved) {
+    if (!kept) {
       p.picks = p.saved;
       // A kind he switched a single entry of opens by itself: a setting nobody can see is none.
       if (!had || !pick.equal(had, p.saved)) p.opened = new Set((got.groups || []).filter((g) => (g.tags || []).some((t) => p.picks.singles[t.id])).map((g) => g.key));
@@ -151,15 +158,15 @@ export function filmPage(key) {
   const p = pageOf(f);
   // The switches saved for it too: Start pressed on the phone changes what the computer's page shows.
   // And what is being made is made with what the engine has.
-  const id = JSON.stringify([f.tier, f.decide, f.plan, isCurrent(f)]);
+  const id = held(f);
   onScreen = key;
   if (p.asked !== id) { p.asked = id; load(p, f); }
   const r = reading(f, p), w = (r.v && r.v.work) || {};
   const year = w.year || (r.v && r.v.year), name = w.title || shortTitle(f);
   const facts = [year && (w.title || !name.includes(year)) ? year : null, w.rating, (w.runtime || f.duration_s) > 0 && runtime(w.runtime || f.duration_s), f.dv_profile && `Dolby Vision ${f.dv_profile}`];
-  const startable = store.link === "up" && ((r.ph === "ready" && r.v && !p.loading) || (r.ph === "queued" && r.dirty && r.editable) || (r.ph === "failed" && r.v && r.v.matched) || r.another);
-  return h("div", { key, class: "page" + (startable ? " startable" : "") },
-    hero({ poster: w.poster_url, backdrop: w.backdrop_url, name, facts, text: w.description, more: p.more, onMore: () => { p.more = !p.more; draw(); } }, action(f, p, r)),
+  const [now, thumb] = action(f, p, r);
+  return h("div", { key, class: "page" + (thumb ? " startable" : "") },
+    hero({ poster: w.poster_url, backdrop: w.backdrop_url, name, facts, text: w.description, more: p.more, onMore: () => { p.more = !p.more; draw(); } }, h("div", { class: "action" }, now, thumb, p.refused && h("p", { class: "bad", role: "alert" }, p.refused))),
     r.steps.length > 0 && (r.ph !== "ready" || r.begun) && !["checking", "unavailable"].includes(r.ph) && progress(f, p, r),
     r.v && r.v.matched && filters(f, p, r),
     log());
@@ -180,47 +187,36 @@ export function hero({ poster, backdrop, logo, name, facts, text, more, onMore, 
       extra, act));
 }
 
+/// [what is said, the bar with the button]. The bar stands under the thumb on a phone, whatever the film is
+/// doing; a film that cannot be started has the reason in its place.
 function action(f, p, r) {
-  const start = (name) => button(p.busy ? "Starting" : name, () => begin(f, p, r), { lit: true, glyph: "ready", busy: p.busy, cls: "start" });
+  const wait = (text) => h("p", { class: "wait" }, spinner(), text), up = store.link === "up";
   // Gone while no engine answers, like everything else that needs one; the switches stay as set.
-  const withLine = (name) => store.link === "up" && h("div", { class: "startbar" }, start(name), h("p", null, outcomeLine(p, r)));
-  const wait = (text) => h("p", { class: "wait" }, spinner(), text);
-  const out = [];
+  const foot = (says, first) => up && h("div", { class: "startbar" }, h("div", { class: "presses" }, first, power(f, p, r.ph)), says && h("p", null, says));
+  if (f.cannot && ["ready", "failed"].includes(r.ph)) return [[h("p", { class: "bad" }, sentence(f.cannot)), h("p", null, "The button is here again as soon as that has changed.")], null];
   switch (r.ph) {
     case "checking":
-      out.push(wait(f.unreached || (r.v && r.v.unreachable) ? "The filter list could not be reached. It is asked again by itself." : "Looking this title up."));
-      break;
+      return [wait(f.unreached || (r.v && r.v.unreachable) ? "The filter list could not be reached. It is asked again by itself." : "Looking this title up."), null];
     case "unavailable":
-      if (f.refused) { out.push(h("p", null, `${f.refused[0].toUpperCase()}${f.refused.slice(1)}.`)); break; }
-      out.push(h("p", null, "There are no filters for this title, so there is nothing to filter it with. Expurgate looks again every day."));
-      break;
+      return [h("p", null, f.refused ? sentence(f.refused) : "There are no filters for this title, so there is nothing to filter it with. Expurgate looks again every day."), null];
     case "ready":
-      if (p.loading) out.push(wait("Getting this film’s filters."));
-      else if (!r.v) out.push(wait("The engine could not be asked for this film’s filters. Asking again."));
-      else out.push(withLine(goes(f)));
-      break;
+      if (p.loading) return [wait("Getting this film’s filters."), null];
+      if (!r.v) return [wait("The engine could not be asked for this film’s filters. Asking again."), null];
+      return [r.begun && h("p", null, r.dirty ? "Stopped. The filters below have changed since." : "Stopped. It carries on from there."), foot(outcomeLine(p, r))];
     case "queued":
-      if (r.dirty && r.editable) out.push(withLine("Apply filters"), h("p", null, "In line. The filters below have changed since it was started."));
-      else out.push(h("p", null, "In line. It starts when the pipeline reaches it."));
-      break;
-    case "working": case "waiting":
-      out.push(nowDoing(f, r));
-      break;
-    case "failed": {
-      const e = (f.pipeline || {}).error;
-      out.push(h("p", { class: "bad" }, failure((e && e.message) || f.note || f.state_detail).said));
-      if (r.v && r.v.matched) out.push(withLine("Start again"));
-      else if (!r.v || r.v.unreachable) out.push(wait("Getting this film’s filters."));
-      break;
-    }
+      if (r.dirty && r.editable) return [h("p", null, `${afterSay(f)}. The filters below have changed since it was activated.`),
+        foot(outcomeLine(p, r), button("Apply filters", () => begin(f, p), { lit: true, glyph: "check", busy: p.busy, cls: "start" }))];
+      return [null, foot(`${afterSay(f)}.`)];
+    case "working": case "waiting": case "stopping":
+      return [nowDoing(f, r), foot(null)];
+    case "failed":
+      return [[h("p", { class: "bad" }, failedSay(f)), (!r.v || r.v.unreachable) && wait("Getting this film’s filters.")], r.v && r.v.matched && foot(outcomeLine(p, r))];
     default: {
       const m = made(f.state_detail);
-      out.push(h("p", { class: "good" }, icon("done"), m.said), m.file && h("p", { class: "file" }, starredTag(m.file)));
-      if (r.another) out.push(withLine("Start another edition"), !r.dirty && h("p", null, "What this level filters has changed since the edition was made. Start another edition to use it."));
+      return [[h("p", { class: "good" }, icon("done"), m.said), m.file && h("p", { class: "file" }, starredTag(m.file)),
+        r.another && h("p", null, (r.dirty ? "" : "What this level filters has changed since the edition was made. ") + "Activate makes another edition.")], r.another && foot(outcomeLine(p, r))];
     }
   }
-  if (p.refused) out.push(h("p", { class: "bad", role: "alert" }, p.refused));
-  return h("div", { class: "action" }, out);
 }
 
 function nowDoing(f, r) {
@@ -245,18 +241,41 @@ function outcomeLine(p, r) {
   return said[0].toUpperCase() + said.slice(1) + "." + (o.black || o.seen ? (o.words || o.sounds ? "" : " No word is muted.") : " The picture is untouched.");
 }
 
-async function begin(f, p, r) {
+/// One film's own button, the same in the list and on its page: Activate starts it with the switches as they
+/// stand there, or puts it in line behind the film that is being made; Deactivate stops this film alone.
+function power(f, p, ph, small) {
+  const on = ["queued", "working", "waiting"].includes(ph), busy = p.busy || (ph === "stopping" && "Stopping"), name = busy || (on ? "Deactivate" : "Activate");
+  return button(name, () => (busy ? null : on ? halt(f, p) : begin(f, p)), { lit: !on && ph !== "stopping", glyph: "power", busy, cls: small ? "" : "start", label: small ? `${name} ${shortTitle(f)}` : null });
+}
+
+/// The same in the list, where the film's line above it says the rest. A film that cannot be started has its reason there and no button.
+function paneOf(f, ph) {
+  const p = pageOf(f), can = !["checking", "unavailable"].includes(ph) && !(f.cannot && ["ready", "failed"].includes(ph)) && (ph !== "done" || moved(p));
+  return store.link === "up" && f.remote_path && (can || p.refused) && h("div", { class: "act" }, can && power(f, p, ph, true), p.refused && h("p", { class: "bad", role: "alert" }, p.refused));
+}
+
+async function halt(f, p) {
+  p.busy = "Stopping"; p.refused = null; draw();
+  const why = await act("/api/stop", { remote_path: f.remote_path });
+  p.busy = null;
+  p.refused = why && `It was not deactivated: ${why.replace(/\.$/, "")}.`;
+  draw();
+}
+
+async function begin(f, p) {
   if (p.busy || !f.remote_path) return;
+  // Pressed in the list before the film's page was opened, or after the engine's switches changed: those are the ones.
+  const open = p.view && p.view.matched && (p.asked === held(f) || moved(p)), groups = open ? p.view.groups : [];
   // Only what he switched: the rest is the level's, decided for each entry where the film is scanned.
   // A level pressed a moment ago goes with it, though the page does not show its switches yet.
-  const sent = p.going ? there(p, r.groups) : p.picks, tier = waits(f) && (p.going || p.again);
-  const body = { remote_path: f.remote_path, plan: { groups: sent.kinds, tags: sent.singles, set: sent.set, rule: r.v.rule } };
+  const sent = !open ? pick.fromPlan(f.plan) : p.going ? there(p, groups) : p.picks, tier = open && waits(f) && (p.going || p.again);
+  const body = { remote_path: f.remote_path, plan: { groups: sent.kinds, tags: sent.singles, set: sent.set, rule: open ? p.view.rule : (f.plan || {}).rule } };
   if (tier) body.tier = tier;
-  p.busy = true; p.refused = null; draw();
-  if (await p.posting) { p.busy = false; draw(); return; }
+  p.busy = "Activating"; p.refused = null; draw();
+  if (await p.posting) { p.busy = null; draw(); return; }
   const why = await act("/api/start", body);
-  p.busy = false;
-  p.refused = why && `It was not started: ${why.replace(/\.$/, "")}.`;
+  p.busy = null;
+  p.refused = why && `It was not activated: ${why.replace(/\.$/, "")}.`;
   if (!why) { p.saved = sent; p.again = null; p.unfolded = null; forget(); }
   draw();
 }
@@ -418,7 +437,7 @@ function progress(f, p, r) {
   const reading = e && (failure(e.message).detail || (r.cur ? e.message : null));
   const of = e && r.steps.find((s) => s.key === e.step);
   return h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", null, "Progress"), r.cur && h("span", null, r.ph === "waiting" ? "waiting" : "working"),
+    h("div", { class: "card-head" }, h("h2", null, "Progress"), r.cur && h("span", null, r.ph),
       button(folded ? "Show steps" : "Hide steps", () => { p.steps = folded; draw(); }, { cls: "quiet", glyph: folded ? "down" : "up" })),
     reading && h("p", { class: "reading" }, icon("fault"), h("span", null, `${of ? of.title : "Checks"}: ${reading}`)),
     folded ? h("div", { class: "parts" }, parts.map((g) => {

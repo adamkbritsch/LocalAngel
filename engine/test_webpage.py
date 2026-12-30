@@ -146,13 +146,14 @@ class LevelTests(unittest.TestCase):
 @unittest.skipUnless(NODE, "no node on this machine")
 class WordsTests(unittest.TestCase):
     def test_what_a_film_is_doing(self):
-        got = run("""const f = (x, cur, armed) => words.phaseOf(x, cur, armed); out.p = [
-          f({state: "failed"}, false, true), f({state: "pass1_running", pipeline: {}}, true, true),
-          f({state: "pass1_running", pipeline: {waiting: {}}}, true, true), f({state: "pass1_queued", pipeline: {error: {}}}, false, true),
-          f({state: "done"}, false, false), f({state: "unscanned", decide: "checking"}, false, true),
-          f({state: "unscanned", decide: "none"}, false, true), f({state: "unscanned", decide: "needed"}, false, true),
-          f({state: "pass1_queued", plan: {}}, false, true), f({state: "pass1_queued", plan: {}}, false, false)];""")
-        self.assertEqual(got["p"], ["failed", "working", "waiting", "failed", "done", "checking", "unavailable", "ready", "queued", "ready"])
+        got = run("""const f = (x, cur, active) => words.phaseOf({ active, ...x }, cur); out.p = [
+          f({state: "failed"}, false, false), f({state: "pass1_running", pipeline: {}}, true, true),
+          f({state: "pass1_running", pipeline: {waiting: {}}}, true, true), f({state: "pass1_queued", pipeline: {error: {}}}, false, false),
+          f({state: "done"}, false, false), f({state: "unscanned", decide: "checking"}, false, false),
+          f({state: "unscanned", decide: "none"}, false, false), f({state: "unscanned", decide: "needed"}, false, false),
+          f({state: "pass1_queued", plan: {}}, false, true), f({state: "pass1_queued", plan: {}}, false, false),
+          f({state: "pass2_running", plan: {}, pipeline: {}}, true, false)];""")
+        self.assertEqual(got["p"], ["failed", "working", "waiting", "failed", "done", "checking", "unavailable", "ready", "queued", "ready", "stopping"])
 
     def test_a_refused_edition_says_what_matters_first(self):
         got = run("""out.a = words.failure("output rejected: frame 7 is not black. Activate to try again."); out.b = words.failure("the NAS is full");

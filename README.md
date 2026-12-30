@@ -1,7 +1,7 @@
 # Expurgate
 
 Makes a family version of a film you own. You pick G, PG or PG-13, flip any filter you like, and press
-Start. What comes out is a new file beside the original in Plex, with the same length and the same
+Activate. What comes out is a new file beside the original in Plex, with the same length and the same
 picture quality. The original is never touched, and nothing is cut.
 
 It is a web page served by its own engine, made for a phone as much as for a computer.

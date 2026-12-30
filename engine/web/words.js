@@ -69,22 +69,23 @@ export function shortTitle(f) {
   return t.replace(/ *\{edition-([^}]*)\}/, ", $1");
 }
 
-/// checking: VidAngel is being asked. unavailable: it has no filters for the title. ready: Start is
-/// the next thing. queued: started, in line. The rest say themselves.
-export function phaseOf(f, current, armed) {
+/// checking: VidAngel is being asked. unavailable: it has no filters for the title. ready: Activate is
+/// the next thing. queued: activated, and its turn is to come. stopping: deactivated, and its work is on its
+/// way out. The rest say themselves.
+export function phaseOf(f, current) {
   const p = f.pipeline;
   if (f.state === "failed" || (p && p.error && !current)) return "failed";
-  if (current) return p && p.waiting ? "waiting" : "working";
+  if (current) return !f.active ? "stopping" : p && p.waiting ? "waiting" : "working";
   if (f.state === "done") return "done";
   if (!f.plan) {
     if (f.decide === "checking") return "checking";
     if (f.unavailable === true || f.decide === "none") return "unavailable";
     return "ready";
   }
-  return armed ? "queued" : "ready";
+  return f.active ? "queued" : "ready";
 }
 
-export const GLYPH = { waiting: "wait", failed: "fault", checking: "search", unavailable: "none", ready: "ready", queued: "line", done: "done" };
+export const GLYPH = { waiting: "wait", stopping: "wait", failed: "fault", checking: "search", unavailable: "none", ready: "ready", queued: "line", done: "done" };
 
 /// {said, detail}: what went wrong in plain words, and the engine's own reading under it. A refused
 /// edition's reading is four lines of numbers; the one thing that matters comes first.

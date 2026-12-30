@@ -47,7 +47,7 @@ function settingsPanel() {
       choice("NAS network", [["ethernet", "Ethernet first"], ["wifi", "Wi-Fi first"], ["ethernet_only", "Ethernet only"]], link, (v) => save({ nas_network: v }))),
     // Only where there is a Visionary: a switch for a sibling that is not on that machine is inert.
     visionaryHere() && flip("yield_to_visionary", "Pause Visionary while working", yields, yields
-      ? "While a film is scanned or rendered, Visionary stands its upscaling down so the two never fight over the machine. It picks up again when the pass ends or you deactivate."
+      ? "While a film is scanned or rendered, Visionary stands its upscaling down so the two never fight over the machine. It picks up again when the pass ends or you deactivate the film."
       : "Off: Visionary keeps upscaling while Expurgate works. Both share the machine, and each runs slower.",
       isRunning() && auto().current && (visionaryPaused() ? "Now: Visionary is paused for this pass." : "Now: Visionary is not paused.")),
     flip("ai_summaries", "AI summaries", sums, sums
@@ -86,7 +86,7 @@ function advanced(s) {
   const set = async (n) => { local.tries = n; draw(); await save({ download_attempts: n }); if (local.tries === n) { local.tries = null; draw(); } };
   return h("div", { class: "group" }, fold("Advanced settings", local.advanced, null, () => { local.advanced = !local.advanced; draw(); }),
     local.advanced && h("div", { class: "inside" },
-      row("Download tries", `A film whose download fails ${tries === 1 ? "once" : `${tries} times in a row`} is set aside and the run moves on to the next. Start again on its page tries it again.`,
+      row("Download tries", `A film whose download fails ${tries === 1 ? "once" : `${tries} times in a row`} is set aside and the run moves on to the next. Activate on its page tries it again.`,
         h("div", { class: "number" }, h("button", { type: "button", class: "x" + (tries > 1 ? "" : " gone"), "aria-label": "Fewer tries", disabled: tries <= 1, onclick: () => set(tries - 1) }, icon("minus")), h("b", null, tries),
           h("button", { type: "button", class: "x" + (tries < 20 ? "" : " gone"), "aria-label": "More tries", disabled: tries >= 20, onclick: () => set(tries + 1) }, icon("plus")))),
       issues.length > 0 && h("div", null, h("h4", null, "Recent issues"), h("ol", { class: "log bad" }, issues.map((e) => h("li", null, h("time", null, timeOfDay(e.at)), h("span", null, e.text || e.kind)))))));

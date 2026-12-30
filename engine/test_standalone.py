@@ -105,6 +105,7 @@ class PipelineWithoutVisionaryTests(unittest.TestCase):
 
         wl = worklist.new_list()
         worklist.add(wl, "/Media/a.mkv", "PG")
+        worklist.switch(wl, "/Media/a.mkv", True)
         worklist.save(wl, worklist.list_path(self.tmp), "t")
         sup = runners.Supervisor(state_dir=self.tmp, scratch=os.path.join(self.tmp, "scratch"),
                                  download=None, scan=scan, render=None,

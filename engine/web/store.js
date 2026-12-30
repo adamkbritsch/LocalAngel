@@ -22,8 +22,6 @@ export const auto = () => store.state.automation || {};
 export const films = () => store.state.queue || [];
 export const settings = () => store.state.settings || {};
 export const isRunning = () => auto().running === true;
-/// Activated: running and not asked to stop. After Deactivate the runner can still be finishing.
-export const isArmed = () => auto().enabled ?? isRunning();
 export const now = () => Date.now() / 1000 + store.skew;
 export const since = (epoch) => (epoch ? Math.max(0, now() - epoch) : 0);
 
@@ -32,7 +30,7 @@ export function isCurrent(f) {
   if (!isRunning() || !c || c.length < 2) return false;
   return f.remote_path ? f.remote_path === c[1] : f.source_name === c[1].split("/").pop();
 }
-export const phase = (f) => phaseOf(f, isCurrent(f), isArmed());
+export const phase = (f) => phaseOf(f, isCurrent(f));
 export const visionaryHere = () => !!(store.state.visionary || {}).present;
 export const visionaryPaused = () => isRunning() && !!auto().current && !!(auto().lease || {}).held;
 /// A protection switched off: the settings button comes forward, so it is never forgotten.
@@ -144,7 +142,6 @@ export async function press(what, path, body) {
 }
 
 export const save = (body) => press("Not saved", "/api/settings", body);
-export const activate = (on) => press(on ? "Not activated" : "Not deactivated", "/api/automation", { enabled: on });
 
 export async function addFilm(path, tier) {
   const why = await act("/api/queue", { action: "add", remote_path: path, tier });
