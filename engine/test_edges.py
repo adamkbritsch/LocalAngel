@@ -228,26 +228,25 @@ class BeyondTests(unittest.TestCase):
         self.assertEqual(len([a for a in self.asked if a[1] != edges.BLOOD]), 24)
         self.assertEqual([(r["edge"], r["still"]) for r in self.said["rows"]], [("start", True), ("end", True)])
 
-    def test_never_past_a_cut(self):
-        self.assertEqual(self.look(scene("a", 2450, 4738), there=range(0, 7200)), [(2400, 4800)])
-        self.assertTrue(all(2400 <= f < 4800 for f in self.frames()), self.frames())
+    def test_to_the_cut_and_no_further_where_it_is_not_behind_it(self):
+        self.assertEqual(self.look(scene("a", 2450, 4738), there=range(2400, 4800)), [(2400, 4800)])
+        self.assertTrue({2387, 2399, 4800, 4812} <= set(self.frames()), "and behind each cut it was looked for")
         self.assertEqual([r["still"] for r in self.said["rows"]], [False, False], "the shot is over: nothing is left of it")
 
     def test_an_end_that_reaches_the_cut_shows_no_picture_of_the_old_shot(self):
         scores = [[2400, 0.9], [2401, 9.1], [4800, 0.9], [4802, 9.1]]
-        self.assertEqual(self.look(scene("a", 2450, 4750), there=range(0, 7200), scores=scores), [(2400, 4802)])
+        self.assertEqual(self.look(scene("a", 2450, 4750), there=range(2400, 4800), scores=scores), [(2400, 4802)])
         self.assertEqual([r["now"] for r in self.said["rows"]], [2400, 4802])
         self.assertEqual(self.look(scene("a", 2600, 4600), there=range(4600, 4610), scores=scores), [(2600, 4612)])
 
-    def test_an_edge_on_a_cut_is_not_looked_beyond(self):
-        self.assertEqual(self.look(scene("a", 2400, 4800), there=range(0, 7200)), [(2400, 4800)])
-        self.assertEqual(self.asked, [])
+    def test_the_film_begins_and_ends_somewhere(self):
         self.assertEqual(self.look(scene("a", 0, 7200), there=range(0, 7200)), [(0, 7200)])
-
-    def test_nor_is_one_with_a_scrap_of_the_shot_left(self):
-        """All of that is black without a question (scraps)."""
-        self.look(scene("a", 2435, 4765), there=range(0, 7200))
         self.assertEqual(self.asked, [])
+
+    def test_nobody_asks_about_the_scrap_of_a_shot(self):
+        """All of that is black without a question (scraps)."""
+        self.look(scene("a", 2435, 4765), there=range(2400, 4800))
+        self.assertEqual(self.frames(), [2387, 2399, 4800, 4812])
         self.look(scene("a", 2436, 4764))
         self.assertEqual(self.frames(), [2423, 2435, 4764, 4776])
 
@@ -258,7 +257,7 @@ class BeyondTests(unittest.TestCase):
         edges.scraps(self.moments, self.SHOTS, RATE)
         self.assertEqual(self.moments[0]["end_frame"], 4800)
         self.assertEqual(self.moments[0]["vidangel"]["marked"], [2600, 4700])
-        self.look(scene("a", 1000, 4655), there=range(4655, 7200))
+        self.look(scene("a", 1000, 4655), there=range(4655, 4800))
         self.assertEqual([r["still"] for r in self.said["rows"]], [False], "a second is left of the shot, and scraps takes it")
         self.look(scene("a", 1000, 4600), there=range(4600, 7200))
         self.assertEqual([r["still"] for r in self.said["rows"]], [True])
@@ -387,16 +386,16 @@ class BloodGoesOnTests(unittest.TestCase):
         self.look(scene("a", 1000, 1200), there=range(1200, 1330), blood=range(0, 7200))
         self.assertEqual(self.of_blood(), [])
 
-    def test_never_past_a_cut(self):
+    def test_to_the_cut_where_it_is_not_behind_it(self):
         shots = [[0, 1416], [1416, 7200]]                        # nine seconds after the mark
-        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(0, 7200), shots=shots), [(1000, 1416)])
-        self.assertEqual(self.of_blood(), [f for f in self.END if f < 1416])
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(0, 1416), shots=shots), [(1000, 1416)])
+        self.assertEqual(self.of_blood(), self.END)
         shots = [[0, 784], [784, 7200]]                          # and before it
-        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(0, 1000), blood=range(0, 7200), shots=shots), [(784, 1200)])
-        self.assertEqual(self.of_blood(), sorted(f for f in self.START if f >= 784))
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(0, 1000), blood=range(784, 7200), shots=shots), [(784, 1200)])
+        self.assertEqual(self.of_blood(), sorted(self.START))
 
     def test_an_end_that_reaches_the_cut_shows_no_picture_of_the_old_shot(self):
-        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(0, 7200), shots=[[0, 1416], [1416, 7200]],
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(0, 1416), shots=[[0, 1416], [1416, 7200]],
                                    scores=[[1416, 0.9], [1418, 9.1]]), [(1000, 1418)])
 
     def test_only_beside_a_scene_marked_for_somebody_hurt(self):
@@ -454,6 +453,111 @@ class BloodGoesOnTests(unittest.TestCase):
     def test_the_scan_says_how_many_went_on(self):
         self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(1200, 1392))
         self.assertIn("1 of them on for blood", edges.line([], [], RATE, self.said))
+
+
+class BehindTheCutTests(unittest.TestCase):
+    """The look goes on behind one cut: the shot that would be the first one seen beside the black screen is asked too, about what
+    the level hides of it. (The Blacklist, 2026-12-30: a man's bloody face for seven seconds at G, between two black screens.)"""
+    SHOTS = BeyondTests.SHOTS
+
+    def look(self, *moments, **kw):
+        """`there`: the frames that get a yes, whatever is asked. `never`, `tier`, `shots`, `scores`: as beyond has them."""
+        self.moments, self.asked = list(moments), []
+
+        def ask(asks):
+            self.asked += asks
+            return dict((a, "Yes." if a[0] in kw.get("there", ()) else "No.") for a in asks), ""
+        self.said = edges.beyond(self.moments, kw.get("shots", self.SHOTS), RATE, ask, kw.get("scores"), kw.get("never", ()), kw.get("tier", "G"))
+        return [(m["start_frame"], m["end_frame"]) for m in self.moments]
+
+    def frames(self):
+        return sorted(set(f for f, _q in self.asked))
+
+    def test_nothing_is_there(self):
+        self.assertEqual(self.look(scene("a", 2400, 4800)), [(2400, 4800)])
+        self.assertEqual(self.frames(), [2387, 2399, 4800, 4812])
+        self.assertNotIn("marked", self.moments[0]["vidangel"])
+
+    def test_the_black_goes_on_in_that_shot(self):
+        self.assertEqual(self.look(scene("a", 2400, 4800), there=range(4800, 4850)), [(2400, 4860)])
+        self.assertEqual(self.look(scene("a", 2400, 4800), there=range(2360, 2400)), [(2352, 4800)])
+        self.assertEqual(self.moments[0]["vidangel"]["marked"], [2400, 4800])
+        self.assertEqual([(r["edge"], r["behind"]) for r in self.said["rows"]], [("start", True)])
+        self.look(scene("a", 2600, 4600), there=range(4600, 4640))
+        self.assertEqual([r["behind"] for r in self.said["rows"]], [False])
+
+    def test_one_cut_and_no_further(self):
+        shots = [[0, 1000], [1000, 1040], [1040, 1100], [1100, 1160], [1160, 1220], [1220, 4800]]
+        self.assertEqual(self.look(scene("a", 1100, 1160), there=range(0, 4800), shots=shots), [(1040, 1220)])
+        self.assertTrue(all(1040 <= f < 1220 for f in self.frames()), self.frames())
+
+    def test_behind_what_scraps_takes(self):
+        """The scrap of the shot, and a whole one under half a second behind it, are black anyway: asked is the first that is seen."""
+        shots = [[0, 1000], [1000, 1220], [1220, 1230], [1230, 4800]]
+        self.look(scene("a", 1010, 1200), shots=shots)
+        self.assertEqual(self.frames(), [987, 999, 1230, 1242])
+        self.assertEqual(self.look(scene("a", 1010, 1200), there=(1230,), shots=shots), [(1010, 1242)])
+        self.look(scene("a", 1000, 1220), shots=[[0, 1220], [1220, 4800]], scores=[[1220, 0.9], [1222, 9.1]])
+        self.assertEqual([f for f in self.frames() if f >= 1220], [1222, 1234], "the new shot's first whole picture")
+
+    def test_from_inside_a_shot_over_its_cut(self):
+        """Two seconds of its shot are left, and it is there to the cut and behind it."""
+        self.assertEqual(self.look(scene("a", 1000, 4752), there=range(4752, 4830)), [(1000, 4836)])
+        self.assertEqual(self.look(scene("a", 1000, 4752), there=range(4800, 4830)), [(1000, 4752)], "it was over before the cut")
+
+    def test_six_seconds_from_the_edge_and_twelve_for_blood(self):
+        self.assertEqual(self.look(sex("a", 2400, 4800), there=range(0, 7200)), [(2256, 4944)])
+        self.assertEqual(self.look(scene("a", 2400, 4800), there=range(0, 7200)), [(2112, 5088)])
+        self.assertEqual(self.look(sex("a", 1000, 4752), there=range(4752, 7200)), [(1000, 4896)])
+
+    def test_what_is_asked_goes_by_the_level(self):
+        def asks(tier, category="violence", label="Graphic Violence"):
+            self.look(scene("a", 2400, 4800, category=category, label=label), tier=tier)
+            (q,) = set(q for _f, q in self.asked) or ("",)
+            return q.lower()
+        for tier in ("G", "PG", "PG-13", None):
+            q = asks(tier)
+            self.assertTrue("blood" in q and "wound" in q and "dead" in q, q)
+            self.assertEqual("a lot of blood" in q, tier in ("PG", "PG-13"), (tier, q))
+            for word in ("weapon", "being hit", "held down"):
+                self.assertNotIn(word, q, "what goes on there the list has marked itself")
+            self.assertIn("naked", asks(tier, "nudity", "Sex"))
+            self.assertIn("needle", asks(tier, "violence", "Drugs & Alcohol"))
+            both = asks(tier, "nudity", "Sexual assault")
+            self.assertTrue("naked" in both and "wound" in both and "held down" not in both, both)
+            for category, label in (("nudity", "Kissing"), ("nudity", "Crude gesture"), ("seen", "Written word")):
+                self.assertEqual(asks(tier, category, label), "", label)
+
+    def test_in_the_same_shot_everything_is_asked_at_every_level(self):
+        for tier in ("G", "PG", "PG-13"):
+            self.look(scene("a", 1000, 1200), tier=tier)
+            self.assertEqual(set(q for _f, q in self.asked), {edges.looked_for(scene("a", 1000, 1200))})
+
+    def test_a_shot_nobody_may_look_at_stays_as_it_is(self):
+        self.assertEqual(self.look(scene("a", 2400, 4800), there=range(0, 7200), never=[(4850, 5000)]), [(2112, 4800)])
+        self.assertTrue(all(f < 2400 for f in self.frames()), self.frames())
+        self.assertEqual(self.look(sex("a", 2400, 4800), never=[(2256, 4944)]), [(2400, 4800)])
+        self.assertEqual(self.asked, [])
+
+    def test_the_blacklist(self):
+        """0:28:58 to 0:29:16, the real frames. The mark ends a scrap before a cut; the man's face is in the shot behind it, and with that
+        shot the hole to the next black screen is under a slot."""
+        rate = "24000/1001"
+        shots = [[41773, 41804], [41804, 41814], [41814, 41886], [41886, 41918], [41918, 41982], [41982, 42010], [42010, 42038], [42038, 42086],
+                 [42086, 42131], [42131, 42171], [42171, 42764], [42764, 43000]]
+        leg, face = scene("a", 41780, 41900), scene("b", 42108, 42764)
+
+        def ask(asks):
+            return dict((a, "Yes." if 41918 <= a[0] < 41982 else "No.") for a in asks), ""
+        edges.beyond([leg, face], shots, rate, ask, tier="G")
+        edges.scraps([leg, face], shots, rate)
+        self.assertEqual(leg["end_frame"], 42010, "the shot of his face, and the next one, a scrap")
+        self.assertEqual(face["start_frame"], 42086)
+        self.assertEqual([(c["start_frame"], c["end_frame"]) for c in edges.joined([leg, face], rate)], [(42010, 42086)])
+
+    def test_the_scan_says_how_many(self):
+        self.look(scene("a", 2400, 4800), there=range(4800, 4850))
+        self.assertIn("1 of them behind a cut", edges.line([], [], RATE, self.said))
 
 
 class NobodyLooksTests(unittest.TestCase):
