@@ -218,8 +218,7 @@ class RetryTests(unittest.TestCase):
 
 
 class DecideFirstTests(unittest.TestCase):
-    """User-dictated 2026-12-27: "the deciding happens before everything, then all the processing
-    happens until it spits out the final file." A film with a VidAngel list waits for its choices
+    """User-dictated 2026-12-27: the choosing comes before any work. A film with a VidAngel list waits for its choices
     BEFORE it is downloaded; once it has them it goes straight through, scan then render."""
 
     def _item(self, wl, path):

@@ -12,11 +12,10 @@ medical or an unnamed scene), every one with a switch, down to single entries. A
 switches and runs the film straight through to its edition.
 
 What a filter does is fixed, not a preference: a word is silenced where it is said, on every
-speaker (user-dictated 2026-12-27: "I can still hear the swear word ... All audio tracks should
-mute when something bad is said"; muting the centre channel alone left it audible in the
-others); a scene is a whole black screen for its length. Whether its sound goes too is
-decided by what the scene IS first (user-dictated 2026-12-27: "sex scenes should have sound muted, and graphic violence
-that's pg-13 level violence and below should not be muted"; `engine/dialogue.py`): a sex scene
+speaker (user-dictated 2026-12-27: on all tracks;
+muting the centre channel alone left it audible in the others); a scene is a whole black screen for its
+length. Whether its sound goes too is
+decided by what the scene IS first (user-dictated 2026-12-27; `engine/dialogue.py`): a sex scene
 is always muted, and since 2026-12-28 is given its own background back without the people in it
 ("What a muted scene leaves behind", below); violence at PG-13 level or below (the film is rated PG-13 or lower, or
 VidAngel files it as Non-graphic Violence) is never muted; anything else keeps its
@@ -35,8 +34,7 @@ too), and the type does not always follow the heading (`vidangel.picture`). A ta
 that is sound only is a full mute with the picture left alone (`vidalign.sound_seeds`), and
 is its own switch under its heading. Reading a tag off its heading alone was the bug.
 
-**A swear word never blacks the picture** (user-dictated 2026-12-28: "the picture should never
-black out when the only trigger is a swear word"). VidAngel types some tags under its WORD
+**A swear word never blacks the picture** (user-dictated 2026-12-28). VidAngel types some tags under its WORD
 headings "audiovisual": a line it removes with its shot, a word on a wall (13 on Pulp Fiction,
 1 on Drive at 31:18). For one day (2026-12-27) such a tag was a black screen with the sound
 off for its whole stretch: on Drive, fourteen seconds of two men talking in a garage, for one
@@ -101,8 +99,8 @@ goes.
 
 ## The three levels, and everything VidAngel marks has a switch (engine/plan.py)
 
-A film is made "starting from" G, PG or PG-13 (user, 2026-12-28: "keep censorship levels on g,
-pg, and pg-13 levels"). The level is only where the switches START; the page shows every one.
+A film is made "starting from" G, PG or PG-13 (the user's three levels, 2026-12-28). The level is only where
+the switches START; the page shows every one.
 
 - **Words:** `lexicon.TIERS`, a severity floor per kind of word. G mutes every listed word;
   PG keeps hell, ass, piss and crap; PG-13 also keeps shit and bitch.
@@ -723,7 +721,7 @@ A row of the list says how the film stands and opens its page.
 
 ## Stopping is not failing: Deactivate, a restart, an AI session
 
-User, 2026-12-28: "it should continue where it left off when re-activated, not at the beginning of the step".
+User, 2026-12-28: switched on again, it goes on where it left off, not at the beginning of the step.
 - **A film that is re-encoded is made in pieces of a minute like any other**, joined at shot cuts. It was
   one piece, and a Deactivate lost the whole encode.
 - **What a render has finished has a note beside it naming what it was made from** (`pass2.made`,
@@ -760,8 +758,8 @@ User, 2026-12-28: "it should continue where it left off when re-activated, not a
   no AI session holds it, is ended, and its step says so. Its time limit alone never fired: nobody looks at
   the clock while a pipe is silent.
 
-**Nothing about one machine is a setting (user, 2026-12-27: "the backend of expurgate isn't
-even this mac").** The engine is as often the Ally as this Mac. Visionary's "Required adapter"
+**Nothing about one machine is a setting (user, 2026-12-27).** The engine is as often the Ally as this Mac.
+Visionary's "Required adapter"
 (140 W) and "Keep free" (a GB floor) were ported for a day and removed: both are one MacBook's
 numbers, and on the Ally a charger's watts cannot be read at all. Of Visionary's Advanced
 settings only "Download tries" means the same everywhere. The removed work, a pause on battery
@@ -770,8 +768,7 @@ included, is parked on the branch `parked/settings-with-power-pause`.
 ## The edition's name (render.edition_name)
 
 **One `{edition-...}` tag per file, and it reads `Filtered <tier>`, then the custom filters, then
-the film's own edition in brackets** (user-dictated 2026-12-27: "{edition-Filtered PG} ... start
-with this and add the custom filters"): `Drive (2011) {edition-Filtered PG, also h--l, keeps
+the film's own edition in brackets** (user-dictated 2026-12-27): `Drive (2011) {edition-Filtered PG, also h--l, keeps
 Kissing (Theatrical)} [2160p ...].mkv`. The tag sits where the film's own tag was, or at the
 end when it had none.
 
@@ -898,11 +895,9 @@ edition each counted from another moment.
 ## What is going on behind a black screen: AI summaries (engine/describe.py)
 
 A black screen's first line is its reason (user-dictated 2026-09-23). Under it, one sentence
-says what is happening, and changes through a long scene (user, 2026-12-27: "add a recognition
-ai that puts text on the black frames explaining what's going on"). **The lines follow one
-another and none is up for more than five seconds** (user-dictated 2026-12-27: "it should be
-sequential, a description shouldn't last more than 5 seconds"; "there can be sequentially more
-than one description"). A black stretch is cut at shot changes into spans of 3 to 5 s
+says what is happening, and changes through a long scene (user, 2026-12-27). **The lines follow one
+another and none is up for more than five seconds** (user-dictated 2026-12-27: one after
+the other, as many as the stretch needs). A black stretch is cut at shot changes into spans of 3 to 5 s
 (`describe.pieces`); the first begins once the reason above it has been read (2.5 to 4.5 s
 in), and a stretch with under 2.5 s left after that carries the reason alone. Four frames a
 span come from the scan's `proxy.mp4`; the worker (`worker/lib/run_describe.py`) asks the
@@ -1034,15 +1029,13 @@ dropped sentence leaves the reason alone and a line in the report.
   head" read "threatens another man's head". Both are "threatens another man" now; a hammer
   put in a toolbox is left alone.
 
-- **The summary serves the censorship, never the other way** (user-dictated 2026-12-27: "make
-  sure the summary doesn't detract from the main goal of 'censorship'"; "while censored things
-  shouldn't be gratified or 'smut described' in the explanations, the explanations should still
-  convey what happened literally or for the plot"). It states the fact the way a parents' guide
+- **The summary serves the censorship, never the other way** (user-dictated 2026-12-27:
+  nothing is dwelt on for its own sake, and what happened is still told, as it was or for the plot). It
+  states the fact the way a parents' guide
   does ("A man is shot in a car") and is dropped if it describes a body, dwells on an injury,
   prints a filtered word, or puts a child in a sentence with a body word.
 - **Any time there is violence the line says what the violence is, and it is toned down with
-  the tier** (user-dictated 2026-12-27: "any time there is violence the description should
-  explain what it is, and then that can be toned down the lower the rating is selected").
+  the tier** (user-dictated 2026-12-27).
   A violent span is asked who does what to whom in ITS OWN few seconds, and how someone is
   hurt if someone is. The ladder (`describe.grade`, `plainer`, `soften`): PG-13 "A man is
   shot in the head and killed."; PG "A man is shot and killed." (not where, not how badly, no
@@ -1167,9 +1160,8 @@ dropped sentence leaves the reason alone and a line in the report.
   was on a PG-13 black screen that day), and no kept line speaks of "these frames".
 - **Word a scene at all three tiers before trusting a wording change**: every fault above was
   found by reading one scene's lines side by side, not by a suite.
-- **At G it is softened, and may say less than the truth** (user-dictated the same day: "if the
-  setting is set to 'g' then don't say they had sex, say they kissed, lying is okay or revising
-  the statement if the plot is still maintained"). `describe.soften` rewrites the plain
+- **At G it is softened, and may say less than the truth** (user-dictated the same day: sex is
+  told as a kiss, and a changed statement is fine while the plot holds). `describe.soften` rewrites the plain
   answer, and only a span whose answer still cannot be shown is asked the gentle question
   (above; a violent span never is: the rewriting is all of its toning down).
 - **And so does the reason above it** (2026-12-28: a G black screen read "A sex scene" over
@@ -1186,13 +1178,12 @@ dropped sentence leaves the reason alone and a line in the report.
   off or nothing to listen with), and a scene at least half in them reads so. So does a scene
   in which a made voice says even one line (`lines_for`'s `voiced`). `describe.plan`
   is not told, so switching the fill moves no span and asks the model nothing again.
-- **It is a switch: Settings, "AI summaries"** (user-dictated 2026-12-27: "make the ai summaries
-  optional behind a swatch in settings"; `settings.ai_summaries`, on by default). The runner
+- **It is a switch: Settings, "AI summaries"** (user-dictated 2026-12-27; `settings.ai_summaries`, on by
+  default). The runner
   reads it as each render starts. Off, the model is never loaded. The switch is part of the
   edition's identity (`pass2.describing`, `render_digest`), so an edition made one way is never
   reused as the other.
-- **The model is a folder in the repo: `worker/describer/`** (user-dictated 2026-12-27: "have
-  the model itself in the repo, so it's a part of expurgate"). `MODEL.json` there pins the
+- **The model is a folder in the repo: `worker/describer/`** (user-dictated 2026-12-27). `MODEL.json` there pins the
   source, the revision and every file's size and checksum, and is what the engine reads to
   know which model it has (`describe.identity`). The weights are 8.9 GB and out of git (GitHub
   refuses files over 100 MB): `worker/lib/fetch_describer.py` fetches them once per machine
@@ -1205,8 +1196,8 @@ dropped sentence leaves the reason alone and a line in the report.
   question misses by itself. Before that, `WORDING` 16 (which asked not one new question)
   would have had both films' 586 spans described again. The EDITION is still made again:
   its identity carries the wording.
-- Chosen 2026-12-27: Qwen3-VL-4B-Instruct, Apache-2.0 (user: "the model can be big enough for
-  that machine"). MEASURED on the Ally's 16 GB card: 8.7 GB, 1.1 to 1.4 s a span. SmolVLM-500M
+- Chosen 2026-12-27: Qwen3-VL-4B-Instruct, Apache-2.0 (the user: as big as that machine can carry in good
+  time). MEASURED on the Ally's 16 GB card: 8.7 GB, 1.1 to 1.4 s a span. SmolVLM-500M
   said "A man is cuddling a cat" of a beating; Florence-2 could not be told the reason. Do NOT
   feed the model the dialogue: it quotes the lines back, swearwords included.
 - Its processor needs `torchvision` in the worker venv, installed pinned to the torch already
@@ -1214,8 +1205,7 @@ dropped sentence leaves the reason alone and a line in the report.
 
 ## The writing on a black screen can be read in the time it is up (engine/captions.py)
 
-User-dictated 2026-12-27: "the writing on black screens needs to be reformatted, they need to
-be able to read it within the span of it appearing". Until then both lines ran across the very
+User-dictated 2026-12-27. Until then both lines ran across the very
 top of the picture at 2.5% of its height, and nothing tied a line's length to its time.
 
 - **Where and how big.** The writing sits in the middle of the picture, centred: the reason at
@@ -1248,11 +1238,10 @@ top of the picture at 2.5% of its height, and nothing tied a line's length to it
 
 ## What is said behind a black screen: the film's own captions (engine/spoken.py)
 
-User-dictated 2026-12-27, of a sex scene that is black with its sound off: "but their captions
-should appear, captions should always appear inside blacked out scenes, they appear when they
-would appear if the blacked out scene didn't occur". **And only there** (user-dictated later
-that day, of the reel that followed: "the subtitles shouldn't appear on blacked blocks that
-still have sound"). So a black screen WHOSE SOUND IS OFF carries the lines people say, at the
+User-dictated 2026-12-27, of a sex scene that is black with its sound off: its captions
+stay, at the times they would have had if nothing were hidden. **And only there** (user-dictated later
+that day, of the reel that followed: none on a
+black stretch whose sound still plays). So a black screen WHOSE SOUND IS OFF carries the lines people say, at the
 bottom where subtitles are, each on the frames its own subtitle is up for; a black screen that
 keeps its sound carries none, because the line is heard. They are burned into the black frames
 (they must show whatever the player's subtitle setting is; the edition's own subtitle tracks,
@@ -1296,8 +1285,7 @@ keeps its sound carries none, because the line is heard. They are burned into th
   same rows. Until then Pulp Fiction's sexual lines and the shouts of its assault were
   printed word for word at PG. One function, `lineword.fit`, pure:
   - **Plot comes second only to censorship** (user, 2026-12-28: what is heard behind a black
-    screen "should still stick to the plot, that's the 2nd most important point, immediately
-    behind censorship"). So a line loses the words its level can't have, never the whole of
+    screen has to keep to the plot). So a line loses the words its level can't have, never the whole of
     what it says, and in doubt it stays, reworded. A sexual line goes down a ladder (PG-13 may
     say have sex or make love, PG make love, G kiss); a body's part becomes the person ("He
     touched me."); "He raped her." is "attacked" at PG and "hurt" at G. A refusal ("Stop.",
@@ -1637,10 +1625,10 @@ what is worth keeping of the voices and the background is picked out, everything
 
 ## Generated voices in the sound (soundfill.say)
 
-User, 2026-12-28: "everywhere subtitles appear without voices should now just be generated
-voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=)` mixes them.
+User, 2026-12-28: where only a subtitle stood, the character now speaks. `voices.py` makes them;
+`pass2.sound_track(voices=)` mixes them.
 
-- **Every mute is covered** (user, the same day: "I want every mute covered with an audio thing"):
+- **Every mute is covered** (user, the same day):
   a clean word in the character's voice with the film's background under it (`"kind": "word"`,
   inside the word's own mute, the picture showing or not), else the line said again, else the
   background alone. `soundfill.mute_summary` counts them (voice, background, silent) in
@@ -2161,8 +2149,8 @@ kept; these three second listens were not.
 
 ## The graphics card is shared, and an AI session comes first (engine/card.py)
 
-Adam, 2026-12-26: "an ai session should automatically pause any processing in expurgate until
-the ai session is done". `runners.AiSessionPause` watches for one and freezes the engine's
+User-dictated 2026-12-26: while an AI session is on, everything here pauses by itself until it is over.
+`runners.AiSessionPause` watches for one and freezes the engine's
 children (SIGSTOP). Found 2026-12-28, before it had cost him a chat: a stopped child still
 HOLDS what it held. The describing model keeps about 9 GB of the Ally's 16 and the local AI
 needs about 12, and the pause only listened on 11435, which answers once the AI's model is
@@ -2243,12 +2231,12 @@ now: a made voice and its word, the background, milder, silent and why. `<reel>.
 every moment by the reel's own clock. On the Ally `--encoder hevc_nvenc` makes it on the graphics card (the card's
 turn first, like everything there); an edition is never made that way.
 **Every clip opens with a card on the picture** saying it is a reel, how much unchanged film
-was left out and what the clip shows (user, 2026-12-27, of the first reel: "it looks like it is
-skipping things"; the edition had every frame, the reel jumped unannounced). Chapter and label
+was left out and what the clip shows (user, 2026-12-27: the first reel seemed to skip
+things; the edition had every frame, the reel jumped unannounced). Chapter and label
 times are MEASURED in the joined file, never summed: sums drifted a frame a join.
 **The reel is one picture stream and one sound track, never clips joined by a muxer**
-(live-caught 2026-12-27, user: "at 4 minutes the audio isn't aligned anymore", then "after
-pause unpause it isn't out of sync"). Each clip had its own E-AC3 encode and mkvmerge laid them
+(live-caught 2026-12-27: from the fourth minute on the sound was off, and right again after a pause). Each
+clip had its own E-AC3 encode and mkvmerge laid them
 end to end: MEASURED, a hole in the sound at each of 26 joins (14 to 82 ms, 1.08 s in all) and
 a stalled frame in the picture at each, so the sound crept ahead until a pause re-synced it.
 A part is now a bare HEVC stream plus PCM exactly as long as its picture; the pictures are
@@ -2408,9 +2396,9 @@ nobody says it, and the word itself stayed on the screen, at G too.
   blended into the black frame at HDR reference white (203 nits, BT.2408), not full-scale white,
   which on a PQ frame is the code for 10,000 nits. A caption that cannot be drawn is a cosmetic
   loss with a reason in the report, never a failed render.
-- **Never trust where a stream copy begins: prove it.** Live-caught 2026-12-27 (user: "at 2:35
-  in the video it shows blood for a split second before cutting away"; "at 4 minutes the audio
-  isn't aligned anymore"). ffmpeg takes 3/23 s off an input `-ss` when a stream has B-frame
+- **Never trust where a stream copy begins: prove it.** Live-caught 2026-12-27 (a moment of blood before a
+  cut, and sound that was off from the fourth minute on). ffmpeg takes 3/23 s off an input `-ss` when a
+  stream has B-frame
   delay (`timing.FFMPEG_SEEK_BACKOFF`). A decode never notices; a COPY starts at whatever
   keyframe it lands on, so every untouched stretch of Drive began a keyframe (24 frames)
   early: the last frames of each hidden scene played after its black screen, and the stretch

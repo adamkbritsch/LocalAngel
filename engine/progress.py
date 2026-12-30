@@ -1,6 +1,6 @@
 """Each film's live pipeline record: which step it is on, how far along, why it is waiting, what broke.
 
-User-dictated 2026-10-06: "I want to see what's happening". Until this module the only live signal
+User-dictated 2026-10-06: one has to see what is happening. Until this module the only live signal
 was a 25-line event log and the film's coarse state; every stage of a scan printed its progress to a
 log nobody sees, and a film waiting on a Plex stream or a dead NAS looked exactly like a film that
 had stalled. This is the record the app draws its timeline from.
@@ -22,14 +22,13 @@ import eta
 
 # (key, title, pass). The order is the order a film goes through them.
 STEPS = (
-    # FIRST, and a person's (user-dictated 2026-12-27: "the deciding happens before everything,
-    # then all the processing happens until it spits out the final file"). Like Review it is not
+    # FIRST, and a person's (user-dictated 2026-12-27). Like Review it is not
     # reported by the engine but read off the film's record (decide_step).
     ("decide", "Decide what to filter", 0),
     ("download", "Download", 1),
-    # THE ORDER CHANGED 2026-12-27 (Adam: "reject it if it can't match to the vidangel version",
-    # and "I don't think we need to do as much processing ... now that we have the map vidangel
-    # has"). Sound first: the transcript is what proves a file is the cut VidAngel's timestamps
+    # THE ORDER CHANGED 2026-12-27 (the user: a file that cannot match the list is refused, and with
+    # VidAngel's map less has to be computed). Sound first: the transcript is what proves a file is the cut
+    # VidAngel's timestamps
     # were made for, and it costs a minute of audio instead of a forty-minute picture decode. So
     # a wrong version fails HERE, at the fourth step, and a right one tells every picture step
     # after it where to look.
@@ -231,8 +230,8 @@ def finish(p, key, now, detail=None):
 
 def mark_reused(p, key, now, detail=None):
     """Mutates. `key` did not run because a finished output from an earlier run was reused (resume.py).
-    Its own mark, not a duration: a step "done in 0.7 s" read as a step that broke (Adam, 2026-10-07:
-    "why was the nudity check zero seconds, that seems like a bug")."""
+    Its own mark, not a duration: a step "done in 0.7 s" read as a step that broke (the user, 2026-10-07: zero
+    seconds looks like a bug)."""
     finish(p, key, now, detail)
     s = _step(p, key)
     s["reused"] = True
@@ -524,7 +523,7 @@ class TransferReport(object):
     """What a running NAS transfer step says beside its bar: speed, route, and any cap on it —
     "148 MB/s · Ethernet · Living Room 5G LAN · 2.5 GbE · slowed to 25 MB/s for a Plex stream".
 
-    User-dictated 2026-10-07 (the download is "by far the longest step"): Visionary's panel shows the
+    User-dictated 2026-10-07 (the download takes longest): Visionary's panel shows the
     rate and the link, and a bar alone cannot tell a slow NAS from a capped transfer from Wi-Fi.
     SPEED IS THE LAST ~10 SECONDS, starting from this step's first report, so bytes resumed from an
     earlier attempt never count as speed (Visionary's rule) and a pause shows as a pause. `link` is a

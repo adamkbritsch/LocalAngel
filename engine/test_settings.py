@@ -85,8 +85,7 @@ class ValidatorTests(Harness):
 
 
 class FillTests(Harness):
-    """THE FILL IS A SWITCH, on until switched off (2026-12-28; he asked for the fill:
-    "you can use audio outside of that block to fill it in with ai")."""
+    """THE FILL IS A SWITCH, on until switched off (2026-12-28; the user asked for the fill)."""
 
     def test_the_fill_is_on_until_switched_off(self):
         self.assertIs(st.sound_fill(self.path), True)

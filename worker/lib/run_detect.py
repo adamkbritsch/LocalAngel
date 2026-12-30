@@ -153,8 +153,7 @@ def main(argv=None):
     except ValueError:
         print("ERR --tile-grid must look like 3x3, got %r" % a.tile_grid, flush=True)
         return 1
-    # IT CONTINUES WHERE IT STOPPED (user-dictated 2026-10-07: "it should continue where it left off
-    # when re-activated, not at the beginning of the step"). Every finished frame is appended to a
+    # IT CONTINUES WHERE IT STOPPED (user-dictated 2026-10-07). Every finished frame is appended to a
     # checkpoint beside the output; a run started again with the SAME frames and settings replays it and
     # carries on from the next frame. Detection is the long stage — 2 h 42 min on Drive (2011) — so a
     # deactivate or a crash an hour in costs a frame, not an hour.

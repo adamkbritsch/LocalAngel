@@ -1,8 +1,8 @@
 # PARTS 3
 """A render that is stopped late carries on from there (pass2.keep_made, made, prove).
 
-User-dictated 2026-10-07: "it should continue where it left off when re-activated, not at the
-beginning of the step". The segments always were kept. Everything after them was not (found by
+User-dictated 2026-10-07: switched on again, it goes on where it left off. The segments always were kept.
+Everything after them was not (found by
 reading, 2026-12-28): Deactivate during the checks deleted the finished edition, and one during
 the sound, the mux or a check had the picture joined, the sound made (about five seconds a
 muted word with the fill, and Pulp Fiction has 421 mutes) and the file put together again."""

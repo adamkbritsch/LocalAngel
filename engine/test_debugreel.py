@@ -67,7 +67,7 @@ class ClipTests(unittest.TestCase):
                          [(1000 - 720, 1240 + 480), (9000 - 720, 9100 + 480)])
 
     def test_a_black_screen_has_more_film_round_it_than_a_word(self):
-        """User, 2026-12-29: "have them include more context footage around the blacked out parts"."""
+        """User, 2026-12-29: more of the film round the black parts."""
         self.assertGreaterEqual(debugreel.SCENE_BEFORE_S, 30)
         self.assertGreaterEqual(debugreel.SCENE_AFTER_S, 20)
 
@@ -294,8 +294,8 @@ class SeveralFilmsTests(unittest.TestCase):
 
 
 class CardTests(unittest.TestCase):
-    """EVERY JUMP IS ANNOUNCED ON THE PICTURE (user, 2026-12-27, of the first reel: "it looks
-    like it is skipping things, not blacking things out")."""
+    """EVERY JUMP IS ANNOUNCED ON THE PICTURE (user, 2026-12-27: the first reel seemed to
+    skip things)."""
 
     def reel(self):
         return debugreel.clips([scene("a", 24 * 600, 24 * 640),
@@ -484,8 +484,8 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("-vf", cmd)
 
     def test_a_part_is_two_files_a_bare_picture_and_its_sound_as_pcm(self):
-        """Live-caught 2026-12-27 (user: "at 4 minutes the audio isn't aligned anymore", then
-        "after pause unpause it isn't out of sync"): every part had its own E-AC3 encode and
+        """Live-caught 2026-12-27 (the sound was off from the fourth minute on, and
+        right again after a pause): every part had its own E-AC3 encode and
         the muxer that joined them left a hole in the sound and a stalled frame at each join."""
         cmd = self.carded()
         self.assertEqual(cmd[cmd.index("/o.hevc") - 2:cmd.index("/o.hevc")], ["-f", "hevc"])

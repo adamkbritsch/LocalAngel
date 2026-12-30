@@ -1,12 +1,10 @@
 #!/usr/bin/python3
 """What is SAID behind a black screen, shown on it: the film's own captions.
 
-User-dictated 2026-12-27, of a sex scene that is black with its sound off: "but their captions
-should appear, captions should always appear inside blacked out scenes, they appear when they
-would appear if the blacked out scene didn't occur".
+User-dictated 2026-12-27, of a sex scene that is black with its sound off: its captions stay, at
+the times they would have had if nothing were hidden.
 
-ONLY WHERE THE SOUND IS OFF (user-dictated later the same day, of the reel that followed: "the
-subtitles shouldn't appear on blacked blocks that still have sound"). A black screen that keeps
+ONLY WHERE THE SOUND IS OFF (user-dictated later the same day, of the reel that followed). A black screen that keeps
 its sound is heard: printing the line as well put subtitles on a film that has none anywhere
 else. `where_silent` is the frames that are black AND under a full mute, and the render hands
 `lines` those and nothing else.

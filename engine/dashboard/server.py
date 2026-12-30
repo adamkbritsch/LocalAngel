@@ -902,8 +902,8 @@ def save_plan(remote_path, raw, restart=False, tier=None):
     it was when nothing about it was changed; with other switches, or at another level, it is
     scanned again as any other. Only a pass that is really going on is "already rendering".
 
-    ANOTHER EDITION (2026-12-28; user: "the experience of expurgate should mirror the experience
-    in vidangel"). On VidAngel a title's filters can be changed and the film played again as
+    ANOTHER EDITION (2026-12-28; user: as on VidAngel). On VidAngel a title's filters can be changed and the
+    film played again as
     often as you like. Here a FINISHED film refused Start, so a second level of the same film
     (G after PG) took Remove, add, wait for the lookup, Start: four steps nothing on the page
     led to. Start on a finished film now does what those four did, and nothing they did not:

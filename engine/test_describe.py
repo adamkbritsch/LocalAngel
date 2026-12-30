@@ -33,8 +33,7 @@ class CoveredTests(unittest.TestCase):
 
 
 class PieceTests(unittest.TestCase):
-    """Spans are three to five seconds, one after another (user-dictated 2026-12-27: "it
-    should be sequential, a description shouldn't last more than 5 seconds")."""
+    """Spans are three to five seconds, one after another (user-dictated 2026-12-27)."""
 
     SHORT, LONG = int(describe.MIN_SECONDS * 24), int(describe.MAX_SECONDS * 24)
 
@@ -416,9 +415,7 @@ class YoungTests(unittest.TestCase):
 
 
 class SoftTests(unittest.TestCase):
-    """AT G (user-dictated 2026-12-27: "if the setting is set to 'g' then don't say they had
-    sex, say they kissed, lying is okay or revising the statement if the plot is still
-    maintained")."""
+    """AT G (user-dictated 2026-12-27: sex is told as a kiss)."""
 
     def test_only_g_is_softened(self):
         self.assertTrue(describe.soft("G"))
@@ -464,8 +461,7 @@ class SoftTests(unittest.TestCase):
                              (None, "not for a G edition"), raw)
 
     def test_blood_that_is_someones_state_is_reworded_not_dropped(self):
-        """Toned down, not left out (user, 2026-12-27: "any time there is violence the
-        description should explain what it is")."""
+        """Toned down, not left out (user, 2026-12-27)."""
         raw = "A man with blood on his face looks at himself in a mirror."
         self.assertEqual(describe.clean(raw, ["graphic violence"], tier="G"),
                          ("A man, hurt, looks at himself in a mirror.", ""))
@@ -564,8 +560,7 @@ class CleanTests(unittest.TestCase):
         self.no("The image is a black screen with nothing visible.", "says nothing")
 
     def test_what_happened_is_said_plainly(self):
-        """User-dictated 2026-12-27: "the explanations should still convey what happened
-        literally or for the plot". The first screen dropped all of these."""
+        """User-dictated 2026-12-27: what happened is still told. The first screen dropped all of these."""
         for raw, reasons in (
                 ("Two people have sex in a motel room.", ["a sex scene"]),
                 ("A man and a woman are kissing on a sofa.", ["kissing"]),
@@ -600,7 +595,7 @@ class CleanTests(unittest.TestCase):
                          (None, "prints a filtered word"))
 
     def test_a_body_put_as_something_to_look_at_is_dropped(self):
-        """The same day: "censored things shouldn't be gratified or 'smut described'"."""
+        """The same day: nothing is dwelt on for its own sake."""
         for raw in ("Several women in lingerie sit at a table.",
                     "A man watches a woman in a revealing outfit walk down an alley.",
                     "A topless dancer leans over a man in a chair.",
@@ -732,8 +727,8 @@ class NoteTests(unittest.TestCase):
         self.assertEqual(dropped, {"dwells on an injury": 1})
 
     def test_a_line_is_not_shown_again_while_it_would_only_repeat(self):
-        """User-dictated 2026-12-27: "it should be sequential, a description shouldn't last
-        more than 5 seconds". Before that day three spans saying one thing were ONE line for
+        """User-dictated 2026-12-27: no line is up for more than five seconds. Before that day three spans
+        saying one thing were ONE line for
         as long as all three lasted. Now it is up for its own span and the reason is alone
         until there is something new to say."""
         sp = self.timed([4, 4, 4, 4])
@@ -1508,8 +1503,7 @@ class EnsureTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
-    """THE MODEL IS A FOLDER IN THE REPO (user-dictated 2026-12-27: "have the model itself in
-    the repo, so it's a part of expurgate"), and the folder says which model it is."""
+    """THE MODEL IS A FOLDER IN THE REPO (user-dictated 2026-12-27), and the folder says which model it is."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -1568,9 +1562,8 @@ class ModelTests(unittest.TestCase):
 
 
 class ViolenceTests(unittest.TestCase):
-    """User-dictated 2026-12-27: "any time there is violence the description should explain
-    what it is, and then that can be toned down the lower the rating is selected"; and "there
-    can be sequentially more than one description"."""
+    """User-dictated 2026-12-27: the line says what the violence is, milder with the rating; a stretch may
+    carry several, one after the other."""
 
     V = ["graphic violence"]
 
@@ -1711,8 +1704,8 @@ class ViolenceTests(unittest.TestCase):
     def test_a_line_cut_to_fit_keeps_the_clause_that_names_the_violence(self):
         """MEASURED 2026-12-28 on Drive's motel scene at PG: "A man enters a room, then attacks
         another man with a tool." had 3.0 s, was cut at its comma, and the black screen read
-        "A man enters a room." (user-dictated 2026-12-27: "any time there is violence the
-        description should explain what it is"). The half that is kept is the half that
+        "A man enters a room." (user-dictated 2026-12-27: the line says what it is). The half that is kept is
+        the half that
         says it."""
         self.assertEqual(describe.fitted("A man enters a room, then attacks another man with a "
                                          "tool.", 37), "A man attacks another man.")
@@ -2123,7 +2116,7 @@ class ViolenceTests(unittest.TestCase):
                                             tier=tier), (None, "dwells on an injury"))
 
     def test_a_scene_carries_one_description_after_another(self):
-        """User-dictated 2026-12-27: "there can be sequentially more than one description"."""
+        """User-dictated 2026-12-27."""
         sp = [{"id": "d%04d" % (k + 1), "start_frame": 96 * k, "end_frame": 96 * (k + 1),
                "frames": [96 * k + f for f in (12, 36, 60, 84)], "reasons": self.V, "lead": 0,
                "words": 8} for k in range(3)]

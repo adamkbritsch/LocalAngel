@@ -1,7 +1,7 @@
 """Follow Magnet's rename record, so a queued film is still found after its file is renamed.
 
-PORTED FROM VISIONARY (its engine/renames.py), user-dictated 2026-12-27 ("copy the refresh
-mechanism from visionary"), as Expurgate's own code: the same record, the same reader, the same
+PORTED FROM VISIONARY (its engine/renames.py), user-dictated 2026-12-27, as Expurgate's own code: the same
+record, the same reader, the same
 rules. Nothing here imports Visionary or needs it installed.
 
 WHY. Magnet's Automatic renames and moves library files and folders on its own, and the queue

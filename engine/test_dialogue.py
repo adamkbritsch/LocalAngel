@@ -103,8 +103,7 @@ class ReadingTests(unittest.TestCase):
 
 
 class SceneKindTests(unittest.TestCase):
-    """User-dictated 2026-12-27: "sex scenes should have sound muted, and graphic violence
-    that's pg-13 level violence and below should not be muted"."""
+    """User-dictated 2026-12-27: sex scenes are silent, violence of PG-13 level and below is not."""
 
     SPEECH = {"speech_words": 40, "sexual_sounds": [], "source": "subtitles"}
     SILENT = {"speech_words": 0, "sexual_sounds": [], "source": None}

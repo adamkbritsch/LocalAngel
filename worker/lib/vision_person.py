@@ -94,8 +94,8 @@ def detect_people(cgimg, min_confidence=MIN_PERSON_CONFIDENCE):
     return out
 
 
-# Faces are CUT OUT of every body cover (user-dictated 2026-10-06: "the face takes priority, and gets
-# cut out so it's not covered"), so a missed face is a covered face. The floor stays low for that.
+# Faces are CUT OUT of every body cover (user-dictated 2026-10-06), so a missed face is a covered face. The
+# floor stays low for that.
 MIN_FACE_CONFIDENCE = 0.30
 
 

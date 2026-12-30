@@ -88,8 +88,8 @@ SCRATCH = os.path.expanduser("~/expurgate-scratch")
 # actually proven to direct-play is this one.
 VIDEO_CAP_MBPS = versions.DV_STREAM_CEILING_MBPS - versions.TRUEHD_HEADROOM_MBPS
 
-# THE WHOLE SCREEN, AND NOTHING SMALLER (user-dictated 2026-12-27: "get rid of any selective
-# 'black out' settings ... it should just be muted fully and blacked out, or just blacked out").
+# THE WHOLE SCREEN, AND NOTHING SMALLER (user-dictated 2026-12-27: black with
+# its sound off, or just black).
 # Both decisions black the full picture for the moment's span; the second also silences every
 # speaker. Neither removes a frame. A word that is seen may have a box in its place (2026-12-29:
 # boxes_by_frame, below), and nothing else may.
@@ -104,8 +104,8 @@ def _say(msg):
 
 # ---- pure selection and planning ---------------------------------------------------------
 
-# The only kinds of moment a black screen is ever made for (user-dictated 2026-12-28: "the
-# picture should never black out when the only trigger is a swear word"). A list of what MAY
+# The only kinds of moment a black screen is ever made for (user-dictated 2026-12-28: never
+# for a swear word alone). A list of what MAY
 # be blacked, where this used to be "anything that is not language": for one day a swear word
 # reached the map under a category of its own (segmap.ONSCREEN) and that test let it through.
 # "seen" (2026-12-29) is a word that is WRITTEN in the picture and was looked for there (seen.py).
@@ -168,7 +168,7 @@ def remade_scenes(sm, rate):
     violent ones that play. Each moment of the film is in one at most, and in the strictest: a
     sex scene ("sex+violent" where another lies over it), then any OTHER scene that is muted (a
     drug scene nobody speaks in: its people go, and what is violent, and its room stays; user,
-    2026-12-28: "I want every mute covered with an audio thing"), then a violent scene that
+    2026-12-28: every mute is covered), then a violent scene that
     is muted, then one that plays. Under SHORTEST_SCENE_S it is left to room tone (soundfill).
     A violent one in which the list tells of a gun (dialogue.gun_told) has True after its kind.
     Where no shot may be heard (no_shots) every one but a plain sex scene has that and then what stands for a shot
@@ -695,7 +695,7 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 #    copied segment made before this began a keyframe early; the count was right, so nothing
 #    else here would tell an old one from a good one, and a resumed render would join them.
 # 6: the film's own captions are on a black screen only where its sound is off (user-dictated
-#    the same day: "the subtitles shouldn't appear on blacked blocks that still have sound").
+#    the same day).
 # 7: a RE-ENCODED stretch is the source's own frames, each once (render.build_seg_decode_command,
 #    2026-12-28). Before this ffmpeg could repeat one early in a stretch; the count was right
 #    and every gate passed, so nothing else tells such a stretch from a good one.
@@ -1097,8 +1097,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     carries its reason alone, and the report says so.
 
     `summaries` is the "AI summaries" switch (settings.ai_summaries, read by the runner as the
-    render starts; user-dictated 2026-12-27: "make the ai summaries optional behind a swatch in
-    settings"). Off: the model is not asked and a black screen carries its reason alone.
+    render starts; user-dictated 2026-12-27). Off: the model is not asked and a black screen carries its reason alone.
 
     `abort` is a threading.Event meaning "this film left the queue". Checked before each stage and
     handed to every child, so a cancellation lands in under a second rather than at the end of a
@@ -1432,9 +1431,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # WHAT IS GOING ON, under the reason (user, 2026-12-27; describe.py). Made here, before
     # anything is encoded, for the same reason the captions are drawn here. Never a gate: with
     # no model or no proxy the film renders as it did before, and the report says why.
-    # WHAT IS SAID, at the bottom where subtitles are (user, 2026-12-27: "captions should always
-    # appear inside blacked out scenes", then "the subtitles shouldn't appear on blacked blocks
-    # that still have sound"; spoken.py): on the black frames whose sound is off, and no
+    # WHAT IS SAID, at the bottom where subtitles are (user, 2026-12-27: inside black
+    # scenes, but not where the sound still plays; spoken.py): on the black frames whose sound is off, and no
     # others. Read from the scan's own subtitles, which sit beside the proxy. Never a gate.
     heard, heard_info = [], {}
     if texts and not is_cut:
@@ -1723,11 +1721,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         else:
             spans = mute_spans(word_mutes(sm), rate)
             # A MUTED WORD TAKES EVERY SPEAKER (user-dictated 2026-12-27, of Drive's edition:
-            # "I can still hear the swear word, even though it was 'cut', it is quieter but I
-            # can still hear it. All audio tracks should mute when something bad is said", and
-            # "don't use any audio that happens at the same time as the swear word"). Until
-            # then a word was muted on the dialogue speaker alone (his rule of 2026-09-23:
-            # "all mutes should be speaker based"; channels.dialogue_channels), and the word
+            # all tracks are muted, and no sound of that moment is used again). Until
+            # then a word was muted on the dialogue speaker alone (the rule of 2026-09-23;
+            # channels.dialogue_channels), and the word
             # was still in the front left and right of the mix, 10 dB down. Nothing that plays
             # while the word is said is kept now. The edition carries this one track.
             astream = (probe.audio_streams(j) or [])[aidx] if aidx < len(probe.audio_streams(j)) else {}
@@ -1738,8 +1734,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             _say("audio: %d muted word span(s), every speaker silent for each" % len(spans))
             audio_path = os.path.join(out_dir, "audio.eac3")
             # THE WORD IS AS GONE AS IT WAS; what its silence took with it comes back (user,
-            # 2026-12-27: "you can use audio outside of that block to fill it in with ai, but
-            # don't use any audio that happens at the same time as the swear word"). Off, or
+            # 2026-12-27: sound from outside the silence may fill it, never any from the moment of the word). Off, or
             # whenever a fill cannot be made, this is the plain command it always was.
             # Made by a pass that was stopped after it (keep_made): about five seconds a word.
             sound_id = made_of([plain_sound(source, aidx, astream, spans, full, rate, audio_path),
@@ -2105,8 +2100,7 @@ def reasons_for(sm, track_list, rate, filled_by, is_cut=False, voiced=None):
 def spoken_for(sm, track_list, rate, scan_dir):
     """([row], info): the film's own captions for its black screens WHOSE SOUND IS OFF
     (spoken.where_silent, spoken.lines), from what the scan left in `scan_dir`. A black screen
-    that keeps its sound gets none: the line is heard (user-dictated 2026-12-27: "the
-    subtitles shouldn't appear on blacked blocks that still have sound"). Each line is worded
+    that keeps its sound gets none: the line is heard (user-dictated 2026-12-27). Each line is worded
     for the map's level and settings, or left out at them (lineword.fit). Never raises and never fails a
     render: with nothing to read the answer is ([], {"why": ...}) and a black screen is as it
     was."""
@@ -2593,8 +2587,8 @@ def verified_output(out_path, fingerprint, digest):
     return rec
 
 
-# WHAT A STOPPED RENDER HAS FINISHED (user-dictated 2026-10-07: "it should continue where it
-# left off when re-activated, not at the beginning of the step"). The encoded pieces were always
+# WHAT A STOPPED RENDER HAS FINISHED (user-dictated 2026-10-07: it goes on where it left off). The encoded
+# pieces were always
 # kept; the sound and the file put together of them were made again, and a
 # stop during the checks deleted that file (found 2026-12-28). Each has a note beside it now,
 # written once it is whole, naming what it was made from.

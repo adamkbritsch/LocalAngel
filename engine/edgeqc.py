@@ -5,8 +5,7 @@ first things a viewer sees of the film around it, and twice a frame of the hidde
 shown there while every count and every other gate was right:
 
   2026-12-27  every untouched stretch began a keyframe early, so the last frames of each hidden
-              scene played after its black screen (user: "at 2:35 in the video it shows blood
-              for a split second before cutting away").
+              scene played after its black screen (the user saw blood for a moment).
   2026-12-28  ffmpeg repeated one frame early in a re-encoded stretch, so everything after it
               sat one frame late and the frame after one black screen (Drive, 53:57) was the
               hidden shot's last frame. Found only by comparing a whole edition with its source

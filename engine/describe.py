@@ -1,8 +1,7 @@
 """What is going on behind a black screen, in a sentence.
 
-WHY THIS EXISTS (user, 2026-12-27: "add a recognition ai that puts text on the black frames
-explaining what's going on, just a small model that's barely an ai", then "feed that model the
-reason the scene was cut" and "have the model itself in the repo, so it's a part of expurgate").
+WHY THIS EXISTS (user, 2026-12-27: a small model puts on the black frames what is going on; it is told the
+reason the scene was cut, and it is part of the repo).
 A black screen has always said WHY it is black ("Graphic violence — picture blacked out",
 captions.py). It said nothing about WHAT is happening, so a viewer who sits through a minute and
 a half of black has lost the film.
@@ -21,11 +20,9 @@ asked, with the reason the scene was filtered, what happens in it. The model is
 worker/describer/ in this repo. Its answer is cut to one sentence and SCREENED before it can
 reach a frame (`clean`).
 
-WHAT THE LINE SAYS (user-dictated 2026-12-27, two sentences that pull against each other and
-are both the rule: "make sure the summary doesn't detract from the main goal of 'censorship'",
-and an hour later, when the first screen had dropped every sentence with blood or a body in it,
-"while censored things shouldn't be gratified or 'smut described' in the explanations, the
-explanations should still convey what happened literally or for the plot"). So the line states
+WHAT THE LINE SAYS (user-dictated 2026-12-27, two rules that pull against each other and both hold: the summary
+never takes away from the censorship, nothing is dwelt on for its own sake; and what happened is still told,
+as it was or for the plot). So the line states
 the event the way a parents' guide does: "A man is shot in a car", "Two people have sex",
 "A wounded man looks at himself in a mirror". It says WHAT HAPPENED, plainly, and never
 lingers: no anatomy, nothing a body is wearing or not wearing put as an attraction, no gore
@@ -33,9 +30,8 @@ past the fact of the injury. A sentence that crosses that line is dropped and it
 the reason line alone; a sentence that only states the fact stays, because a viewer who sat
 through a black minute with no idea what happened has lost the film.
 
-AT G THE LINE IS SOFTENED, AND MAY SAY LESS THAN THE TRUTH (user-dictated 2026-12-27: "if the
-setting is set to 'g' then don't say they had sex, say they kissed, lying is okay or revising
-the statement if the plot is still maintained"). A G edition is made for a child in the room:
+AT G THE LINE IS SOFTENED, AND MAY SAY LESS THAN THE TRUTH (user-dictated 2026-12-27: sex is
+told as a kiss, and a changed statement is fine while the plot holds). A G edition is made for a child in the room:
 a sex scene reads "They kiss", an undressed character is not mentioned as undressed, and blood
 is not mentioned at all (that last is this module's reading of the same rule, not his words).
 The plot must still follow: who was with whom, who was hurt, who left.
@@ -127,9 +123,8 @@ MANIFEST_SCHEMA = 1
 # 29: who falls down dead dies; an act that is only shown is told; a drug that is only talked about is not taken
 WORDING = 29
 
-# A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
-# writing on black screens needs to be reformatted, they need to be able to read it within the
-# span of it appearing"). captions.read_seconds is the clock: 15 characters a second after half
+# A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27). captions.read_seconds
+# is the clock: 15 characters a second after half
 # a second to find the line. Three things follow from it:
 #   - the model is asked for only as many words as the span has time for (words_for);
 #   - a sentence that still runs over is cut at a clause, or not shown (notes);
@@ -137,8 +132,7 @@ WORDING = 29
 #     (plan): the reason is new there and is read first, and that time is not the sentence's.
 #
 # THE LINES FOLLOW ONE ANOTHER THROUGH A SCENE, AND NONE IS UP FOR MORE THAN FIVE SECONDS
-# (user-dictated 2026-12-27: "it should be sequential, a description shouldn't last more than
-# 5 seconds"; the same day: "there can be sequentially more than one description"). Until
+# (user-dictated 2026-12-27: one after the other, as many as the stretch needs). Until
 # then a span ran up to 12 s, a line could take its neighbour's time and stay for 16, and two
 # spans saying the same thing became one line for as long as both lasted. Now a span is
 # MIN_SECONDS to MAX_SECONDS long, nothing is held past MAX_SECONDS, and a line that would
@@ -161,9 +155,8 @@ MIN_FIT_WORDS = 4
 FRAMES_PER_SPAN = 4
 FRAME_SPREAD = (0.125, 0.375, 0.625, 0.875)
 
-# ANY TIME THERE IS VIOLENCE THE LINE SAYS WHAT IT IS (user-dictated 2026-12-27: "any time
-# there is violence the description should explain what it is, and then that can be toned down
-# the lower the rating is selected"). A violent span is asked who does what to whom and, when
+# ANY TIME THERE IS VIOLENCE THE LINE SAYS WHAT IT IS (user-dictated 2026-12-27, toned
+# down with the rating). A violent span is asked who does what to whom and, when
 # someone is hurt, how and with what (question); how plainly that is said follows the
 # edition's tier (grade): the act, the weapon and a death at PG-13; the act without where or
 # how badly at PG; that someone is hurt at G.
@@ -254,8 +247,8 @@ def pieces(a, b, shots, rate, min_s=MIN_SECONDS, max_s=MAX_SECONDS):
     Cut at shot changes, because a new shot is a new picture to describe. A shot too short to
     read a line in takes in the shots after it until it is long enough (the last one joins
     the span before it). NO SPAN IS LONGER
-    THAN `max_s` (user-dictated 2026-12-27: "a description shouldn't last more than 5
-    seconds"): a longer one is cut evenly. Where an even cut would leave spans too short to
+    THAN `max_s` (user-dictated 2026-12-27): a longer one is cut evenly. Where an even cut would leave spans
+    too short to
     read (one only just over `max_s`), the line is up for `max_s` and the last moment of the
     span carries none."""
     a, b = int(a), int(b)
@@ -470,8 +463,7 @@ def question(reasons, frames=1, tier=None, words=None, gentle=False):
 
     EVERY EDITION'S FIRST QUESTION IS THE PLAIN ONE, G's too (2026-12-28). `gentle` is G's
     second question ("say it in words fit for a young child ... say only that they kiss or
-    are together"; user-dictated 2026-12-27: "don't say they had sex, say they kissed, lying
-    is okay or revising the statement if the plot is still maintained"), asked ONLY of a
+    are together"; user-dictated 2026-12-27), asked ONLY of a
     span whose plain answer a G edition cannot show (wants_gentle). Until that day it was
     G's only question for every scene that is not filed as violence. MEASURED on Drive at
     G, 1:05:11: a hammer attack in a dressing room is filed under Nudity, was asked gently,
@@ -1192,7 +1184,7 @@ def _ends_on_who(words):
 
 
 # AT G (`soft`): what a softened line says instead, and what it may not say at all. The rewrites
-# are the user's own example ("don't say they had sex, say they kissed"); a sentence that still
+# are the user's own example (sex is told as a kiss); a sentence that still
 # carries a word from G_WORDS after them is dropped.
 _SOFTER = (
     (re.compile(r"\b(?:are|is)\s+(?:having sex|making love|sleeping together)\b", re.I), "kiss"),
@@ -1234,8 +1226,8 @@ G_WORDS = frozenset((
 ))
 
 
-# THE VIOLENCE, TONED DOWN WITH THE TIER (user-dictated 2026-12-27: "that can be toned down the
-# lower the rating is selected"). PG-13 and PG ask for it (_violence_question) and these
+# THE VIOLENCE, TONED DOWN WITH THE TIER (user-dictated 2026-12-27). PG-13 and PG ask for it
+# (_violence_question) and these
 # hold a line to it when the model says more than it was asked for; G asks what PG asks and
 # is toned down here alone (2026-12-28: _violence_question says why).
 #   PG-13  "A man is shot in the head and killed."     as said
@@ -2239,8 +2231,7 @@ def notes(spans, answers, banned=None, tier=None, rate=None, told=None):
     "start_frame", "end_frame", "text"}. `dropped` counts the answers that are not shown, by
     reason.
 
-    ONE LINE A SPAN, IN ITS OWN TIME, ONE AFTER ANOTHER (user-dictated 2026-12-27: "it should
-    be sequential, a description shouldn't last more than 5 seconds"). A line never takes a
+    ONE LINE A SPAN, IN ITS OWN TIME, ONE AFTER ANOTHER (user-dictated 2026-12-27). A line never takes a
     neighbour's time and neighbours are never joined into one long line, which is what held
     a sentence up for 16 s before that day. A span that would only say again what a line of
     the same black screen said in the last REPEAT_SECONDS shows nothing (nothing_new): the

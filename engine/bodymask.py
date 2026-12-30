@@ -5,9 +5,8 @@ filters chosen before the scan nobody looks for bodies or faces (pass1, `detect_
 of this module is `cover_at`, by the mask gate (maskqc): for a black screen that is the whole frame. The rest
 is how the covers of the maps before that day were made.
 
-User-dictated 2026-10-06: "make sure the entire body is blacked out if nudity is detected, with the
-face cut out of that blackout, literally cut out, if the black rectangle naturally overlaps the face,
-the face takes priority, and gets cut out so it's not covered".
+User-dictated 2026-10-06: where nudity is found the whole body is blacked out, and the face is cut out
+of that black where the two overlap.
 
 So a nudity cover is no longer the detected part padded 35%: it is the BODY of the person the
 detection belongs to — Apple Vision's person rectangle on the full-resolution frame, kept by the
@@ -15,10 +14,9 @@ worker since this change — minus every face that touches it. Where the body co
 overlap, the face is visible. The same holds for a nudity moment that escalates to a full-frame
 blackout: the frame goes black around the faces.
 
-BUT EXPOSED NUDITY OUTRANKS THE FACE (user-dictated 2026-10-06: "exposed nudity should never happen
-in the face's priority cutout (if a nipple is visible just around the face, that should be blacked
-out)") — and only the nudity itself does: "the boosted sized black boxes around the specific nudity
-areas shouldn't overlap close to the face". So a detection is painted in two layers. Its PADDED box
+BUT EXPOSED NUDITY OUTRANKS THE FACE (user-dictated 2026-10-06): what is bare right beside a face is black
+all the same, but only that itself does,
+not the wide margin round it. So a detection is painted in two layers. Its PADDED box
 (the 35% over-coverage this pipeline always drew) is cut by faces like the body is; its CORE — the
 detection box with a small CORE_PAD — is painted on top of everything and never cut. Priority, highest
 first: the detected part itself, then faces, then the padding and the rest of the body.

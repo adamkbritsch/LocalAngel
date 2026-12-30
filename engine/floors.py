@@ -63,10 +63,9 @@ MIN_SEPARATION = 1.5
 #
 # EVERYTHING ABOVE THIS LINE ANSWERS ONE QUESTION — how many spurious cards will a person tolerate
 # — and that was the right question while the review queue was an evening of Adam's time. The goal
-# changed, in his words: "it's semi-automatic, which means it just needs to present its findings to
-# the user, which also means it needs to find every single nudity or violence moment, no mistakes,
-# but it can make mistakes on whether something not graphic is graphic, it just needs to show the
-# information to me (or you) so we can decide."
+# changed: the app is semi-automatic. It shows a person everything it finds, so it may never miss a moment;
+# how graphic
+# one is it may judge wrong, because the person decides.
 #
 # Under that goal the two errors stop being comparable. A false positive costs one adjudication. A
 # false negative ships nudity into a family's living room AND NOBODY EVER LEARNS IT HAPPENED. Of the

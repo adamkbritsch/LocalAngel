@@ -1,7 +1,7 @@
 """ShieldGemma 2 as a second PROPOSER of frames, beside NudeNet — never the final word.
 
-User-dictated 2026-10-06: "don't have it the final thing just another step that brings up more
-possible frames, nudenet and shieldgemma 2, then the final pass". NudeNet names body parts and is
+User-dictated 2026-10-06: never the last word, one more step that brings up possible frames: NudeNet and
+ShieldGemma 2, then the final pass. NudeNet names body parts and is
 blind where its crops and tiles are (red light, a far figure, a dark frame); ShieldGemma 2 is a 4B
 vision model trained to answer "does this image violate this policy", which fails differently. A frame
 either one raises goes to the final pass (a person or Claude); neither one decides anything alone.

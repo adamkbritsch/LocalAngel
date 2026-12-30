@@ -69,8 +69,8 @@ class SexualLines(unittest.TestCase):
                                  (tier, said))
 
     def test_a_line_that_carries_the_plot_is_reworded_not_dropped(self):
-        """The user's order (2026-12-28): the sound behind a black screen "should still stick
-        to the plot, that's the 2nd most important point, immediately behind censorship". A
+        """The user's order (2026-12-28): the sound behind a black screen keeps to the plot,
+        which comes right after censorship. A
         line that names an act keeps what it does in the story in the level's own words."""
         for said, literal, plain, soft in (
                 ("He raped her.", "He raped her.", "He attacked her.", "He hurt her."),
@@ -287,8 +287,8 @@ D = "\u2014"
 
 
 class NothingTheStoryNeedsIsDropped(unittest.TestCase):
-    """The user, 2026-12-28: the sound behind a black screen "should still stick to the plot,
-    that's the 2nd most important point, immediately behind censorship". So a line loses the
+    """The user, 2026-12-28: the sound behind a black screen keeps to the plot,
+    which comes right after censorship. So a line loses the
     words its level can't have, never the whole of what it says."""
 
     def test_a_refusal_always_stays(self):
@@ -389,8 +389,7 @@ class TheWordBehindTheDash(unittest.TestCase):
 
 
 class SillyAtG(unittest.TestCase):
-    """The user, 2026-12-28: "on g tier have fun with the swear word replacements, they should
-    be silly words"."""
+    """The user, 2026-12-28: at G the swear words become silly ones."""
 
     def test_a_swear_word_is_a_silly_one(self):
         for said, muted, want in (

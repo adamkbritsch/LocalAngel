@@ -9,8 +9,8 @@ from somebody else's device, could never fire on the machine that does the loggi
 asked with `ip -j` (JSON, always installed) and /sys/class/net; everything after the readers is
 one code path, because both give parse_ifconfig's shape. "The Mac" below means "this machine".
 
-User-dictated 2026-10-07: "make sure the download/upload thing exactly replicates how visionary
-handles downloading and uploading, the ethernet prioritization, everything visionary does". This is
+User-dictated 2026-10-07: downloads and uploads work exactly as Visionary's do, the preference for
+ethernet included. This is
 Visionary's engine/nas_link.py (2026-09-30 onward), ported as Expurgate's own code — never imported
 from Visionary, which may not be installed (CLAUDE.md: never depend on Visionary).
 

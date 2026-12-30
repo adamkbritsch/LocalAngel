@@ -181,8 +181,8 @@ class VidAngelWordingTests(unittest.TestCase):
                          "A medical or bodily scene \u2014 picture blacked out, sound muted")
 
     def test_a_gesture_is_called_a_gesture(self):
-        """Live-caught 2026-12-27 (user: "it said 'sex scene' while the 2 men were talking in
-        a restaurant"): the tag was a raised middle finger, filed under Sex."""
+        """Live-caught 2026-12-27 (a talk in a restaurant was called a sex scene): the tag was a raised
+        middle finger, filed under Sex."""
         import vidangel
         self.assertEqual(self._say("nudity", vidangel.GESTURE_LABEL, "blackout"),
                          "A crude gesture \u2014 picture blacked out")
@@ -203,9 +203,8 @@ class VidAngelWordingTests(unittest.TestCase):
                          "sexual content")
 
     def test_at_g_the_reason_does_not_say_they_had_sex(self):
-        """User-dictated 2026-12-27, of the sentence under the reason: "if the setting is set
-        to 'g' then don't say they had sex, say they kissed, lying is okay or revising the
-        statement if the plot is still maintained". The reason above a G sentence that said
+        """User-dictated 2026-12-27, of the sentence under the reason: sex is told as a
+        kiss. The reason above a G sentence that said
         "They kiss" still read "A sex scene": one screen said both (seen 2026-12-28)."""
         sex = {"id": "m", "category": "nudity", "label": "Sex", "decision": "blackout+mute",
                "shot_id": None}
@@ -238,7 +237,7 @@ class VidAngelWordingTests(unittest.TestCase):
         self.assertEqual(captions.subject_of(sex), "a sex scene")
 
     def test_a_scene_that_may_have_a_sound_of_its_own_says_nothing_of_the_sound(self):
-        """User-dictated 2026-12-28: "remove them while keeping the background noises". Once a
+        """User-dictated 2026-12-28: the background stays. Once a
         scene keeps its music and its room, "sound muted" is untrue over it, and the line is
         drawn before anybody knows whether that sound could be made: it says why the picture
         is black and leaves the sound out."""
@@ -309,8 +308,8 @@ class VidAngelWordingTests(unittest.TestCase):
                          captions.UNNAMED_WORDS)
 
     def test_no_black_screen_is_worded_for_a_word_heading(self):
-        """User-dictated 2026-12-28: "the picture should never black out when the only trigger
-        is a swear word". No black screen can carry a word heading, so none has words."""
+        """User-dictated 2026-12-28: never for a swear word alone. No black screen can carry a word heading,
+        so none has words."""
         self.assertNotIn("onscreen", captions.CATEGORY_WORDS)
         for words in list(captions.CATEGORY_WORDS.values()) + list(captions.VIDANGEL_WORDS.values()):
             self.assertNotIn("on screen", words)
@@ -473,8 +472,7 @@ class LinesTests(unittest.TestCase):
 
 
 class ReadingTests(unittest.TestCase):
-    """User-dictated 2026-12-27: "the writing on black screens needs to be reformatted, they
-    need to be able to read it within the span of it appearing"."""
+    """User-dictated 2026-12-27: it can be read in the time it is up."""
 
     VIOLENCE = {"id": "a", "category": "violence", "label": "Graphic Violence",
                 "decision": "blackout", "shot_id": None}
@@ -633,8 +631,7 @@ class PlacementTests(unittest.TestCase):
 
 
 class SpokenPlacementTests(unittest.TestCase):
-    """The film's own captions, at the bottom where subtitles are (user-dictated 2026-12-27:
-    "captions should always appear inside blacked out scenes")."""
+    """The film's own captions, at the bottom where subtitles are (user-dictated 2026-12-27)."""
 
     SCOPE = (3840, 1600, 0, 280)
     DRAWN = {"One": (1000, 80, 64), "Who were they?": (800, 80, 64),

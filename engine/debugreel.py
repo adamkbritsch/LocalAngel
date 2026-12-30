@@ -1,10 +1,10 @@
 #!/usr/bin/python3
 """A debug reel: a finished edition cut down to the moments that were changed.
 
-NOT A FEATURE, and nothing in the app or the pipeline calls it (user, 2026-12-27: "this isn't a
-feature, it's just for me and you to bug test expurgate"). Asked for the same day, when Drive
-(2011) became the first film to pass every gate: "add a debug copy that's the output copy except
-it just includes the cut moments and some of the cut swearwords. it can be 1080p".
+NOT A FEATURE, and nothing in the app or the pipeline calls it (user, 2026-12-27: only for
+testing the app). Asked for the same day, when Drive
+(2011) became the first film to pass every gate: a copy that
+holds only the black screens and some of the muted words, 1080p is enough.
 
 Checking an edition by eye meant scrubbing a 100-minute film for 23 black screens and 55 muted
 words. The reel is those places and nothing else, each with a few seconds either side so the
@@ -16,8 +16,8 @@ cut from an edition (frame count never changes), so the map's frame numbers are 
 
 EVERY JUMP IS ANNOUNCED ON THE PICTURE. The first reel (Drive, 2026-12-27) went from one clip
 straight to the next, and its only labels were a subtitle track Plex did not show. Watching it,
-the user reported the EDITION as broken: "it looks like it is skipping things, not blacking
-things out, it should black out things, never skip things". The edition skipped nothing (its
+the user reported the EDITION as broken: it seemed to skip things instead of blacking them out. The edition
+skipped nothing (its
 frame count was the original's, 144,683); the reel did, silently. So each clip now opens with a
 card burned into the picture: that this is a debug reel and not the edition, how much unchanged
 film the reel has just left out, and what the clip is about to show. The card is drawn by the
@@ -28,8 +28,8 @@ and drifted a frame a join (its sound is cut in 32 ms blocks): the last label wa
 The clips are joined first and the place of every card is read back from the joined file.
 
 ONE PICTURE STREAM AND ONE SOUND TRACK, NEVER FILES JOINED BY A MUXER (live-caught 2026-12-27,
-user, of the second reel: "at 4 minutes the audio isn't aligned anymore", then "after pause
-unpause it isn't out of sync"). Each clip was its own little film with its own E-AC3 encode,
+in the second reel: from the fourth minute on the sound was off, and right again after a pause). Each clip
+was its own little film with its own E-AC3 encode,
 and mkvmerge laid them end to end. MEASURED on that reel: a hole in the sound at every one of
 its 26 joins (14 to 82 ms, 487 ms by the fourth minute, 1.08 s by the end), and a stalled
 frame in the picture at every join as well. A player plays sound straight through a hole, so
@@ -46,8 +46,8 @@ listen, one only read in the subtitles, one muted as a six-second stretch becaus
 place it. Each kind is a different path through the engine, and a sample that happened to hold
 one kind would check one path.
 
-THREE REELS, ONE A LEVEL (user, 2026-12-29: "have 3 debug reels, g, pg, and pg-13", "and have them
-include more context footage around the blacked out parts"). So a reel can hold more than one film,
+THREE REELS, ONE A LEVEL (user, 2026-12-29, with more of the film round each black part). So a reel can hold
+more than one film,
 or only some scenes of one (`only`), a black screen has 30 s before it and 20 s after, beginning at
 a shot, and no clip begins or ends inside a line. With the render's own notes (`fill`, `voices`) a
 label says what the sound of a place IS now. <reel>.times.txt lists where everything is in the reel.

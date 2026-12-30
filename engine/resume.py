@@ -1,8 +1,7 @@
 """A killed or deactivated scan picks up where it stopped.
 
-User-dictated 2026-10-07: "I killed the app and started it again and it started all the way from the
-fucking beginning, fix that" — and then "it should continue where it left off when re-activated, not
-at the beginning of the step". A Pass 1 is hours of work — Drive (2011): download 17 min, extract 14,
+User-dictated 2026-10-07: after a restart, or switched off and on, it goes on where it left off, not at the
+beginning of the film or of the step. A Pass 1 is hours of work — Drive (2011): download 17 min, extract 14,
 transcribe 6, detection 2 h 42 — and every stage leaves its output in the film's own scratch folder.
 Nothing used to look at it: the restarted scan truncated the 47 GB source it had finished downloading
 and redid every stage from frame 0.

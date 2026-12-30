@@ -18,7 +18,7 @@ class SubtractTests(unittest.TestCase):
             self.assertEqual(bm.intersect(r, face), None, "no strip may cover the face")
 
     def test_a_face_overlapping_the_body_edge_still_wins(self):
-        """'if the black rectangle naturally overlaps the face, the face takes priority'"""
+        """Where the black and the face overlap, the face wins."""
         body, face = (0.2, 0.3, 0.4, 0.6), (0.3, 0.2, 0.2, 0.2)    # face pokes out of the top
         rects = bm.subtract(body, [face])
         self.assertAlmostEqual(area(rects), 0.24 - 0.2 * 0.1)
@@ -127,10 +127,8 @@ class ExpandTests(unittest.TestCase):
         self.assertAlmostEqual(sum(k["w"] * k["h"] for k in at24), 0.4 * 0.8)
 
     def test_a_nipple_next_to_the_face_stays_covered_but_its_padding_does_not_eat_the_face(self):
-        """User-dictated 2026-10-06: "exposed nudity should never happen in the face's priority
-        cutout (if a nipple is visible just around the face, that should be blacked out)" — and "the
-        boosted sized black boxes around the specific nudity areas shouldn't overlap close to the
-        face". The part's core is painted over the face hole; its padding is cut by it."""
+        """User-dictated 2026-10-06: what is bare right beside a face is black all the same, but not the wide
+        margin round it. The part's core is painted over the face hole; its padding is cut by it."""
         t = self._track([{"start_frame": 0, "end_frame": 48,
                           "keyframes": [{"frame": 0, "x": 0.35, "y": 0.1, "w": 0.1, "h": 0.15}]}])
         core = (0.40, 0.22, 0.03, 0.03)             # the nipple, just inside the face hole's edge

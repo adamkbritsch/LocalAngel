@@ -240,7 +240,7 @@ class MigrateTests(unittest.TestCase):
 
 class ReusedTests(unittest.TestCase):
     def test_a_reused_step_says_so_instead_of_a_near_zero_duration(self):
-        """Adam, 2026-10-07: "why was the nudity check zero seconds, that seems like a bug"."""
+        """The user, 2026-10-07: zero seconds looks like a bug."""
         p = pg.new()
         pg.begin(p, "detect", 100.0)
         pg.mark_reused(p, "detect", 100.7, "reused from an earlier run: 15844 detections over 12057 frames")
@@ -264,8 +264,7 @@ class ReusedTests(unittest.TestCase):
         self.assertEqual((s["status"], s.get("reused")), ("done", True))
 
 class DecideStepTests(unittest.TestCase):
-    """The first step in every film's list (user-dictated 2026-12-27: "the deciding happens
-    before everything")."""
+    """The first step in every film's list (user-dictated 2026-12-27)."""
 
     def test_it_is_the_first_step_and_an_older_saved_record_gains_it(self):
         self.assertEqual(pg.new()["steps"][0]["key"], "decide")

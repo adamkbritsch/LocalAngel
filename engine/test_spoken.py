@@ -275,8 +275,7 @@ class FromWordsTests(unittest.TestCase):
 
 class LinesTests(unittest.TestCase):
     def test_a_line_is_on_the_frames_its_caption_is_up_for(self):
-        """User-dictated 2026-12-27: "they appear when they would appear if the blacked out
-        scene didn't occur"."""
+        """User-dictated 2026-12-27: at the time it would have had anyway."""
         rows, info = spoken.lines([track(10, 20)], [cue(12, 14, "Who were they?")], [], RATE)
         self.assertEqual(rows, [{"id": "say0001", "start_frame": 288, "end_frame": 336,
                                  "text": "Who were they?"}])

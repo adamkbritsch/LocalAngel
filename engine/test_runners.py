@@ -503,8 +503,7 @@ class Pass1Tests(Harness):
 
 
 class DecideFirstTests(Harness):
-    """User-dictated 2026-12-27: "the deciding happens before everything, then all the processing
-    happens until it spits out the final file"."""
+    """User-dictated 2026-12-27: the choosing comes before any work."""
 
     PLAN = {"groups": {"word:fuck": "keep"}, "tags": {}}
 
@@ -595,7 +594,7 @@ class DecideFirstTests(Harness):
 
 class PipelineRecordTests(Harness):
     def test_a_scan_leaves_a_live_record_the_app_can_draw(self):
-        """2026-10-06, "I want to see what's happening": the step a film reached and how long each
+        """2026-10-06: the step a film reached and how long each
         took are kept on disk beside the work list, not only in an event log."""
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))
@@ -620,8 +619,8 @@ class PipelineRecordTests(Harness):
     def test_a_film_already_on_this_disk_is_not_a_download_of_no_seconds(self):
         """Live-caught 2026-12-28 on Pulp Fiction: the pipeline was switched off and on again
         during its scan, the film was still on the disk, and its finished page read "Download
-        0.4 s" and "Fetch for render 0.7 s" for a 46 GB film. The same reading Adam called a
-        bug on 2026-10-07 ("why was the nudity check zero seconds"): a step that found its
+        0.4 s" and "Fetch for render 0.7 s" for a 46 GB film. The same reading the user called a
+        bug on 2026-10-07: a step that found its
         work done carries the reused mark and no time."""
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))
@@ -816,8 +815,7 @@ def _wait_stopped(sup, seconds=5.0):
 
 
 class AutoStopTests(Harness):
-    """User-dictated 2026-10-07: "once everything is done being processed in the pipeline that can be
-    processed mechanically, the activate needs to deactivate automatically"."""
+    """User-dictated 2026-10-07: once everything a machine can do is done, the pipeline switches itself off."""
 
     def test_a_queue_left_only_to_people_switches_it_off(self):
         self._map("f1", "awaiting_review")
@@ -1757,8 +1755,7 @@ class WiringTests(Harness):
         self.assertEqual(sent, ["/Media/Movies/A (2001)", "/MediaVolume3/expurgate-out"])
 
     def test_a_render_is_told_whether_ai_summaries_are_switched_on(self):
-        """The "ai_summaries" setting (user-dictated 2026-12-27: "make the ai summaries optional
-        behind a swatch in settings"): read as each render starts, so a flip applies to the
+        """The "ai_summaries" setting (user-dictated 2026-12-27): read as each render starts, so a flip applies to the
         next film without a relaunch."""
         import pass2
         import settings as settings_mod
@@ -1956,8 +1953,8 @@ class ThreadTests(Harness):
 
 
 class DeactivateStopsTheWorkTests(Harness):
-    """User-dictated 2026-10-07: "the deactivate should ACTUALLY deactivate the pipeline", and
-    "it should continue where it left off when re-activated"."""
+    """User-dictated 2026-10-07: switching off really stops the work, and switched on again it goes on where
+    it was."""
 
     def test_deactivate_cancels_the_pass_in_flight_and_keeps_the_source(self):
         import cancel
@@ -2253,8 +2250,8 @@ class MeasurementTests(Harness):
 
 
 class AiPauseTests(Harness):
-    """The AI-session auto-pause (2026-12-26, the Ally move). Adam: "an ai session should
-    automatically pause any processing in expurgate until the ai session is done". The backend on
+    """The AI-session auto-pause (2026-12-26, the Ally move). The work pauses by itself while an AI session
+    is on. The backend on
     11435 answers only WHILE a session is awake, so: it answers -> freeze; it has stopped
     answering -> carry on.
 

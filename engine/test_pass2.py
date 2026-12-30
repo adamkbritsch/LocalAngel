@@ -189,8 +189,7 @@ class CutModeTests(unittest.TestCase):
 
 
 class WholeScreenTests(unittest.TestCase):
-    """User-dictated 2026-12-27: "get rid of any selective 'black out' settings ... it should
-    just be muted fully and blacked out, or just blacked out". Every approved picture moment is
+    """User-dictated 2026-12-27. Every approved picture moment is
     the whole screen for its span: no box, no body cover, no face cut out of the black."""
 
     def _moment(self, decision="blackout", **kw):
@@ -851,8 +850,8 @@ class CopyPlanTests(unittest.TestCase):
 
 
 class SummarySwitchTests(unittest.TestCase):
-    """AI SUMMARIES ARE OPTIONAL (user-dictated 2026-12-27: "make the ai summaries optional
-    behind a swatch in settings"). Off: the model is not asked, and the edition is not the one
+    """AI SUMMARIES ARE OPTIONAL (user-dictated 2026-12-27). Off: the model is not asked, and the edition is
+    not the one
     the same map makes with them on."""
 
     SM = {"tier": "PG", "shots": [0, 240], "moments": [
@@ -1122,8 +1121,8 @@ class CopySeekTests(unittest.TestCase):
         self.assertLess(t, nxt * 1001 / 24000.0)
 
     def test_the_copy_seek_allows_for_the_step_back_ffmpeg_takes(self):
-        """Live-caught 2026-12-27 (user: "it shows blood for a split second before cutting
-        away"; "the audio isn't aligned anymore"). ffmpeg takes 3/23 s off an input seek on a
+        """Live-caught 2026-12-27 (blood for a moment before a cut, and sound out of step). ffmpeg takes 3/23
+        s off an input seek on a
         film with B-frames, so the midpoint after keyframe k landed BEFORE it and every copied
         stretch of Drive began 24 frames early. Asked for 3/23 s more, it lands on k."""
         import timing
@@ -1813,7 +1812,7 @@ class ShipAndResumeTests(unittest.TestCase):
 
 class SoundTrackTests(unittest.TestCase):
     """The edition's one track: its muted words filled when the fill is on and can be made
-    (user, 2026-12-27: "you can use audio outside of that block to fill it in with ai"),
+    (user, 2026-12-27),
     and the plain mutes, exactly as before, whenever it is off or cannot. Never a gate."""
 
     SPANS, FULL = [(2.0, 3.0), (7.0, 7.5)], [(15.0, 17.0)]
@@ -1919,8 +1918,7 @@ if __name__ == "__main__":
 class FullMuteTests(unittest.TestCase):
     """A picture moment decided "black screen AND muted" silences every speaker for its span, and
     that decision — read from the film's subtitles (dialogue.py) — is the only thing that mutes a
-    picture moment. A plain `blackout` keeps all of its sound (user-dictated 2026-12-27: "it
-    should just be muted fully and blacked out, or just blacked out")."""
+    picture moment. A plain `blackout` keeps all of its sound (user-dictated 2026-12-27)."""
 
     def _sm(self, moments):
         return {"moments": moments, "media": {"rate": "24000/1001", "total_frames": 5000}}
@@ -1992,10 +1990,8 @@ class FullMuteTests(unittest.TestCase):
 
 
 class EverySpeakerMuteTests(unittest.TestCase):
-    """A muted word takes every speaker (user-dictated 2026-12-27, of Drive's edition: "I can
-    still hear the swear word, even though it was 'cut', it is quieter but I can still hear it.
-    All audio tracks should mute when something bad is said"; "don't use any audio that happens
-    at the same time as the swear word"). It replaces his rule of 2026-09-23 ("all mutes should
+    """A muted word takes every speaker (user-dictated 2026-12-27, of Drive's edition: all tracks
+    are muted, and no sound of that moment is used again). It replaces his rule of 2026-09-23 ("all mutes should
     be speaker based"): the word muted in the centre was still in the front left and right."""
 
     SPANS = [(10.0, 10.6), (95.25, 96.0)]
@@ -2075,8 +2071,7 @@ class PipeBlameTests(unittest.TestCase):
 
 class SpokenWiringTests(unittest.TestCase):
     """The film's own captions on its black screens (engine/spoken.py; user-dictated
-    2026-12-27: "captions should always appear inside blacked out scenes", and later that day
-    "the subtitles shouldn't appear on blacked blocks that still have sound")."""
+    2026-12-27: inside black scenes, but not where the sound still plays)."""
 
     RATE = "24/1"
     SM = {"tier": "PG", "moments": [
@@ -2243,8 +2238,7 @@ class SpokenWiringTests(unittest.TestCase):
         self.assertGreaterEqual(pass2.PICTURE_REV, 7)
 
     def test_a_swear_word_never_blacks_the_picture_in_the_render(self):
-        """User-dictated 2026-12-28: "the picture should never black out when the only trigger
-        is a swear word". A map made the day before still says "blackout+mute" under the word
+        """User-dictated 2026-12-28. A map made the day before still says "blackout+mute" under the word
         heading's own category; loaded today it blacks no frame and its stretch is silent."""
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)

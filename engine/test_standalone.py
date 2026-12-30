@@ -1,5 +1,5 @@
-"""Expurgate on a Mac WITHOUT Visionary (user-dictated 2026-10-07: "this app needs to completely
-function even if visionary isn't on this computer"). Each test removes one thing Visionary would have
+"""Expurgate on a Mac WITHOUT Visionary (user-dictated 2026-10-07: the app works whole without it). Each test
+removes one thing Visionary would have
 provided and checks Expurgate still does its whole job."""
 
 import json

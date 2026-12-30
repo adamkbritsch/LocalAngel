@@ -1,8 +1,8 @@
 """Put the separation model's files in worker/separator, and prove they are the right ones.
 
 The model that tells a voice from the room either side of a muted word (separator.py,
-run_fill.py) is a folder in this repo like the describing model, for the same reason (user,
-2026-12-27, of that one: "have the model itself in the repo, so it's a part of expurgate"):
+run_fill.py) is a folder in this repo like the describing model, for the same reason (user-dictated
+2026-12-27):
 the worker opens the folder and never the network, and MODEL.json there pins the source, the
 revision and every file's size and checksum. Its weights (84 MB) are out of git and fetched
 once a machine, by this:

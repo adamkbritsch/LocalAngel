@@ -1,8 +1,8 @@
 # New audio, made so that a picture can be made to fit it later
 
-User-dictated 2026-12-28:
-- "if you are talking about the 1:30 audio thing yes they did, but I want every mute covered with an audio thing"
-- "plan the audio out with the assumption that later on we will create video to sync to it"
+The user's orders of 2026-12-28:
+- every mute is covered with sound;
+- the sound is planned so that video can be made to fit it later.
 
 So THE SOUND IS THE MASTER. It is made first and judged by ear alone; a later step may redraw
 mouths to fit it, and that step reads this audio and never changes it. No video step exists yet

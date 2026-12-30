@@ -175,9 +175,8 @@ def review_floor(label, cal=None):
     could show them: 0.598 lost by two thousandths, and 0.554, 0.488, 0.447 and 0.444 with no moment
     anywhere near their frames. Meanwhile ARMPITS_EXPOSED, severity 1 and never masked, had a floor
     of 0.40 and raised fifteen cards. The app's one job is not to miss, and the number that decided
-    what it showed had been chosen to make boxes clean (user-dictated: "it needs to find every single
-    nudity or violence moment, no mistakes, but it can make mistakes on whether something not graphic
-    is graphic").
+    what it showed had been chosen to make boxes clean (user-dictated: every moment is found, without
+    fail; how graphic one is may be judged wrong).
 
     WHY THE BUILT-IN TABLE IS THE RECALL FLOOR, rather than something lower. Those numbers are
     themselves measured against clean content — FEMALE_BREAST_EXPOSED 0.24 is recorded as "was 0.18;

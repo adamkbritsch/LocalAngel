@@ -63,8 +63,8 @@ def _read(path):
 def _config(own=None, visionary=None, environ=None):
     """Plex's URL and token — never committed, never printed.
 
-    EXPURGATE'S OWN FIRST (user-dictated 2026-10-07: "this app needs to completely function even if
-    visionary isn't on this computer"). It used to read Visionary's config and nothing else, so on a
+    EXPURGATE'S OWN FIRST (user-dictated 2026-10-07: the app works whole without Visionary). It used to read
+    Visionary's config and nothing else, so on a
     Mac without Visionary every film lost its cast names. Order: EXPURGATE_PLEX_URL/_TOKEN, then
     ~/.expurgate/config.json `plex_url`/`plex_token`, then Visionary's config as a fallback only. A
     url and a token are taken from the same place, never mixed across sources."""

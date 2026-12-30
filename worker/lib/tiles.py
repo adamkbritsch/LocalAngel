@@ -1,7 +1,7 @@
 """The tile tier: NudeNet on overlapping full-resolution tiles, on every frame. ON BY DEFAULT.
 
-WHY THIS EXISTS (user-dictated 2026-10-05: "it doesn't understand nudity that doesn't happen with
-faces"). Every detection the pipeline makes at useful resolution comes from a person CROP, and the
+WHY THIS EXISTS (user-dictated 2026-10-05: nudity with no face beside it was not found). Every detection the
+pipeline makes at useful resolution comes from a person CROP, and the
 crops come from Apple Vision's human-rectangle request. MEASURED on 728 full-resolution frames of
 real dense content: Vision finds a person on 73.1% of frames that contain a face and on only 27.1%
 of frames that do not — and returns nothing at all on 36.7% of frames overall. On those frames the

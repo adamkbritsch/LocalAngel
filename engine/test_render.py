@@ -528,7 +528,7 @@ class EditionTagTests(unittest.TestCase):
         self.assertEqual(got, "Arrival (2016) {tmdb-329865} [2160p] {edition-Filtered PG}.mkv")
 
     def test_the_custom_filters_follow_the_tier(self):
-        """User-dictated: "{edition-Filtered PG} ... start with this and add the custom filters"."""
+        """User-dictated: the rating, then the custom filters."""
         self.assertEqual(render.edition_title("PG"), "Filtered PG")
         self.assertEqual(render.edition_title("PG", {"also": ["hell", "ass"], "keeps": []}),
                          "Filtered PG, also hell, ass")
@@ -582,8 +582,8 @@ if __name__ == "__main__":
 
 
 class NeverTouchesTheOriginalTests(unittest.TestCase):
-    """The standing constraint on this whole project, in Adam's words: "Never modify or overwrite
-    original media files. All outputs are sidecars or new files." It is the one rule where a single
+    """The standing constraint on this whole project: original media files are never changed or overwritten,
+    everything made is a new file. It is the one rule where a single
     violation is unrecoverable — the source is a 33 GB file he owns and there is no undo."""
 
     SOURCES = [

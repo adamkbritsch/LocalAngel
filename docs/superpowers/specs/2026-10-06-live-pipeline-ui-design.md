@@ -1,7 +1,7 @@
 # Live pipeline UI (2026-10-06)
 
-Adam: "update the app's ui, like completely rethink it, I want to see what's happening."
-Scope he chose: the film pipeline, live, and why a film is waiting or stuck. Fixed window size.
+The order: rethink the UI completely, so that one sees what is happening.
+Scope chosen: the film pipeline, live, and why a film is waiting or stuck. Fixed window size.
 Layout C: a sidebar of films, the selected film's detail on the right with its step timeline above
 the review. He approved it and said to build it.
 

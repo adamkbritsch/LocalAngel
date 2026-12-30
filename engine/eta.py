@@ -14,7 +14,7 @@ and a live step never says zero:
     scene decode, a throttled transfer) beats averaging per-report speeds;
   - MIN_EVIDENCE_SECONDS: no rate, and no model ETA, until a step has actually been moving for
     two minutes. Before that progress.tick falls back to the naive extrapolation so EVERY step
-    shows a number from its first report (Adam, 2026-12-26: "an eta for every step") and the
+    shows a number from its first report (user-dictated 2026-12-26) and the
     model takes over once it means something;
   - TAIL_MIN_SECS: a step still alive never claims zero seconds left.
 

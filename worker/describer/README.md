@@ -2,8 +2,8 @@
 
 This folder IS the model that writes the "AI summaries": the one sentence under a black
 screen's reason that says what is happening behind it (`engine/describe.py`,
-`worker/lib/run_describe.py`). It is part of LocalAngel (user-dictated 2026-12-27: "have the
-model itself in the repo, so it's a part of expurgate") and is opened with `local_files_only`,
+`worker/lib/run_describe.py`). It is part of LocalAngel (user-dictated 2026-12-27) and is opened with
+`local_files_only`,
 so a render never reaches the network.
 
 - Which model, which revision, and every file's size and checksum: `MODEL.json`.

@@ -440,16 +440,14 @@ def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
     re-encode, which is why the filtered edition ships one E-AC3 track and the untouched original
     keeps its Atmos (user-dictated). E-AC3 direct-plays on every client in the house.
 
-    A MUTED WORD SILENCES EVERY SPEAKER (user-dictated 2026-12-27: "I can still hear the swear
-    word ... All audio tracks should mute when something bad is said"). The renderer passes the
+    A MUTED WORD SILENCES EVERY SPEAKER (user-dictated 2026-12-27: all tracks). The renderer passes the
     word spans as `mute_spans` and no `channel_mutes`, so the whole track is gated. His rule of
     2026-09-23 ("no mute should mute every single speaker, just the source that the sound comes
     from") took the centre channel alone: MEASURED on a 7.1 mix, dialogue sits 10.6 dB above
     the front left and right, which is quieter there, not absent. `channel_mutes`
     ({channel: [(start_s, end_s)]}) is that older path; nothing in the renderer uses it now.
 
-    `full_mutes` are spans where a SCENE's sound goes (user-dictated 2026-12-27: a picture
-    moment is "muted fully and blacked out, or just blacked out"). They are gated on the whole
+    `full_mutes` are spans where a SCENE's sound goes (user-dictated 2026-12-27). They are gated on the whole
     mix, after any per-speaker gate, on the shipping layout.
 
     Mutes are in SECONDS rather than frames, because audio has no frames; the caller converts from the
@@ -588,9 +586,8 @@ def build_mux_command(mkvmerge, hevc, audio, out, texts=None, fps=None, seed=Non
 # named by adding " {edition-Filtered PG}" to the end of that. Plex reads the FIRST tag in a name
 # and nothing after it: it filed the filtered copy under "Theatrical", as a second version of
 # the original's own item, with nothing on screen to tell a 44 GB film from its filtered copy.
-# Asked the same hour (user-dictated): the edition "should say {edition - PG, followed by any
-# custom filters}", and of "{edition-Filtered PG}": "this is good starting point, start with
-# this and add the custom filters".
+# Asked the same hour (user-dictated): the edition names the rating first, then the
+# custom filters.
 #
 # So the name carries exactly one tag, where the film's own tag was (at the end when it had
 # none): "Filtered <tier>", then the custom filters (plan.custom), then the film's own edition

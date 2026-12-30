@@ -328,8 +328,7 @@ class DecisionFitTests(unittest.TestCase):
         self.assertFalse(segmap.decision_fits("language", "blackout"))
 
     def test_a_picture_moment_is_blacked_out_with_or_without_its_sound_and_nothing_else(self):
-        """User-dictated 2026-12-27: "it should just be muted fully and blacked out, or just
-        blacked out". No tracked box, nothing cut out, and no `skip` (which rendered nothing)."""
+        """User-dictated 2026-12-27. No tracked box, nothing cut out, and no `skip` (which rendered nothing)."""
         for cat in ("nudity", "violence", "sexual"):
             self.assertEqual(segmap.DECISIONS_FOR_CATEGORY[cat],
                              ("blackout", "blackout+mute", "doesnt_count"))
@@ -337,8 +336,7 @@ class DecisionFitTests(unittest.TestCase):
                 self.assertFalse(segmap.decision_fits(cat, gone), gone)
 
     def test_nothing_under_a_word_heading_is_a_picture_moment(self):
-        """User-dictated 2026-12-28: "the picture should never black out when the only trigger
-        is a swear word". The category a word heading's tag blacked the screen under for one
+        """User-dictated 2026-12-28. The category a word heading's tag blacked the screen under for one
         day has no treatment of its own any more."""
         self.assertNotIn(segmap.ONSCREEN, segmap.DECISIONS_FOR_CATEGORY)
         for cat, allowed in segmap.DECISIONS_FOR_CATEGORY.items():

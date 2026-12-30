@@ -47,8 +47,8 @@ class CommandTests(unittest.TestCase):
                                               film_ranges=kw["film_ranges"])
 
     def test_a_scene_reaches_the_worker_through_the_word_mutes(self):
-        """THE RULE, structurally: "don't use any audio that happens at the same time as the
-        swear word" holds inside a scene too, because the film's own sound of a scene is
+        """THE RULE, structurally: no sound of the moment of the swear word is used again, and that holds
+        inside a scene too, because the film's own sound of a scene is
         decoded through the same gate that silences the word."""
         cmd = self.command()
         graph = cmd[cmd.index("-filter_complex") + 1]

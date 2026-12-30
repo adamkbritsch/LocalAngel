@@ -10,15 +10,13 @@ WHY. The caption was the film's own line, letter for letter, minus the listed wo
 2026-12-28 on Pulp Fiction at PG: the screen was black and silent because of a sex scene and
 read "Will you give me oral pleasure?"; during the assault it printed what the attackers
 shouted ("Yeah! Yeah, baby!"); and two lines VidAngel mutes for what they SAY were printed
-under the mute. The user's rules: "make sure the summary doesn't detract from the main goal of
-'censorship'" and, of a line said again by a voice, "without the sexual undertones"
-(2026-12-27, 2026-12-28); and of a G edition "say they kissed, lying is okay or revising the
-statement if the plot is still maintained".
+under the mute. The user's rules (2026-12-27, 2026-12-28): nothing takes away
+from the censorship; a line said again by a voice has no sexual undertone; and at G sex is told as a kiss, and a
+changed statement is fine while the plot holds.
 
 THE RULE.
   - THE PLOT COMES SECOND, RIGHT AFTER CENSORSHIP (user-dictated 2026-12-28, of the sound behind
-    a black screen: "should still stick to the plot, that's the 2nd most important point,
-    immediately behind censorship"). So a line loses the words its level can't have, never the
+    a black screen). So a line loses the words its level can't have, never the
     whole of what it says; in doubt it stays, reworded.
   - A SEXUAL LINE is reworded so that it keeps what it does in the conversation, down a ladder:
     PG-13 may say people make love or have sex, PG that they make love, G that they kiss. A

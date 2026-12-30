@@ -1,8 +1,8 @@
 """Put the describing model's files in worker/describer, and prove they are the right ones.
 
 WHY THIS EXISTS. The model that says what is behind a black screen is PART OF EXPURGATE: it is
-a folder in this repo (user-dictated 2026-12-27: "have the model itself in the repo, so it's a
-part of expurgate") and the worker opens it with local_files_only, so a render never reaches the
+a folder in this repo (user-dictated 2026-12-27) and the worker opens it with local_files_only, so a render
+never reaches the
 network. Its small files (config, tokenizer, chat template) are in git. Its weights are several
 gigabytes ("the model can be big enough for that machine", the same day) and GitHub refuses any
 file over 100 MB, so they sit in the same folder, out of git, and THIS is how they get there:

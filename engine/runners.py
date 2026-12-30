@@ -362,8 +362,7 @@ def file_is_open(path, lsof="/usr/sbin/lsof"):
     return True
 
 
-# THE AI-SESSION PAUSE (Adam, 2026-12-26, the Ally move: "an ai session should automatically pause
-# any processing in expurgate until the ai session is done"). local-ai's backend on 127.0.0.1:11435
+# THE AI-SESSION PAUSE (user-dictated 2026-12-26, with the move to the Ally). local-ai's backend on 127.0.0.1:11435
 # answers only while it is awake, and stays awake between a session's requests — the session IS the
 # backend's lifetime, so a poll of /health says whether a chat is open. While it answers, LocalAngel
 # starts no new work and SIGSTOPs its children (procs.freeze) so a chat does not fight a 33 GB scan
@@ -402,8 +401,8 @@ def _session_probe():
 class AiSessionPause(object):
     """The pause switch's other half: watches the AI session and freezes the engine's children.
 
-    THE RULE (Adam, 2026-12-26): "an ai session should automatically pause any processing in
-    expurgate until the ai session is done". The backend answers on 11435 only WHILE a session is
+    THE RULE (user-dictated 2026-12-26): while an AI session is on, the work pauses by itself until it is
+    over. The backend answers on 11435 only WHILE a session is
     awake, so an answer means freeze and silence means carry on.
 
     REVIEW 2026-12-27 — THE FIRST VERSION WAS INVERTED. It paused after two FAILED probes and
@@ -572,9 +571,8 @@ class Supervisor(object):
         # THE PASS IS ONLY WAITING (a Plex stream, another transfer, a retry): it is not using the
         # machine, so Visionary is not held off for it. Set by _pipe_changed from the live record.
         self._lease_idle = False
-        # AUTO-DEACTIVATE (user-dictated 2026-10-07): "once everything is done being processed in the
-        # pipeline that can be processed mechanically, the activate needs to deactivate
-        # automatically". What is left then needs a person — a review, a failed film, a mask QC —
+        # AUTO-DEACTIVATE (user-dictated 2026-10-07): once everything a machine can do is done,
+        # the pipeline switches itself off. What is left then needs a person — a review, a failed film, a mask QC —
         # and an armed runner with nothing to do is the thing Visionary keys its yield on.
         self._auto_stop = auto_stop
         self.stopped_because = None         # {"auto", "why", "at"} for the header
@@ -642,8 +640,7 @@ class Supervisor(object):
 
     def _follow_waiting(self, waiting):
         """VISIONARY STEPS ASIDE ONLY WHILE EXPURGATE NEEDS THE MACHINE (user-dictated
-        2026-12-27: "visionary is using it and should step aside gracefully if expurgate needs
-        it"). Live-caught the same hour: a film held at the download because someone was
+        2026-12-27). Live-caught the same hour: a film held at the download because someone was
         streaming from Plex kept Visionary paused the whole time, for a wait that uses nothing.
         The live record says when a pass is only waiting (progress.wait) and when it moves again
         (any step or tick clears it): the lease goes back at the first, and is taken again at the
@@ -928,8 +925,8 @@ class Supervisor(object):
         """The film is on this disk, so `step` is finished. One that found it already here says
         that and carries no time: Pulp Fiction's finished page read "Download 0.4 s" and "Fetch
         for render 0.7 s" for a 46 GB film (live-caught 2026-12-28, the pipeline switched off
-        and on again mid-scan), the reading Adam called a bug on 2026-10-07 ("why was the
-        nudity check zero seconds"). The line does not say WHEN it got here: for the render's
+        and on again mid-scan), the reading the user called a bug on 2026-10-07. The line does not say WHEN
+        it got here: for the render's
         fetch in a film that runs straight through, that was this run's own Download step."""
         import transfer
         if transfer.already_here(why):
@@ -1813,8 +1810,8 @@ class Supervisor(object):
         back NOW rather than when that unit ends — a pass that runs on after Deactivate runs without
         holding Visionary off. The renewer is joined before the release so it cannot re-take it."""
         self._stop.set()
-        # DEACTIVATE STOPS THE WORK, NOW (user-dictated 2026-10-07: "the deactivate should ACTUALLY
-        # deactivate the pipeline"). It used to let the current pass run to its end — hours, for a
+        # DEACTIVATE STOPS THE WORK, NOW (user-dictated 2026-10-07). It used to let the current pass run to
+        # its end — hours, for a
         # scan. The pass is cancelled through its token (its child processes are killed by their
         # watchdogs); the film stays queued with its source and its finished work, and Activate
         # continues it from there (resume.py; the detector from its last frame).

@@ -1,11 +1,11 @@
 """White text on the black box, saying what was removed — so a covered scene is not a mystery.
 
-WHY, user-dictated 2026-09-23: "on the top of black boxes, in white text, explain what's being
-blocked out (whether that's being blocked out via video or audio, or both); this should clarify plot
-stuff, not just saying 'breasts'".
+WHY, user-dictated 2026-09-23: white words on the black say what is hidden, and whether picture, sound or
+both are gone,
+in a way that helps the story.
 
-SEMI-SMART, user-dictated: "it should just say what's happening under the black box and if anything
-is muted what's muted". So the caption is composed from the evidence the pipeline already holds,
+SEMI-SMART, user-dictated: what is going on under the black, and what is muted. So the caption is composed
+from the evidence the pipeline already holds,
 written in plain words a viewer would use, and it never claims more than the evidence supports:
 
   - WHAT IS UNDER THE BOX comes from the detector's own labels, mapped out of their clinical spelling
@@ -47,9 +47,8 @@ FALLBACK_FONTS = ("/System/Library/Fonts/Helvetica.ttc",
 
 MIN_FONT = 20
 
-# WRITING MUST BE READABLE IN THE TIME IT IS ON SCREEN (user-dictated 2026-12-27: "the writing on
-# black screens needs to be reformatted, they need to be able to read it within the span of it
-# appearing"). A reader gets 15 characters a second, the slow end of what subtitle guides allow
+# WRITING MUST BE READABLE IN THE TIME IT IS ON SCREEN (user-dictated 2026-12-27). A reader gets 15
+# characters a second, the slow end of what subtitle guides allow
 # (BBC about 15, Netflix 17 for children and 20 for adults), after half a second to find the
 # line. Everything that decides how much a black screen says is worked out from these two: which
 # form of the reason a short black screen carries (caption_for), how many words the model is
@@ -124,8 +123,7 @@ VIDANGEL_WORDS = {
     # they did not see. By VidAngel's own sentences for 36 films (2026-12-29) nearly all are somebody
     # dead or unconscious (leaf 17) or violence off screen (13); 26 is its odds and ends.
     "Marked scene": "a disturbing scene",
-    # The word headings. No black screen carries one (user-dictated 2026-12-28: "the picture
-    # should never black out when the only trigger is a swear word"; for one day a tag under
+    # The word headings. No black screen carries one (user-dictated 2026-12-28; for one day a tag under
     # them that takes the picture was a black screen). The heading alone, never "... on
     # screen": Drive's one (31:18) is a spoken line, nothing written.
     "Profanity": "profanity",
@@ -180,8 +178,7 @@ def font_path(candidates=None):
 
 
 # AT G THE REASON SAYS LESS, LIKE THE SENTENCE UNDER IT (user-dictated 2026-12-27, of that
-# sentence: "if the setting is set to 'g' then don't say they had sex, say they kissed, lying
-# is okay or revising the statement if the plot is still maintained"). Seen 2026-12-28: a G
+# sentence: sex is told as a kiss, and a changed statement is fine while the plot holds). Seen 2026-12-28: a G
 # black screen read "A sex scene" above "They kiss". His words, applied to the line they
 # were not said of, and to nothing else: nudity, a gesture and violence are named as they are.
 SOFT_TIERS = ("G",)
@@ -198,7 +195,7 @@ PLAIN_SUBJECTS = {"a sexual assault": "an assault", "a sex scene": "a love scene
 def subject_of(moment, tier=None):
     """PURE. What a moment was filtered FOR, in a viewer's words ("graphic violence", "a sex
     scene"). The caption leads with it, and describe.py hands the same words to the model that
-    says what is going on (user, 2026-12-27: "feed that model the reason the scene was cut").
+    says what is going on (user, 2026-12-27).
     `tier` is the edition's, and only a caption gives it: the model is told the truth, it
     has to know what to soften."""
     category = moment.get("category")
@@ -405,8 +402,8 @@ def peers_in_shot(moment, moments):
 # correct film. test_captions holds this layout to that gate's own points.
 #
 # FORMAT 3 (the same day): THE FILM'S OWN CAPTIONS, where subtitles always are, at the bottom
-# (user-dictated: "captions should always appear inside blacked out scenes, they appear when
-# they would appear if the blacked out scene didn't occur"; spoken.py says which lines). Two
+# (user-dictated: inside every black scene, at the times they would have had without it; spoken.py says which
+# lines). Two
 # lines at most, under the gate's lower samples: nothing of them is placed above SPOKEN_TOP.
 FORMAT = 3
 REASON_FRACTION = 0.04       # of the picture's height: 64 px on a 1600-line scope picture

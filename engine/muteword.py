@@ -2,7 +2,7 @@
 """What is said in each muted word's place, for the generated voices: the clean word alone, and the
 whole line with it.
 
-The user, 2026-12-28: "I want every mute covered with an audio thing". That is every muted word of an
+The user, 2026-12-28: every mute is covered with sound. That is every muted word of an
 edition, with the picture showing or not. A mute is covered by the first of these that can be made
 (docs/NEW-AUDIO.md): the clean word in the voice of who said it, the whole line said again, the
 film's own background. This module answers the first two in words; what can be said well enough is

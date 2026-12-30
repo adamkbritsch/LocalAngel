@@ -272,10 +272,8 @@ def carry_decisions(old_moments, new_moments, min_overlap=0.5):
 DECISIONS_FOR_CATEGORY = {
     "language": ("mute", "bleep", "doesnt_count"),
     # TWO TREATMENTS FOR A PICTURE MOMENT, AND NOTHING ELSE (user-dictated 2026-12-27):
-    #   "get rid of any selective 'black out' settings, screen must either be fully blacked out
-    #    or skipped" — so no tracked rectangle (`black_box`) and no "cut + mask"; then
-    #   "actually nothing should be all out skipped, it should just be muted fully and blacked
-    #    out, or just blacked out. that'll make the dolby vision re-application step easier".
+    #   the whole screen or nothing: no tracked rectangle (`black_box`), no "cut + mask" and nothing cut out;
+    #   black with the sound off, or just black, which also keeps the Dolby Vision step simple.
     # `blackout` blacks the whole screen and keeps the sound; `blackout+mute` blacks the screen
     # and silences every speaker for the span. NOTHING REMOVES FRAMES: the filtered edition has
     # exactly the source's frame count, so every Dolby Vision payload stays on the frame it was
@@ -291,8 +289,7 @@ DECISIONS_FOR_CATEGORY = {
     # decision of its own so that everything that looks for black screens leaves its card alone.
     "seen": ("blackout", "box", "doesnt_count"),
 }
-# A SWEAR WORD NEVER BLACKS THE PICTURE (user-dictated 2026-12-28: "the picture should never
-# black out when the only trigger is a swear word"). VidAngel types every tag "audio" or
+# A SWEAR WORD NEVER BLACKS THE PICTURE (user-dictated 2026-12-28). VidAngel types every tag "audio" or
 # "audiovisual" (vidangel.picture), and an audiovisual tag under Profanity, Blasphemy, Slurs or
 # Sexual Reference is a word written on a wall or a line it removes with its shot. For one day
 # (2026-12-27) that was a picture moment of this category, black with the sound off for the

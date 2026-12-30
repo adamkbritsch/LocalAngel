@@ -1,7 +1,7 @@
 """Never move a film over the NAS while someone is watching Plex.
 
-Adam's rule (universal): "when movies are streaming, every single precaution should be taken on the
-nas so that the cpu doesn't spike". The NAS's stream-guard holds a flag file while any Plex session
+The user's rule: while a film is being streamed, the NAS is spared in every way. The NAS's stream-guard holds
+a flag file while any Plex session
 is active, and a multi-gigabyte download or upload is exactly the kind of load it exists to keep off
 the box. The training harvest has honoured that flag since it was written; the app's own pipeline
 did not — caught 2026-10-06, when queueing a test film would have pulled ~10 GB off a NAS that was

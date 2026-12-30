@@ -1,7 +1,7 @@
 # Settings and the Plex throttle (2026-10-06/07)
 
-Adam: "add a settings section like visionary has and include a plex throttle toggle like what
-visionary has". The model is Visionary's header gear popover (macapp/Views.swift SettingsPopover,
+The order: a settings section like Visionary's, with its Plex throttle toggle. The model is Visionary's
+header gear popover (macapp/Views.swift SettingsPopover,
 PlexThrottleRow) and its engine/settings.py.
 
 ## Settings (engine/settings.py -> ~/.expurgate/settings.json)

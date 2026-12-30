@@ -349,8 +349,8 @@ def check_policy():
 
 
 # A contradiction between a calibration and its own evidence costs one of two things, and the project
-# has already decided they are not equal. Adam's brief: "it needs to find every single nudity or
-# violence moment, no mistakes, but it can make mistakes on whether something not graphic is graphic."
+# has already decided they are not equal. The user's brief: every moment is found, without
+# fail; how graphic one is may be judged wrong.
 # So the split here is not by kind, it is by WHAT REVIEW CAN RECOVER.
 #
 # A verdict that costs RECALL is a hard failure. An off label produces no moment; a floor above a
@@ -453,7 +453,7 @@ def check_summaries(on=None, model_dir=None):
 
     A WARNING, never a failure: a black screen with its reason alone is still a correctly
     filtered film. And only a question while the "AI summaries" switch is on (user-dictated
-    2026-12-27: "make the ai summaries optional behind a swatch in settings"): switched off,
+    2026-12-27): switched off,
     the model is not needed and its absence is nothing to report."""
     import describe
     import settings

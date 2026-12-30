@@ -232,7 +232,7 @@ class EditionsTests(_Maps):
 
 
 class LivePipelineTests(_Maps):
-    """2026-10-06, "I want to see what's happening"."""
+    """2026-10-06: one has to see what is happening."""
 
     def tearDown(self):
         server._SUP["supervisor"] = None
@@ -1913,8 +1913,8 @@ class DecideFirstTests(_Maps):
         self.assertTrue(server.start_film(self.PATH, {"groups": {}}, arm=lambda: None)[0])
         self.assertIn(self.PATH, server._persisted_pipelines())
 
-    # ANOTHER EDITION OF A FINISHED FILM (2026-12-28; user: "the experience of expurgate should
-    # mirror the experience in vidangel"). On VidAngel a title's filters can be changed and the
+    # ANOTHER EDITION OF A FINISHED FILM (2026-12-28; user: as on VidAngel). On VidAngel a title's filters
+    # can be changed and the
     # film played again as often as you like. Here a finished film's page was locked, and a
     # second level of the same film (G after PG) meant Remove, add, wait for the lookup, Start.
 

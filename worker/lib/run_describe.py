@@ -3,14 +3,14 @@
 Same seam as the other workers: files on disk plus line markers on stdout.
 Markers: PROGRESS <n>/<total>, DESCRIPTIONS <path>, ERR <reason>.
 
-WHY (user, 2026-12-27: "add a recognition ai that puts text on the black frames explaining
-what's going on, just a small model that's barely an ai"). The engine blacks a scene out and
+WHY (user, 2026-12-27: a small model that puts on the black frames what is going on). The engine blacks a
+scene out and
 says why; this says what is behind the black, from a few small frames of the scene and the
 reason it was filtered (engine/describe.py builds the question and screens the answer; nothing
 here decides what may reach a frame).
 
-THE MODEL IS A FOLDER IN THE REPO (worker/describer, user-dictated the same day: "have the model
-itself in the repo, so it's a part of expurgate") and is opened with local_files_only: this
+THE MODEL IS A FOLDER IN THE REPO (worker/describer, user-dictated the same day) and is opened with
+local_files_only: this
 worker never reaches the network. Which model it is, is the folder's business, not this
 file's: anything transformers opens as an image-text-to-text model with a chat template runs
 here unchanged (user, the same day: "the model can be big enough for that machine").

@@ -1,7 +1,7 @@
 """The graphics card is shared, and an AI session comes first.
 
-THE RULE (Adam, 2026-12-26): "an ai session should automatically pause any processing in
-expurgate until the ai session is done". The pause (runners.AiSessionPause) stops the engine's
+THE RULE (user-dictated 2026-12-26): while an AI session is on, the work pauses by itself until it is over.
+The pause (runners.AiSessionPause) stops the engine's
 children where they stand, and a stopped child still HOLDS what it held. Found 2026-12-28, with
 the Ally's local AI and the describing model on one 16 GB card: the model that says what is
 behind a black screen keeps about 9 GB, the AI needs about 12, and it is asked for on 11435
