@@ -38,6 +38,18 @@ export function onCount(p, g) {
 
 /// true, false or "part": how a switch over `all` entries stands with `on` of them on. Pressed, one that is
 /// partly on goes on whole, and the next press takes it all off.
+/// Is most of this heard (a word, a sound), or seen (a scene, a word that only stands in the picture)? As many of each are
+/// seen, and so is nothing at all. `key`: only what stands under that setting.
+export function mostlyHeard(groups, key) {
+  let more = 0;
+  for (const g of groups) {
+    for (const t of g.tags || []) if (key === undefined || t.set === key) more += heardOne(g, t) ? 1 : -1;
+    if (key === undefined && !(g.tags || []).length) more += total(g) * (g.kind === "scene" ? -1 : 1);
+  }
+  return more > 0;
+}
+export const heardOne = (g, t) => g.kind !== "scene" && (!t.seen || !!t.said);
+
 export const stands = (on, all) => (on === 0 ? false : on < all ? "part" : true);
 
 /// Does a kind stand on Trust by the settings its entries are under?

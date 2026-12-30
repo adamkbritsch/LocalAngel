@@ -4,7 +4,7 @@
 
 import { h, icon, pulse, spinner, bar, toggleMany, choice, three, button, note, picture, still } from "./dom.js";
 import { store, draw, films, auto, isCurrent, phase, since, act, press, choices, forget, linkLine, onBack, settings } from "./store.js";
-import { filmKey, shortTitle, failure, made, madeAt, sentence, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SHOTS, shotsSay, WORDINGS, EVERY_LEVEL, READING, starred, starredTag } from "./words.js";
+import { filmKey, shortTitle, failure, made, madeAt, sentence, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SILLY, shotsAt, shotsSay, WORDINGS, EVERY_LEVEL, modeSays, byRating, selective, positions, leftIn, censored, READING, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
 import { go, link } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
@@ -234,7 +234,7 @@ function outcomeLine(p, r) {
   if (o.words > 0) parts.push(`${plural(o.words, "word")} muted`);
   if (o.seen > 0) parts.push(`${plural(o.seen, "word")} covered in the picture`);
   if (o.sounds > 0) parts.push(`${plural(o.sounds, "other sound")} muted`);
-  if (!parts.length) return "Every filter is off: the edition would be the film as it is.";
+  if (!parts.length) return "Nothing is censored: the edition would be the film as it is.";
   const said = parts.join(", ");
   return said[0].toUpperCase() + said.slice(1) + "." + (o.black || o.seen ? (o.words || o.sounds ? "" : " No word is muted.") : " The picture is untouched.");
 }
@@ -323,11 +323,11 @@ function filters(f, p, r) {
   const all = r.groups.reduce((n, g) => n + pick.total(g), 0), on = r.groups.reduce((n, g) => n + pick.onCount(r.picks, g), 0);
   return h("section", { class: "card filters" },
     h("div", { class: "card-head" }, h("h2", null, "Filters"),
-      h("span", null, (!r.editable ? `Started from ${(r.v && r.v.tier) || f.tier} · ` : "") + `${on.toLocaleString("en-US")} of ${all.toLocaleString("en-US")} on`),
+      h("span", null, (!r.editable ? `Started from ${(r.v && r.v.tier) || f.tier} · ` : "") + `${on.toLocaleString("en-US")} of ${all.toLocaleString("en-US")} censored`),
       r.ph !== "ready" && button(r.filtersOpen ? "Hide" : "Show", () => { p.unfolded = !r.filtersOpen; draw(); }, { cls: "quiet", glyph: r.filtersOpen ? "up" : "down" })),
     r.editable && h("div", { class: "level" }, h("span", null, "Starting from"), h("div", null,
       choice("Starting from", LEVELS.map((l) => [l, l]), r.level, (l) => setLevel(f, p, l), null, () => reset(f, p, r.level), p.going),
-      r.trust !== null && toggleMany(r.trust, "Trust", (on) => move(p, r, (x, groups, level) => pick.trustAll(x, groups, r.moves, on, level)), { gold: r.trust !== false, named: true })),
+      r.trust !== null && toggleMany(r.trust, selective(r.base), (on) => move(p, r, (x, groups, level) => pick.trustAll(x, groups, r.moves, on, level)), { gold: r.trust !== false, named: true })),
       f.reading && r.moves.some((s) => s.read && (s.is === pick.TRUST || r.groups.some((g) => pick.rowOf(r.picks, g) === pick.TRUST && g.tags.some((t) => t.set === s.key)))) && h("p", { class: "in-order", role: "status" }, spinner(), READING)),
     moves(p, r),
     r.filtersOpen && h("div", { class: "shelves" }, SHELVES.map((name) => {
@@ -343,25 +343,24 @@ function move(p, r, make) {
   draw();
 }
 
-const filtered = (x) => `${x.on} of ${x.all} filtered`;
-
 /// What a level changes, each with a switch of its own (user-dictated 2026-12-29): always in sight, moved by a level
-/// and movable alone. One that offers Trust has three positions, and says how many of its entries are filtered where
-/// the position does not (2026-12-30).
+/// and movable alone. One that is a filter has three positions (words.positions), and says how many of its entries are
+/// censored where the position does not (2026-12-30).
 function moves(p, r) {
   if (!r.moves.length) return null;
   const now = pick.wording(r.picks, r.base);
   const row = (key, name, says, on, control, cls) => h("div", { class: "kind" + (on ? " on" : "") + (cls ? " " + cls : ""), key }, h("div", { class: "kind-row" },
     h("div", { class: "opens" }, h("span", null, h("b", null, name), ...[says].flat())), control));
-  const say = (text) => h("span", null, text), fixed = (s, text) => h("span", { class: "fixed" + (s.is === pick.TRUST ? " gold" : "") }, s.is === pick.TRUST ? "Trust" : text);
+  const say = (text) => h("span", null, text), fixed = (s, text) => h("span", { class: "fixed" + (s.is === pick.TRUST ? " gold" : "") }, s.is === pick.TRUST ? byRating(r.base) : text);
+  const heard = (s) => (s.all ? pick.mostlyHeard(r.groups, s.key) : !!s.heard);
   const to = (s) => (v) => move(p, r, (x, groups, level) => pick.moveSetting(x, groups, s, v, level));
-  const silly = (s) => row(s.key, s.name, say(sillySays(s.is)), s.is, r.editable ? toggleMany(s.is, s.name, to(s)) : fixed(s, s.is ? "on" : "off"));
-  const one = (s) => row(s.key, s.name.replace("'", "’"), [s.all > 0 && (s.is === pick.TRUST || (s.is ? s.on < s.all : s.on > 0)) && h("span", { class: "count" + (s.is === pick.TRUST ? " gold" : "") }, filtered(s)), say(SETTING_SAYS[s.key])], s.is,
-    r.editable ? three(s.name, s.is, to(s)) : fixed(s, s.is ? "on" : "off"));
+  const silly = (s) => row(s.key, s.name, say(sillySays(s.is)), true, r.editable ? three(s.name, !!s.is, to(s), { positions: SILLY }) : fixed(s, s.is ? "silly" : "plain"));
+  const one = (s) => row(s.key, s.name.replace("'", "’"), [s.all > 0 && (s.is === pick.TRUST || (s.is ? s.on < s.all : s.on > 0)) && h("span", { class: "count" + (s.is === pick.TRUST ? " gold" : "") }, censored(s, s.is === pick.TRUST && r.base)), say(SETTING_SAYS[s.key])], s.is,
+    r.editable ? three(s.name, s.is, to(s), { positions: positions(heard(s), r.base) }) : fixed(s, s.is ? "censored" : leftIn(heard(s)).toLowerCase()));
   const shots = (s) => row(s.key, s.name, say(shotsSay(s.is)), true,
-    r.editable ? three(s.name, s.is, to(s), { positions: SHOTS }) : fixed(s, SHOTS.find(([v]) => v === s.is)[1].toLowerCase()), "wording");
+    r.editable ? three(s.name, s.is, to(s), { positions: shotsAt(r.base) }) : fixed(s, shotsAt(r.base).find(([v]) => v === s.is)[1].toLowerCase()), "wording");
   const [, called, example] = WORDINGS.find(([l]) => l === now) || WORDINGS[1];
-  return [h("div", { class: "moves", key: "moves" }, r.moves.filter((s) => !HOW.includes(s.key)).map(one), h("p", null, EVERY_LEVEL)),
+  return [h("div", { class: "moves", key: "moves" }, r.moves.filter((s) => !HOW.includes(s.key)).map(one), h("p", null, `${EVERY_LEVEL} ${modeSays(r.base)}`)),
     h("div", { class: "moves", key: "how" }, h("h3", null, "How it is told"), r.moves.filter((s) => s.key === "silly").map(silly), r.moves.filter((s) => s.key === "shots").map(shots),
       row("wording", "Wording", say(settings().ai_summaries ?? true ? `A black screen says: ${example}` : "How plainly a black screen says what it covers."), true,
         r.editable ? choice("Wording", WORDINGS.map(([l, name]) => [l, name]), now, (l) => move(p, r, (x, _groups, level) => pick.setWording(x, l, level)))
@@ -374,8 +373,8 @@ function shelf(name, rows, p, r) {
   const at = pick.shelfOf(r.picks, rows), trust = at.is === pick.TRUST;
   return h("div", { class: "shelf", key: name },
     h("div", { class: "shelf-head" + (on ? " on" : "") }, h("div", null, h("h3", null, name),
-      h("span", { class: "count" + (trust ? " gold" : "") }, !rows.length ? "nothing marked in this film" : trust ? filtered({ on, all }) : `${on} of ${all} on`)),
-      r.editable && rows.length > 0 && three(name, at.is, (to) => move(p, r, (x, groups) => pick.setShelf(x, groups.filter((g) => (g.section || "") === name), to)), { some: at.some })),
+      h("span", { class: "count" + (trust ? " gold" : "") }, !rows.length ? "nothing marked in this film" : censored({ on, all }, trust && r.base))),
+      r.editable && rows.length > 0 && three(name, at.is, (to) => move(p, r, (x, groups) => pick.setShelf(x, groups.filter((g) => (g.section || "") === name), to)), { positions: positions(pick.mostlyHeard(rows), r.base), some: at.some })),
     roots.map((root) => {
       const list = rows.filter((g) => (g.root || g.title || "") === root);
       // A heading with one filter that IS the heading is that one row, its name said once.
@@ -397,14 +396,14 @@ function kind(g, name, p, r) {
   // A word that is only seen is not muted: the row says how many of its times are in the picture.
   const seen = pick.seenIn(r.picks, g), inPicture = seen.all > 0 ? `, ${seen.on ? `${seen.on} covered` : seen.all} in the picture` : "";
   const at = pick.rowOf(r.picks, g), trust = at === pick.TRUST;
-  const says = trust ? filtered({ on, all }) + inPicture : g.kind === "scene"
-    ? (some ? `${on} of ${plural(all, "scene")} on` : `${plural(all, "scene")}, ${duration(g.seconds)}`)
-    : (some ? `${on} of ${plural(all, "time")} on` : plural(all, "time")) + inPicture;
+  const says = trust ? censored({ on, all }, r.base) + inPicture : g.kind === "scene"
+    ? (some ? `${on} of ${plural(all, "scene")} censored` : `${plural(all, "scene")}, ${duration(g.seconds)}`)
+    : (some ? `${on} of ${plural(all, "time")} censored` : plural(all, "time")) + inPicture;
   return h("div", { class: "kind" + (on ? " on" : ""), key: g.key },
     h("div", { class: "kind-row" },
       h("button", { type: "button", class: "opens", "aria-expanded": String(open), onclick: () => { if (open) p.opened.delete(g.key); else p.opened.add(g.key); draw(); } },
         icon(open ? "down" : "right"), h("span", null, h("b", null, name), h("span", { class: "count" + (trust ? " gold" : "") }, says))),
-      r.editable ? three(name, at, (to) => move(p, r, (x, groups) => groups.filter((now) => now.key === g.key).reduce((y, now) => pick.setKind(y, now, to), x)), { some: at === null ? [true] : [] }) : h("span", { class: "fixed" + (trust ? " gold" : "") }, trust ? "Trust" : on === 0 ? "off" : on === all ? "on" : `${on} on`)),
+      r.editable ? three(name, at, (to) => move(p, r, (x, groups) => groups.filter((now) => now.key === g.key).reduce((y, now) => pick.setKind(y, now, to), x)), { positions: positions(pick.mostlyHeard([g]), r.base), some: at === null ? [true] : [] }) : h("span", { class: "fixed" + (trust ? " gold" : "") }, trust ? byRating(r.base) : on === 0 ? leftIn(pick.mostlyHeard([g])).toLowerCase() : on === all ? "censored" : `${on} censored`)),
     open && still("e", [r.picks, r.editable, g.tags], () => entries(g, p, r)));
 }
 
@@ -416,13 +415,14 @@ function entries(g, p, r) {
   const told = [...said].some((s) => s.length > 16), worded = !told && (scene ? !said.has("") : said.size > 1);
   return h("div", { class: "entries" + (told ? " told" : scene ? " scenes" : worded ? " words" : "") }, all.map((t) => {
     const on = pick.isOn(r.picks, g, t), time = scene ? `${clock(t.start)} to ${clock(pick.endOf(t))}` : clock(t.start);
+    const is = on ? "Censored" : leftIn(pick.heardOne(g, t));
     const what = (told || worded) && t.description ? starred(t.description) : "";
     const where = t.seen && (t.said ? "also " : "") + (!on ? "in the picture" : t.symbol ? "black screen" : "covered in the picture");
     const at = told ? [h("span", null, what || time), (what || where) && h("small", null, [what && time, where].filter(Boolean).join(", "))]
       : [time, what, where].filter(Boolean).join(" ");
     return r.editable
-      ? h("button", { key: t.id, class: t.seen ? "seen" : "", type: "button", "aria-pressed": String(on), onclick: () => { p.picks = pick.setEntry(p.picks, g, t, !on); draw(); } }, at)
-      : h("span", { key: t.id, class: (on ? "on" : "") + (t.seen ? " seen" : "") }, at);
+      ? h("button", { key: t.id, class: t.seen ? "seen" : "", type: "button", title: is, "aria-pressed": String(on), onclick: () => { p.picks = pick.setEntry(p.picks, g, t, !on); draw(); } }, at)
+      : h("span", { key: t.id, class: (on ? "on" : "") + (t.seen ? " seen" : ""), title: is }, at);
   }));
 }
 

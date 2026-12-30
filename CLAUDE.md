@@ -128,6 +128,9 @@ the switches START; the page shows every one.
   talk, talk about hard subjects, violence only heard, and six that are a whole heading: non-graphic and graphic
   violence, gore, drugs, medical, other marked scenes), "Silly words", gunshots, and the wording, which is a level of
   its own (`plan.wording`: how plainly a line says what happened; it opens no filter).
+  - **WHAT THE PAGE CALLS THE THREE** (decided 2026-12-30, `words.positions`): "Censored" for True; "Shown" or "Heard" for False, by
+    what most of its entries are (`picks.mostlyHeard`); and for "trust" "Censored PG", by the rating that is set. The toggle is "Selective AI Censoring - PG", by the rating too (`words.selective`). "Trust",
+    "On" and "Off" stand on no filter's switch there (`test_webpage`). In the code, the saved settings and these notes nothing has another name.
   - **Off, Trust, On** (decided 2026-12-30). On filters everything under it, Off nothing, and on TRUST the app decides
     for each entry by how bad it is for the level that is set, and filters what it is not sure of. FIVE START THERE, at
     PG and PG-13: both kinds of violence, drugs, medical, gunshots. Every other filter and every row can be put there
@@ -2583,7 +2586,7 @@ each a list, and so is the one folder every finished film goes to instead of bes
   while the list is folded: first what is filtered, then how it is told. The engine says which settings there are,
   at which levels each is on and which entries stand under it (`plan_view`: `settings`, a tag's `set`); the page has
   one line for each (`words.SETTING_SAYS`; a test holds it to the word list). A setting stands on Off, Trust or On
-  (`dom.three`) and says "7 of 18 filtered" where the position does not; its press moves all its entries and takes back
+  (`dom.three`) and says "7 of 18 censored" ("Censored PG: 7 of 18") where the position does not; its press moves all its entries and takes back
   single switches there, also the press on the one it stands on (`picks.moveSetting`). Rows and shelves have the same
   three (`picks.setKind`, `setShelf`); a shelf whose rows differ has none chosen and the ones there are underlined. The
   Trust toggle stands right of the level, set apart (`picks.trustIs`, `trustAll`). What the judge says of an entry comes

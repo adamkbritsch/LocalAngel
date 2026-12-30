@@ -145,9 +145,9 @@ export function choice(label, options, now, pick, cls, again, going) {
       onclick: (e) => { if (value !== now) pick(value); else if (again && !(e && e.detail > 1)) again(value); } }, name)));
 }
 
-/// The three positions of a setting that offers Trust. The one it stands on, pressed again, takes back what was
+/// The three positions of a filter's switch (words.positions). The one it stands on, pressed again, takes back what was
 /// switched under it. `some`: the positions there are where it stands on none of its own.
-export const three = (label, now, pick, { positions = [[false, "Off"], ["trust", "Trust"], [true, "On"]], some = [] } = {}) =>
+export const three = (label, now, pick, { positions, some = [] }) =>
   choice(label, positions.map(([v, name]) => [v, name, [v === "trust" && "trust", some.includes(v) && "some"].filter(Boolean).join(" ")]), now, pick, "three", pick);
 
 export const button = (name, press, { lit, glyph, busy, cls, label } = {}) =>

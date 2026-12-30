@@ -118,8 +118,8 @@ export function madeAt(levels) {
 export const LEVELS = ["G", "PG", "PG-13"];
 export const LEVEL_SAYS = {
   "G": "Every listed word is muted, and every marked scene is a black screen, kisses included. Violence that is only heard or talked about stays where it is no more than a threat, a gunshot or a fall.",
-  "PG": "Mutes slurs, God, Jesus, godd**n, sexual words, b***h, s**t and stronger; d**n, h**l, a*s, p**s and c**p stay. Every marked scene is a black screen except a kiss described as nothing more and, with Trust on, the violence, drugs and medical scenes that are mild enough for PG. Violence that is only heard or talked about stays, and so does other marked talk unless it is crude or tells how somebody took their own life.",
-  "PG-13": "Mutes slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; God, d**n, s**t, b***h, a*s, p**s, c**p and h**l stay. Nudity, sex and gore are black screens, and so are graphic violence, drugs and medical scenes, except, with Trust on, those that are mild enough for PG-13; non-graphic violence, immodesty and kissing stay where nothing worse is described.",
+  "PG": "Mutes slurs, God, Jesus, godd**n, sexual words, b***h, s**t and stronger; d**n, h**l, a*s, p**s and c**p stay. Every marked scene is a black screen except a kiss described as nothing more and, with Selective AI Censoring on, the violence, drugs and medical scenes that are mild enough for PG. Violence that is only heard or talked about stays, and so does other marked talk unless it is crude or tells how somebody took their own life.",
+  "PG-13": "Mutes slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; God, d**n, s**t, b***h, a*s, p**s, c**p and h**l stay. Nudity, sex and gore are black screens, and so are graphic violence, drugs and medical scenes, except, with Selective AI Censoring on, those that are mild enough for PG-13; non-graphic violence, immodesty and kissing stay where nothing worse is described.",
 };
 
 /// One line for each setting under the level (plan.SETTINGS): what stands under it.
@@ -147,11 +147,22 @@ export const READING = "Reading the scenes in their order. The counts can still 
 
 /// A gunshot behind a black screen (plan.no_shots). Sounds to choose from, not on and off: "Gunshots, on" would say that
 /// they are heard.
-export const SHOTS = [[true, "Another sound"], ["trust", "Trust"], [false, "Soft"]];
-/// Trust is the soft shot everywhere until the sound is chosen scene by scene (plan.no_shots): then it gets a sentence of its own.
+export const shotsAt = (level) => [[true, "Another sound"], ["trust", byRating(level)], [false, "Soft"]];
+/// The rating's own position is the soft shot everywhere until the sound is chosen scene by scene (plan.no_shots): then it gets a sentence of its own.
 export const shotsSay = (is) => (is === true ? "Behind a black screen, a gunshot becomes another sound that fits what happens." : "Behind a black screen, a gunshot stays one, soft and far off.");
 
 /// How plainly a black screen says what happened (plan.wording): the same moment three times.
 export const WORDINGS = [["G", "Gentle", "A man hurts another man."], ["PG", "Plain", "A man stabs another man."], ["PG-13", "Exact", "A man stabs another man in the chest."]];
 
-export const EVERY_LEVEL = "Filtered at every level: slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; nudity and sex. On Trust, LocalAngel weighs each one for the level and filters what is too much for it, and what it is not sure of.";
+export const EVERY_LEVEL = "Censored at every level: slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; nudity and sex.";
+export const modeSays = (level) => `Where a switch stands on ${byRating(level).replace("-", "-\u2060")}, LocalAngel weighs each one for that rating and censors what is too much for it, and what it is not sure of.`;
+
+/// The positions of a filter's switch are called by what happens to the thing (decided 2026-12-30): left in, it is seen or
+/// heard, and the one where the rating decides is "Censored" with the rating's name. In the code they stay false, "trust" and true.
+export const leftIn = (heard) => (heard ? "Heard" : "Shown");
+export const positions = (heard, level) => [[false, leftIn(heard)], ["trust", byRating(level)], [true, "Censored"]];
+/// The toggle beside the levels, which puts the switches there that start there.
+export const selective = (level) => `Selective AI Censoring - ${level}`;
+export const byRating = (level) => `Censored ${level}`;
+export const censored = (x, level) => (level ? `${byRating(level)}: ${x.on} of ${x.all}` : `${x.on} of ${x.all} censored`);
+export const SILLY = [[false, "Plain"], [true, "Silly"]];

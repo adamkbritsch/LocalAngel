@@ -176,12 +176,32 @@ class TrustTests(unittest.TestCase):
         self.assertEqual(got["on"]["kinds"], {"scene:v": "filter"}, "On is another position than a Trust that happens to filter all")
 
     def test_the_control_has_three_and_the_chosen_one_answers_too(self):
-        got = run(PAGE + """const said = [], box = dom.three("x", "trust", (v) => said.push(v)), none = dom.three("x", null, () => {}, { some: [false, "trust"] });
+        got = run(PAGE + """const said = [], positions = words.positions(false, "PG-13"), box = dom.three("x", "trust", (v) => said.push(v), { positions }), none = dom.three("x", null, () => {}, { positions, some: [false, "trust"] });
           const of = (b) => b.kids.map((k) => [k.kids.join(""), k.at["aria-checked"], k.className || k.at.class || ""]);
           for (const b of box.kids) b.onclick({ detail: 1 }); out.said = said; out.box = of(box); out.none = of(none);""")
         self.assertEqual(got["said"], [False, "trust", True])
-        self.assertEqual([b[:2] for b in got["box"]], [["Off", "false"], ["Trust", "true"], ["On", "false"]])
+        self.assertEqual([b[:2] for b in got["box"]], [["Shown", "false"], ["Censored PG-13", "true"], ["Censored", "false"]])
         self.assertEqual([[w in b[2].split() for w in ("trust", "some")] for b in got["none"]], [[False, True], [True, True], [False, False]])
+
+    def test_a_switch_says_what_happens_to_the_thing(self):
+        """Shown or heard, censored by the rating, censored (2026-12-30); True, False and "trust" stay in the code."""
+        got = run(GROUPS + """G[0].tags.forEach((t) => { t.set = "w"; }); G[1].tags.forEach((t) => { t.set = "v"; });
+          out.kinds = [G[0], G[1], G[2]].map((g) => pick.mostlyHeard([g])); out.sets = ["w", "v", "none"].map((k) => pick.mostlyHeard(G, k)); out.even = pick.mostlyHeard([{ kind: "word", tags: [{}] }, { kind: "scene", tags: [{}] }]);
+          const w = (o) => ({ kind: "word", tags: [o] }); out.seen = [w({ seen: true }), w({ seen: true, said: true }), w({})].map((g) => pick.mostlyHeard([g]));
+          out.names = ["G", "PG", "PG-13"].map((l) => [true, false].map((heard) => words.positions(heard, l))); out.shots = words.shotsAt("PG"); out.silly = words.SILLY;
+          out.mode = ["G", "PG", "PG-13"].map(words.selective); out.count = [words.censored({ on: 19, all: 112 }, "PG-13"), words.censored({ on: 3, all: 5 }, false)];""")
+        self.assertEqual((got["kinds"], got["sets"], got["even"]), ([True, False, True], [True, False, False], False), "as many of each, or none at all: shown")
+        self.assertEqual(got["seen"], [False, True, True], "a word that only stands in the picture is shown")
+        self.assertEqual(got["names"], [[[[False, w], ["trust", "Censored " + l], [True, "Censored"]] for w in ("Heard", "Shown")] for l in ("G", "PG", "PG-13")])
+        self.assertEqual((got["shots"], got["silly"]), ([[True, "Another sound"], ["trust", "Censored PG"], [False, "Soft"]], [[False, "Plain"], [True, "Silly"]]))
+        self.assertEqual((got["mode"], got["count"]), (["Selective AI Censoring - G", "Selective AI Censoring - PG", "Selective AI Censoring - PG-13"], ["Censored PG-13: 19 of 112", "3 of 5 censored"]))
+
+    def test_the_old_name_stands_nowhere_on_the_page(self):
+        web = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+        for name in sorted(n for n in os.listdir(web) if n.endswith((".js", ".html"))):
+            with open(os.path.join(web, name), encoding="utf-8") as f:
+                text = re.sub(r"(?m)(^|\s)//.*$|/\*(?s:.*?)\*/", " ", f.read())
+            self.assertEqual(re.findall(r".{0,40}\bTrust\b.{0,20}", text), [], name)
 
 
 @unittest.skipUnless(NODE, "no node on this machine")
@@ -264,7 +284,7 @@ class WordsTests(unittest.TestCase):
                   "out.shown = Object.fromEntries(%s.map((w) => [w, words.starred(w)]));" % json.dumps(COMMON + ["goddamn", "fuck", "jesus", "christ"]))
         lx, says = lexicon.Lexicon(), got["says"]
         self.assertEqual(set(says), set(plan.SETTINGS) - {"silly", "shots"}, "every setting has its line, and no line is left over")
-        two = run('''out.two = [[true, false].map(words.sillySays), [true, "trust", false].map(words.shotsSay)]; out.shots = words.SHOTS;''')
+        two = run('''out.two = [[true, false].map(words.sillySays), [true, "trust", false].map(words.shotsSay)];''')
         self.assertEqual(len(set(two["two"][0])), 2, "it says what it does, in each position")
         shot = dict(zip((True, plan.TRUST, False), two["two"][1]))
         self.assertNotEqual(shot[True], shot[False])
@@ -274,9 +294,8 @@ class WordsTests(unittest.TestCase):
         levels = run("out.says = words.LEVEL_SAYS;")["says"]
         without = {k: plan.setting({"set": {"trust": False}, "rule": plan.RULE}, "PG-13", k) for k in ("violence", "graphic", "drugs", "medical")}
         self.assertEqual(without, {"violence": None, "graphic": True, "drugs": True, "medical": True}, "and the level's own words hold with Trust off too:")
-        self.assertIn("so are graphic violence, drugs and medical scenes, except, with Trust on,", levels["PG-13"])
+        self.assertIn("so are graphic violence, drugs and medical scenes, except, with Selective AI Censoring on,", levels["PG-13"])
         self.assertIn("non-graphic violence, immodesty and kissing stay where nothing worse is described", levels["PG-13"])
-        self.assertEqual(two["shots"], [[True, "Another sound"], ["trust", "Trust"], [False, "Soft"]])
         self.assertEqual(got["again"], list(says.values()) + [got["every"]], "none names a swear word plainly")
         self.assertEqual(got["told"], ["G", "PG", "PG-13"])
         for word, shown in got["shown"].items():
