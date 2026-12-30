@@ -622,13 +622,14 @@ card in the film's map (`add_cards`), a made voice that sounds like a listed wor
 
 ## Every film has its own Activate
 
-Decided 2026-12-29: the one switch at the top of the page is gone, and each film's pane has the button, in the list
-(where the list is the page) and on its own page, one component (`films.power`).
+Decided 2026-12-29: the one switch at the top of the page is gone. The button is on the film's own page and nowhere
+else, at every width (`films.power`; decided 2026-12-30, when a second one in the rows of a phone's list was taken out).
+A row of the list says how the film stands and opens its page.
 - **A film is active or it is not, and that is kept in the queue file** (`worklist.active`). The runner is shown
   the active films alone (`Supervisor._workable`), in the order of the list. One it has begun (`turn`) goes on through
   its render before any other, and over a restart: activating a film never interrupts another.
 - **Activate is the start step** (`POST /api/start`, `start_film`): it saves the switches as they stand in that pane,
-  activates the film and switches the engine on. From the list, a film nobody has opened goes with its level's own.
+  activates the film and switches the engine on.
 - **Deactivate stops that film alone, at once** (`POST /api/stop`, `stop_film`): its switch goes off first and then its
   pass is cancelled, so a pass that has no token yet sees the switch (`_stopped_first`). The next in line begins.
 - **A finished film, a failed one and one set aside switch themselves off** (`worklist.settle`, after every pass).

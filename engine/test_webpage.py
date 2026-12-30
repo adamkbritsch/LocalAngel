@@ -238,5 +238,15 @@ class LevelsTests(unittest.TestCase):
             self.assertIn('  "%s": "' % tier, text)
 
 
+class OneButtonTests(unittest.TestCase):
+    def test_a_film_has_its_button_on_its_own_page_and_not_in_the_list(self):
+        with open(os.path.join(WEB, "films.js"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertEqual(page.count("power("), 2, "what it is, and the one place it stands in")
+        row = page[page.index("export function filmList("):page.index("export function filmsPage(")]
+        self.assertNotIn("power(", row)
+        self.assertNotIn("activate", row.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

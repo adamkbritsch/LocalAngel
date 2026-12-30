@@ -117,11 +117,8 @@ input[type="search"]::-webkit-search-decoration { display: none; }
 .films-head h2 { font-size: 20px; }
 .films-head > span { color: var(--dim); font-size: 14px; }
 .films-head .btn { margin-left: auto; }
-.film { position: relative; display: grid; grid-template: "film x" auto "act act" auto / minmax(0, 1fr) auto; align-items: center; border-top: 1px solid var(--line); }
-.film > a { grid-area: film; display: flex; gap: 12px; padding: 14px 0; }
-.film > .x { grid-area: x; }
-/* Its own button, under its name and in line with it. */
-.film > .act { grid-area: act; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 0 0 16px 32px; font-size: 14px; }
+.film { position: relative; display: flex; align-items: center; border-top: 1px solid var(--line); }
+.film > a { flex: 1; min-width: 0; display: flex; gap: 12px; padding: 14px 0; }
 .film .sign { width: 20px; display: grid; place-items: center; height: 22px; color: var(--soft); flex: none; }
 .film .what { min-width: 0; display: grid; gap: 3px; flex: 1; }
 .film b { font-weight: 600; }
@@ -480,8 +477,6 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
   .shelves { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .startbar { display: flex; align-items: center; justify-content: center; gap: 18px; }
   .page.startable { padding-bottom: 76px; }
-  .film { grid-template: "film act x" auto / minmax(0, 1fr) auto auto; }
-  .film > .act { padding: 0 6px; }
 }
 /* On its side a phone is 375 px high: the top bar scrolls away and the tabs are one line. */
 @media (max-height: 480px) and (max-width: 899px) {

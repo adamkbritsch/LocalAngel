@@ -36,9 +36,8 @@ export function lineOf(f) {
 const runningStep = (f) => ((f.pipeline || {}).steps || []).find((s) => s.status === "running");
 const fraction = (s) => (s && s.total > 0 ? Math.min(1, Math.max(0, (s.done || 0) / s.total)) : null);
 
-/// `panes`: the list is the page, and each film in it has the button of its own page. Beside a film's page it
-/// is the way to the others.
-export function filmList(selected, panes) {
+/// The way to each film's page, at every width: a row says how the film stands, and its button is on its page alone.
+export function filmList(selected) {
   prune();
   const all = films(), cap = store.state.max_queue || 5;
   return h("section", { class: "films", "aria-label": "Films" },
@@ -50,7 +49,6 @@ export function filmList(selected, panes) {
         h("a", { href: link("film", { path: key }), "aria-current": key === selected ? "page" : null },
           h("span", { class: "sign" }, ph === "working" ? pulse() : icon(GLYPH[ph])),
           h("span", { class: "what" }, h("b", null, shortTitle(f)), h("span", null, lineOf(f)), cur && at != null && bar(at))),
-        panes && paneOf(f, ph),
         // Hidden while it is worked on: removing a film in the middle of a pass orphans the work.
         store.link === "up" && !cur && !["pass1_running", "pass2_running"].includes(f.state) &&
           h("button", { type: "button", class: "x", "aria-label": `Remove ${shortTitle(f)}`, onclick: () => openRemove(f) }, icon("close")));
@@ -60,7 +58,7 @@ export function filmList(selected, panes) {
 export function filmsPage() {
   const why = linkLine();
   if (why && !films().length) return note(why, store.link === "looking");
-  if (films().length) return h("div", { class: "page narrow" }, filmList(null, true));
+  if (films().length) return h("div", { class: "page narrow" }, filmList(null));
   return h("div", { class: "empty" }, icon("films"), h("h1", null, "No films yet"),
     h("p", null, "Choose a title in Browse, or add one from the NAS. It opens on its filters and its Activate button."),
     h("div", { class: "row" }, button("Browse", () => go("browse"), { lit: true }), button("Add from the NAS", openAdd)));
@@ -241,17 +239,11 @@ function outcomeLine(p, r) {
   return said[0].toUpperCase() + said.slice(1) + "." + (o.black || o.seen ? (o.words || o.sounds ? "" : " No word is muted.") : " The picture is untouched.");
 }
 
-/// One film's own button, the same in the list and on its page: Activate starts it with the switches as they
-/// stand there, or puts it in line behind the film that is being made; Deactivate stops this film alone.
-function power(f, p, ph, small) {
+/// The film's own button, on its page and nowhere else: Activate starts it with the switches as they stand there,
+/// or puts it in line behind the film that is being made; Deactivate stops this film alone.
+function power(f, p, ph) {
   const on = ["queued", "working", "waiting"].includes(ph), busy = p.busy || (ph === "stopping" && "Stopping"), name = busy || (on ? "Deactivate" : "Activate");
-  return button(name, () => (busy ? null : on ? halt(f, p) : begin(f, p)), { lit: !on && ph !== "stopping", glyph: "power", busy, cls: small ? "" : "start", label: small ? `${name} ${shortTitle(f)}` : null });
-}
-
-/// The same in the list, where the film's line above it says the rest. A film that cannot be started has its reason there and no button.
-function paneOf(f, ph) {
-  const p = pageOf(f), can = !["checking", "unavailable"].includes(ph) && !(f.cannot && ["ready", "failed"].includes(ph)) && (ph !== "done" || moved(p));
-  return store.link === "up" && f.remote_path && (can || p.refused) && h("div", { class: "act" }, can && power(f, p, ph, true), p.refused && h("p", { class: "bad", role: "alert" }, p.refused));
+  return button(name, () => (busy ? null : on ? halt(f, p) : begin(f, p)), { lit: !on && ph !== "stopping", glyph: "power", busy, cls: "start" });
 }
 
 async function halt(f, p) {
@@ -264,7 +256,7 @@ async function halt(f, p) {
 
 async function begin(f, p) {
   if (p.busy || !f.remote_path) return;
-  // Pressed in the list before the film's page was opened, or after the engine's switches changed: those are the ones.
+  // The engine's switches have changed (another device) and the page has no answer yet: those are the ones.
   const open = p.view && p.view.matched && (p.asked === held(f) || moved(p)), groups = open ? p.view.groups : [];
   // Only what he switched: the rest is the level's, decided for each entry where the film is scanned.
   // A level pressed a moment ago goes with it, though the page does not show its switches yet.
