@@ -40,6 +40,13 @@ class JudgeTests(unittest.TestCase):
                 for text, leaf, want in cases:
                     self.assertEqual(judge.stays(tag(text, leaf))[0], want if base < 0 else None, text)
 
+    def test_the_order_of_the_signs_changes_nothing(self):
+        m = {"base": [0.0] * 3, "points": {k: [0.6] * 3 for k in AREAS}, "left_out": [], "weights": {"a": [0.1] * 3, "b": [0.2] * 3, "c": [0.3] * 3}}
+        with mock.patch.object(judge, "_LEARNED", [m]):
+            for order in ("abc", "cba"):
+                with mock.patch.object(judge, "_signs", return_value=list(order)):
+                    self.assertEqual(judge.weighed("A baker shoves a miller.", MILD, 1, "pushed or thrown"), 1, order)
+
     def test_trust_has_its_own_hard_rules(self):
         """A bloody nose and somebody on fire are for the weights to say; a body that is opened or torn is out whatever they say."""
         for text, leaf, want in (("A miller has a bloody wound on the arm.", GRAPHIC, ()), ("Blood runs down a baker's face.", GRAPHIC, ()), ("A sailor on fire runs across the deck.", GRAPHIC, ()), ("A man tied to a post is on fire.", GRAPHIC, (levels.TORTURE,)),

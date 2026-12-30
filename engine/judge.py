@@ -24,6 +24,7 @@ judge.json HOLDS NO SENTENCE of any list, only words and pairs that stand in thr
 person. A sentence nobody has read gets an answer like any other. Without the file every such moment is filtered.
 Same sentence, same answer: no model process, no network, no clock."""
 import json
+import math
 import os
 import re
 
@@ -115,7 +116,8 @@ def weighed(text, leaf, level, kind):
     m = _learned()
     got = [m["weights"][x] for x in _signs(text, leaf, level, kind, m["left_out"]) if x in m["weights"]]
     points = m["points"][_AREA.get(leaf, "other")]
-    return max([_mildest(text, leaf, level, kind)] + [3 - k for k in range(3) if m["base"][k] + sum(v[k] for v in got) > points[k]])      # k: out at PG-13, at PG, at G
+    # Rounded: a sum on the very point must not hang on the order the signs come in, which is another one in every process.
+    return max([_mildest(text, leaf, level, kind)] + [3 - k for k in range(3) if round(m["base"][k] + math.fsum(v[k] for v in got), 6) > points[k]])      # k: out at PG-13, at PG, at G
 
 
 def _because(kind, by_rule, got):
