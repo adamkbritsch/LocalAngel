@@ -249,5 +249,21 @@ class GradeTests(unittest.TestCase):
             self.assertIn(levels.grade(t), (None,) + levels.LEVELS)
 
 
+class FamilyTests(unittest.TestCase):
+    """A child by its family's word (found by another chat on 2026-12-30)."""
+
+    def floor(self, said):
+        return levels.floor({"mapped_to": "violence", "description": said})
+
+    def test_a_son_or_a_daughter_is_a_child(self):
+        for said in ("A man beats his young son.", "A father beats his daughter.", "A woman slaps her son.", "A man whips his nephew with a belt.",
+                     "A man slaps his little daughter in the face.", "A man chokes his stepson."):
+            self.assertIn(levels.CHILD, self.floor(said), said)
+
+    def test_a_grown_one_is_not(self):
+        for said in ("A man punches his grown son.", "A man punches his adult son.", "A woman hugs her daughter.", "A man carries his son.", "A son beats a man."):
+            self.assertNotIn(levels.CHILD, self.floor(said), said)
+
+
 if __name__ == "__main__":
     unittest.main()

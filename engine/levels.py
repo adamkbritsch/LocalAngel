@@ -80,7 +80,9 @@ _ANIMAL = re.compile(r"\b(?:animals?|cats?|dogs?|horses?|birds?|monkeys?|apes?|g
                      r"|elephants?|lions?|goats?|sheep|rabbits?|mice|mouse|rats?|chickens?|ducks?|penguins?|dinosaurs?)\b")
 _PERSON = re.compile(r"\b(?:m[ae]n|wom[ae]n|boys?|girls?|teen\w*|person|people|child(?:ren)?|bab(?:y|ies)|adults?|he|she|"
                      r"humans?|creatures?|zombies?|students?|kids?)\b(?!-?(?:ly|like))")
-_CHILD = r"(?:(?:young |little |small )?(?:boys?|girls?|child(?:ren)?|kids?|toddlers?|bab(?:y|ies)|infants?|newborns?))"
+# "Beats his son": how old he is nobody says, so a son or a daughter is a child unless called grown.
+_CHILD = (r"(?:(?:young |little |small )?(?:boys?|girls?|child(?:ren)?|kids?|toddlers?|bab(?:y|ies)|infants?|newborns?)"
+          r"|(?<!grown )(?<!grown-up )(?<!adult )(?<!teenage )(?:young |little |small )?(?:(?:grand|step)?(?:sons?|daughters?)|nephews?|nieces?))")
 
 _SHOWN = r"(?:visible|seen|shown|exposed|focused|bare|revealed|displayed|uncovered|noticeable|in view)"
 
