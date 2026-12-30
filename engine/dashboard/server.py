@@ -589,7 +589,8 @@ def plan_view(remote_path, fetch=None, tier=None):
     nobody offers is answered as the film's own.
 
     `settings` is what a level changes (plan.SETTINGS), in the page's order: {key, name, starts: where each level has it
-    (true, false or "trust"), without: the same with the Trust toggle off, trust: it can be put on Trust, heard: it means something in a film whose list has no entry
+    (true, false or "trust"), without: the same with the Trust toggle off, trust: it can be put on Trust, read: on Trust
+    the film's reading answers for it (reading.py), heard: it means something in a film whose list has no entry
     under it; at: the levels it is on at, for a page still open from before}. A tag says in `set` which one it is under,
     and in `trust` and `plain` what is done with it with Trust and without, where that is not its default.
 
@@ -616,7 +617,7 @@ def plan_view(remote_path, fetch=None, tier=None):
            "rule": plan_mod.RULE, "as_made": saved is None or saved.get("rule") == plan_mod.RULE,
            "refused": info.get("refused"),
            "settings": [{"key": k, "name": name, "starts": plan_mod.started(k), "without": plan_mod.started(k, False),
-                         "trust": k in plan_mod.TRUSTED, "at": [l for l, on in plan_mod.started(k, False).items() if on], "heard": k in plan_mod.OF_WORDS_HEARD
+                         "trust": k in plan_mod.TRUSTED, "read": k in plan_mod.READ, "at": [l for l, on in plan_mod.started(k, False).items() if on], "heard": k in plan_mod.OF_WORDS_HEARD
                          or (k == "shots" and timeline is not None and plan_mod.has_violent_scene(timeline.get("tags")))}
                         for k, (_at, name) in plan_mod.SETTINGS.items()],
            "unreachable": timeline is None and vidangel.unreachable(info.get("reason")),

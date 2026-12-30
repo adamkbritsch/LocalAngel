@@ -155,6 +155,12 @@ def starts(tag, group, lx, tier, trusting=True):
     return on if asks(tag, group, lx, tier) else "keep"
 
 
+def read_for(group):
+    """PURE. Does a reading of the film answer for an entry of this heading (reading.py)? For the kinds of READ. Nudity, sex, a
+    kiss, words and what is only heard go by their own sentence on Trust, and tell the reader what is going on."""
+    return _weighed(group) in READ
+
+
 def hard(tag, group):
     """PURE. The kinds of levels.FLOOR an entry has. No word has one, and nothing that is only heard."""
     return () if group["kind"] == "word" or group.get("root") in vidangel.HEARD.values() else _on_the_floor(*_seen(tag))
@@ -180,14 +186,15 @@ def judged(tag, group, lx, tier):
 
 
 def weighs(plan, tags, lx, tier):
-    """PURE. Does anything in this list stand on Trust? Then the film is read before it is decided (pass1)."""
+    """PURE. Does anything in this list stand on Trust that a reading answers for? Then the film is read before it is
+    decided (pass1)."""
     plan = by_hand(plan, lx, tier) or {}
     for t in tags or []:
         g = group_of(t)
-        if g is None:
+        if g is None or not read_for(g):
             continue
-        own, key = chosen(plan, g, t.get("tag_id")), setting_of(t, lx)
-        if own == TRUST or own is None and key and setting(plan, tier, key) == TRUST:
+        own = chosen(plan, g, t.get("tag_id"))
+        if own == TRUST or own is None and setting(plan, tier, _weighed(g)) == TRUST:
             return True
     return False
 
@@ -258,6 +265,7 @@ WORDING = "wording"                       # the last: a level instead of on and 
 OF_WORDS_HEARD = ("strong", "mild", "god")
 OF_WORDS = OF_WORDS_HEARD + ("childish",)
 _THREE = levels.LEVELS[:3]
+READ = ("violence", "graphic", "gore", "drugs", "medical")      # the settings a reading of the film answers for (read_for)
 _SETTING_OF = {("Kissing", ("G",)): "kissing", ("Nudity & Immodesty", ("G", "PG")): "clothes",
                (vidangel.HEARD_VIOLENCE, ("G",)): "heard_violence",
                (vidangel.HEARD_TALK, ("G", "PG")): "crude_talk", (vidangel.HEARD_TALK, ("G",)): "talk"}

@@ -328,7 +328,7 @@ function filters(f, p, r) {
     r.editable && h("div", { class: "level" }, h("span", null, "Starting from"), h("div", null,
       choice("Starting from", LEVELS.map((l) => [l, l]), r.level, (l) => setLevel(f, p, l), null, () => reset(f, p, r.level), p.going),
       r.trust !== null && toggleMany(r.trust, "Trust", (on) => move(p, r, (x, groups, level) => pick.trustAll(x, groups, r.moves, on, level)), { gold: r.trust !== false, named: true })),
-      f.reading && [...r.moves.map((s) => s.is), ...Object.values(r.picks.kinds)].includes(pick.TRUST) && h("p", { class: "in-order", role: "status" }, spinner(), READING)),
+      f.reading && r.moves.some((s) => s.read && (s.is === pick.TRUST || r.groups.some((g) => pick.rowOf(r.picks, g) === pick.TRUST && g.tags.some((t) => t.set === s.key)))) && h("p", { class: "in-order", role: "status" }, spinner(), READING)),
     moves(p, r),
     r.filtersOpen && h("div", { class: "shelves" }, SHELVES.map((name) => {
       const rows = r.groups.filter((g) => (g.section || "") === name);

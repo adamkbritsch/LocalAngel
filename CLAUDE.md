@@ -137,8 +137,9 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   - **TRUST READS THE WHOLE FILM** (decided 2026-12-30, `reading.py`): how bad a thing is at its place, from what stands
     before and after it. Without Trust a heading's own rule and the floor say it (`plan.unjudged`). `reading.read(parts, abort, on_progress)` IS THE CALL:
     the whole list in its order (time, heading, sentence, the kinds of `levels.FLOOR` it has, what its sentence by itself
-    says), and back for every entry the mildest level it may stay at, or None, and one sentence why. One reading serves
-    every level. It is kept beside the film's list (`~/.expurgate/vidangel/readings`, named by the list and by `MARK`,
+    says), and back for every part that is `asked` (`plan.READ`: violence, gore, drugs, medical) the mildest level it may stay
+    at, or None, and one sentence why. Words, love scenes and sounds tell it what is going on and go by their own sentence
+    on Trust. One reading serves every level. It is kept beside the film's list (`~/.expurgate/vidangel/readings`, named by the list and by `MARK`,
     who read it) and lies on each entry as `read`.
   - `plan.judged` is the one place that asks: the entry's `read`, else its sentence (`plan.alone`: `levels.grade`; a word, and
     what is only heard, goes by the level's own table). Without an answer it is filtered. A reading may be as strict as it

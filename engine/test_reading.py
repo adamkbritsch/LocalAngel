@@ -49,7 +49,8 @@ class ReadingTests(unittest.TestCase):
         parts = self.film()[2].call_args[0][0]
         self.assertEqual([p["id"] for p in parts], ["1", "2", "3", "4"], "and not what no filter is for")
         self.assertEqual([p["kind"] for p in parts], ["scene", "word", "scene", "scene"])
-        self.assertEqual(parts[0], {"id": "1", "start": 100, "end": 105, "heading": "Non-graphic Violence", "kind": "scene", "said": SHOT, "hard": [], "alone": "PG"})
+        self.assertEqual(parts[0], {"id": "1", "start": 100, "end": 105, "heading": "Non-graphic Violence", "kind": "scene", "asked": True, "said": SHOT, "hard": [], "alone": "PG"})
+        self.assertEqual([p["asked"] for p in parts], [True, False, True, True], "a word tells what is going on")
         self.assertTrue(parts[1]["said"], "a word says which one it is")
         self.assertTrue(parts[2]["hard"])
         self.assertIsNone(parts[2]["alone"])
@@ -79,6 +80,18 @@ class ReadingTests(unittest.TestCase):
         for odd in ({"4": "yes"}, {"4": {}}, {"4": None}):
             tags = reading.attached(FILM, odd, LX)
             self.assertEqual(self.does(tags, "PG-13", 4), "filter", odd)
+
+    def test_what_the_reader_is_not_asked_about_goes_by_its_own_sentence(self):
+        """A kiss and a swear word on Trust by hand: nobody answers for them, and that is no doubt."""
+        kiss = _tag(9, "nudity", 13, "Kissing", "Two people kiss.", 400)
+        with mock.patch.object(reading, "read", return_value=({"9": {"stays": None}, "2": {"stays": None}}, "")):
+            got, _why = reading.film(FILM + [kiss], LX, folder=self.d)
+        self.assertEqual([t["tag_id"] for t in got if "read" in t], [4, 1, 3])
+        for t in (kiss, FILM[2]):
+            for level in LEVELS:
+                p = {"groups": {plan.group_of(t)["key"]: "trust"}, "rule": 3}
+                self.assertEqual(plan.action_for(p, [x for x in got if x["tag_id"] == t["tag_id"]][0], LX, level), plan.action_for(p, t, LX, level))
+        self.assertEqual(plan.action_for({"groups": {plan.group_of(kiss)["key"]: "trust"}, "rule": 3}, got[-1], LX, "PG"), "keep")
 
     def test_nothing_that_is_not_on_trust_asks_for_the_reading(self):
         got, _why, _read = self.film()
@@ -140,6 +153,7 @@ class WeighsTests(unittest.TestCase):
         row = plan.group_of(FILM[0])["key"]
         self.assertTrue(plan.weighs({"groups": {row: "trust"}, "set": {"trust": False}, "rule": 3}, FILM, LX, "G"))
         self.assertTrue(plan.weighs({"set": {"violence": "trust"}, "rule": 3}, FILM, LX, "G"))
+        self.assertFalse(plan.weighs({"groups": {plan.group_of(FILM[2])["key"]: "trust"}, "set": {"trust": False, "god": "trust"}, "rule": 3}, FILM, LX, "PG"), "words are not read for")
         self.assertFalse(plan.weighs({"tags": {"1": "keep", "3": "keep", "4": "filter"}, "rule": 3}, FILM, LX, "PG"), "every one of them by hand")
 
 

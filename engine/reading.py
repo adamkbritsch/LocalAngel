@@ -5,7 +5,8 @@ A sentence by itself (levels.grade) gets the same answer in every film. Trust as
 up, how often, what it leads to, whether it is a game. "A man shoots another man" may stay in an exchange of fire and not
 in an execution.
 
-`read` IS THE CALL: the whole list in, for every entry the mildest level it may stay at and one sentence why. One reading
+`read` IS THE CALL: the whole list in, for every violent scene, every wound, drug and operation in it (plan.READ) the mildest
+level it may stay at there and one sentence why. The rest is read for what is going on and goes by its own sentence. One reading
 serves every level. It is kept beside the film's list (`film`, `kept`) and goes with each entry as `read`, which is all
 that plan.judged looks at. Until there is one, a sentence by itself answers (plan.alone), and it is a limit for the reading,
 too (`limited`). What stands on the floor (levels.floor) is filtered whatever a reading says (plan.hard).
@@ -30,23 +31,24 @@ _ONE = threading.Lock()         # one film at a time, whoever asks: the page's o
 
 def read(parts, abort=None, on_progress=None):
     """THE CALL. `parts` is one film's whole list in its order (`parts_of`). Returns ({id: {"stays": one of STAYS or None,
-    "why": one sentence}}, "") or (None, why there is no reading). An entry it leaves out is filtered on Trust.
+    "why": one sentence}}, "") or (None, why there is no reading). Answers are wanted for the parts that are `asked`; one of
+    them it leaves out is filtered on Trust.
 
     It may take minutes and waits for the machine itself (card.take: a session of the local AI goes first). `abort` stops it
     (cancel.stopped), `on_progress(done, of)` is told how far it is."""
-    return {p["id"]: {"stays": p["alone"], "why": "Its sentence by itself."} for p in parts}, ""
+    return {p["id"]: {"stays": p["alone"], "why": "Its sentence by itself."} for p in parts if p["asked"]}, ""
 
 
 def parts_of(tags, lx=None):
     """PURE. What `read` is given of a list, first to last: {id, start, end (seconds), heading, kind ("scene", "sound", "word"),
-    said: the sentence or the word as it was written, hard: the kinds of levels.FLOOR it has, alone: what its sentence by
+    asked: is an answer wanted, said: the sentence or the word as it was written, hard: the kinds of levels.FLOOR it has, alone: what its sentence by
     itself says}. Words and talk are in it: they tell what is going on."""
     out = []
     for t in tags or []:
         g = plan.group_of(t)
         if g is None or t.get("tag_id") is None:
             continue
-        out.append({"id": str(t["tag_id"]), "start": t.get("start"), "end": t.get("end"), "heading": g.get("root") or "", "kind": g["kind"],
+        out.append({"id": str(t["tag_id"]), "start": t.get("start"), "end": t.get("end"), "heading": g.get("root") or "", "kind": g["kind"], "asked": plan.read_for(g),
                     "said": str(t.get("description") or "").strip() or ("" if g["kind"] == "scene" else str(g.get("title") or "")),
                     "hard": list(plan.hard(t, g)), "alone": plan.alone(t, g, lx)})
     return sorted(out, key=lambda p: (p["start"] or 0, p["end"] or 0, p["id"]))
@@ -60,13 +62,17 @@ def limited(stays, alone, hard=()):
 
 
 def attached(tags, answers, lx=None):
-    """PURE. The list with a reading on it. Every entry has its `read` then, one that got no answer an empty one."""
+    """PURE. The list with a reading on it. Every entry it was asked about has its `read` then, one without an answer an
+    empty one."""
     out = []
     for t in tags or []:
         g = plan.group_of(t)
-        said = answers.get(str(t.get("tag_id"))) if g is not None else None
+        if g is None or not plan.read_for(g):
+            out.append(t)
+            continue
+        said = answers.get(str(t.get("tag_id")))
         said = said if isinstance(said, dict) else {}
-        out.append(t if g is None else dict(t, read={"stays": limited(said.get("stays"), plan.alone(t, g, lx), plan.hard(t, g)), "why": str(said.get("why") or "")}))
+        out.append(dict(t, read={"stays": limited(said.get("stays"), plan.alone(t, g, lx), plan.hard(t, g)), "why": str(said.get("why") or "")}))
     return out
 
 

@@ -2022,7 +2022,8 @@ class DecideFirstTests(_Maps):
         rows = {s["key"]: s for s in view["settings"]}
         self.assertEqual([s["key"] for s in view["settings"]], list(server.plan_mod.SETTINGS))
         never = {"G": True, "PG": False, "PG-13": False}
-        self.assertEqual(rows["mild"], {"key": "mild", "name": "Mild swear words", "starts": never, "without": never, "trust": True, "at": ["G"], "heard": True})
+        self.assertEqual(rows["mild"], {"key": "mild", "name": "Mild swear words", "starts": never, "without": never, "trust": True, "read": False, "at": ["G"], "heard": True})
+        self.assertEqual([k for k in rows if rows[k]["read"]], ["violence", "graphic", "gore", "drugs", "medical"], "what a reading of the film answers for")
         self.assertEqual((rows["graphic"]["starts"], rows["graphic"]["without"]), ({"G": True, "PG": "trust", "PG-13": "trust"}, {"G": True, "PG": True, "PG-13": True}))
         self.assertEqual([k for k, s in rows.items() if not s["trust"]], ["silly"])
         self.assertFalse(rows["kissing"]["heard"])
