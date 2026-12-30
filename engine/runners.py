@@ -103,6 +103,12 @@ NO_VISIONARY = "no Visionary running on this machine — nothing to yield to"
 
 NOT_THERE = "not found on the NAS"      # transfer.download's own words for a file that is not where it was
 
+# After a restart the active films go on by themselves. A film the whole engine goes down in (its memory, a
+# library that takes the process with it) would begin again after each of them, all night, and no other film
+# would get its turn (2026-12-30). A pass that fails leaves the engine standing and is no such thing.
+WENT_DOWN = 2
+BROUGHT_DOWN = "The engine went down twice in the middle of this film"
+
 
 def settings_lease_pair():
     """(take, release) that ask the Settings switch "Pause Visionary while working" at CALL time.
@@ -827,7 +833,7 @@ class Supervisor(object):
             return kind, "failed: %s" % self.last_error
         finally:
             self.current = None
-            self._settle()
+            self._settle(item.get("remote_path"))
 
     def _workable(self, wl, maps):
         """The work list as the runner may see it: the one film whose turn it is (worklist.on_turn), of
@@ -839,19 +845,23 @@ class Supervisor(object):
         """The film's turn begins, unless it was deactivated since the list was read."""
         with worklist.LOCK:
             wl = self.load_list()
-            had = [i.get("remote_path") for i in worklist.lined_up(wl) if i.get("turn")]
             if not worklist.take_up(wl, path):
                 return False
-            if had != [path]:
-                self.save_list(wl)
+            self.save_list(wl)
             return True
 
-    def _settle(self):
-        """A film that is finished or has failed switches itself off."""
+    def _settle(self, path=None):
+        """The pass of `path` came to its end. A film that is finished or has failed switches itself off."""
         with worklist.LOCK:
             wl = self.load_list()
-            if worklist.settle(wl, self.load_maps()):
+            ended = worklist.ended(wl, path)
+            if worklist.settle(wl, self.load_maps()) or ended:
                 self.save_list(wl)
+
+    def _brings_it_down(self, path):
+        """Why this film is not begun once more by itself, or None (WENT_DOWN)."""
+        n = max([worklist.went_down(i) for i in self.load_list().get("items") or [] if i.get("remote_path") == path] or [0])
+        return BROUGHT_DOWN if n >= WENT_DOWN else None
 
     def _still_active(self, path):
         return any(i.get("remote_path") == path for i in worklist.lined_up(self.load_list()))
@@ -1268,6 +1278,10 @@ class Supervisor(object):
         try:
             if self._stopped_first(token, path) or not self._still_queued(path):
                 return self._cancelled("pass1", path)
+            down = self._brings_it_down(path)
+            if down:
+                self._set_aside(path, "download", down)
+                return None, down
             local = None
             if self._download:
                 progress.step("download", unit="bytes")
@@ -1416,6 +1430,10 @@ class Supervisor(object):
         try:
             if self._stopped_first(token, path) or not self._still_queued(path):
                 return self._cancelled("pass2", path)
+            down = self._brings_it_down(path)
+            if down:
+                self._set_aside(path, "fetch", down)
+                return None, down
             local = None
             if self._download:
                 progress.step("fetch", unit="bytes")

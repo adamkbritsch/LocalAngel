@@ -634,6 +634,9 @@ Decided 2026-12-29: the one switch at the top of the page is gone, and each film
 - **A finished film, a failed one and one set aside switch themselves off** (`worklist.settle`, after every pass).
   With none active the engine is off: `automation.enabled`, which Visionary reads, and the lease follow that.
 - **After a restart the active films go on by themselves** (`server.carry_on`). A restart is no way to stop a film.
+- **But a film the engine itself went down in twice in a row is set aside**, with that reason, and the next one begins
+  (`runners.WENT_DOWN`). Passes are counted as they begin (`worklist.take_up`) and the count goes when one ends in any way
+  of its own (`worklist.ended`): nothing is left to write it down when the engine goes. Activate begins the count anew.
 - **What activating would only fail on again has its reason in the button's place** (`cannot` in a film's row): no
   filters, no room, the file not on the NAS. The last two are noted when the film is set aside (`lacks`) and asked
   again since: the disk with every poll, the NAS behind it now and then. The button comes back by itself.

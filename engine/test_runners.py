@@ -265,6 +265,49 @@ class ActiveTests(Harness):
         self._switch(self.A, True)
         self.assertNotIn("lacks", s.load_list()["items"][0], "activated again it is asked again")
 
+    def _engine_dies_in(self, path, fp, state):
+        """What is left on the disk when the engine went down in the middle of this film's pass."""
+        s, _did = self._through()
+        s.reconcile()
+        self.assertTrue(s._take_up(path))
+        self._map(fp, state)
+
+    def test_a_film_the_engine_went_down_in_twice_is_set_aside_and_the_next_begins(self):
+        """After a restart the active films go on by themselves: one that brings the engine down did so all night."""
+        for was, back in (("pass1_running", "pass1_queued"), ("pass2_running", "ready_for_pass_2")):
+            self._three(self.A, self.B)
+            self._map("fa", back)
+            for _ in range(2):
+                self._engine_dies_in(self.A, "fa", was)
+            s, did = self._through()
+            s.reconcile()
+            s.start()
+            self.assertTrue(_wait_stopped(s))
+            self.assertEqual((did, self._active()), (["scan b", "render b"], []), was)
+            self.assertEqual(s.load_maps()["fa"]["state"], back, "what was made of it stays")
+            said = s.pipeline_for(self.A)["error"]["message"]
+            self.assertIn("went down twice in the middle of this film", said)
+            self.assertIn("Activate to try again", said)
+            again, did = self._through()                      # nor does it begin after one more restart
+            again.reconcile()
+            again.tick()
+            self.assertEqual(did, [], was)
+            self._switch(self.A, True)
+            again.tick()
+            self.assertEqual(did, ["scan a"] if back == "pass1_queued" else ["render a"], "activated it is tried again")
+
+    def test_the_engine_going_down_once_in_a_film_is_no_reason(self):
+        self._three(self.A)
+        self._engine_dies_in(self.A, "fa", "pass1_running")
+        s, did = self._through()
+        s.reconcile()
+        s.tick()
+        self._engine_dies_in(self.A, "fa", "pass2_running")
+        s, more = self._through()
+        s.reconcile()
+        s.tick()
+        self.assertEqual((did, more), (["scan a"], ["render a"]), "twice in a row: the scan between them came to its end")
+
     def test_a_film_whose_download_is_tried_again_stays_active(self):
         self._three(self.A)
         s, _did = self._through()

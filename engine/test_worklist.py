@@ -348,6 +348,21 @@ class ActiveTests(unittest.TestCase):
         self.assertFalse(worklist.take_up(self.wl, "/M/a.mkv"))
         self.assertFalse(worklist.switch(self.wl, "/M/gone.mkv", True))
 
+    def test_a_pass_that_was_begun_and_did_not_end_is_counted(self):
+        """What the engine itself was brought down in: nothing else is left of it to tell."""
+        a = self.wl["items"][0]
+        worklist.switch(self.wl, "/M/a.mkv", True)
+        for n in (1, 2, 3):
+            worklist.take_up(self.wl, "/M/a.mkv")
+            self.assertEqual(worklist.went_down(a), n - 1, "the pass that runs now is not one")
+        self.assertTrue(worklist.ended(self.wl, "/M/a.mkv"))
+        self.assertFalse(worklist.ended(self.wl, "/M/a.mkv"))
+        self.assertEqual((worklist.went_down(a), worklist.went_down(None)), (0, 0))
+        worklist.take_up(self.wl, "/M/a.mkv")
+        worklist.take_up(self.wl, "/M/a.mkv")
+        worklist.switch(self.wl, "/M/a.mkv", True)
+        self.assertEqual(worklist.went_down(a), 0, "Activate begins anew")
+
     def test_whose_turn_it_is(self):
         for name in "ab":
             worklist.switch(self.wl, "/M/%s.mkv" % name, True)

@@ -192,11 +192,12 @@ def active(item):
 def switch(wl, path, on):
     """Mutates. Was the film on the list: Activate, or Deactivate, on this film alone. What kept it from
     being started ("lacks") is tried again with the first, and its turn goes with the second: stopped
-    and activated later it is in line like any other."""
+    and activated later it is in line like any other. What went down with it ("begun") is forgotten."""
     for i in wl.get("items") or []:
         if i.get("remote_path") == path:
             i["active"] = bool(on)
             i.pop("lacks" if on else "turn", None)
+            i.pop("begun", None)
             return True
     return False
 
@@ -215,14 +216,27 @@ def on_turn(wl, maps, aside=()):
 
 
 def take_up(wl, path):
-    """Mutates. Is the film still active? Then the turn is its own from here on."""
+    """Mutates. Is the film still active? Then the turn is its own from here on, and one more pass of it
+    has begun (went_down)."""
     item = next((i for i in lined_up(wl) if i.get("remote_path") == path), None)
     if item is None:
         return False
     for i in wl["items"]:
         i.pop("turn", None)
     item["turn"] = True
+    item["begun"] = int(item.get("begun") or 0) + 1
     return True
+
+
+def ended(wl, path):
+    """Mutates. The film's pass came to an end of its own, whichever. Was there one to end?"""
+    return any([i.pop("begun", None) is not None for i in wl.get("items") or [] if i.get("remote_path") == path])
+
+
+def went_down(item):
+    """PURE. How often in a row the engine went down in the middle of this film: the passes that were begun and
+    came to no end, but for the one that runs now. Nothing of the engine's is left then to write it down."""
+    return max(0, int((item or {}).get("begun") or 0) - 1)
 
 
 def settle(wl, maps):
