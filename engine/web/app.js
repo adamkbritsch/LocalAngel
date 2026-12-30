@@ -17,7 +17,7 @@ function header() {
   const bad = (why && store.link !== "looking") || store.notice, now = !why && !store.notice && store.state.at_work;
   const says = why || store.notice || store.state.status_line;
   return h("header", { class: "top" },
-    h("a", { class: "brand", href: link("films"), "aria-label": "Expurgate, your films" }, h("img", { src: "/icon-192.png", alt: "", width: 28, height: 28 }), h("b", null, "Expurgate")),
+    h("a", { class: "brand", href: link("films"), "aria-label": "LocalAngel, your films" }, h("img", { src: "/icon-192.png", alt: "", width: 28, height: 28 }), h("b", null, "LocalAngel")),
     // What is being done, and the way to that film's pane, where it is stopped. Nothing where no film is active.
     now ? h("a", { class: "status now", href: link("film", { path: now.path }) },
       h("span", { class: "whole" }, now.film + ":"), h("span", null, now.step), now.count && h("b", null, now.count))

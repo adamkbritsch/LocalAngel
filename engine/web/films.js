@@ -196,7 +196,7 @@ function action(f, p, r) {
     case "checking":
       return [wait(f.unreached || (r.v && r.v.unreachable) ? "The filter list could not be reached. It is asked again by itself." : "Looking this title up."), null];
     case "unavailable":
-      return [h("p", null, f.refused ? sentence(f.refused) : "There are no filters for this title, so there is nothing to filter it with. Expurgate looks again every day."), null];
+      return [h("p", null, f.refused ? sentence(f.refused) : "There are no filters for this title, so there is nothing to filter it with. LocalAngel looks again every day."), null];
     case "ready":
       if (p.loading) return [wait("Getting this film’s filters."), null];
       if (!r.v) return [wait("The engine could not be asked for this film’s filters. Asking again."), null];

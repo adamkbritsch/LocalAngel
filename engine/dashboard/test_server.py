@@ -1159,7 +1159,7 @@ class WebPageTests(unittest.TestCase):
     def test_the_page_opens_for_its_owner_and_says_nothing_to_anybody_else(self):
         code, body, r = self._ask("/", self.RELAYED)
         self.assertEqual((code, r.getheader("Content-Type")), (200, "text/html; charset=utf-8"))
-        self.assertIn(b"Expurgate", body)
+        self.assertIn(b"LocalAngel", body)
         self.assertIn("script-src 'self'", r.getheader("Content-Security-Policy"))
         for wrong in ({"Tailscale-User-Login": "you@example.com"}, {"Host": "evil.example"},
                       {"Origin": "https://evil.example"}):

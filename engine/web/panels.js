@@ -48,7 +48,7 @@ function settingsPanel() {
     // Only where there is a Visionary: a switch for a sibling that is not on that machine is inert.
     visionaryHere() && flip("yield_to_visionary", "Pause Visionary while working", yields, yields
       ? "While a film is scanned or rendered, Visionary stands its upscaling down so the two never fight over the machine. It picks up again when the pass ends or you deactivate the film."
-      : "Off: Visionary keeps upscaling while Expurgate works. Both share the machine, and each runs slower.",
+      : "Off: Visionary keeps upscaling while LocalAngel works. Both share the machine, and each runs slower.",
       isRunning() && auto().current && (visionaryPaused() ? "Now: Visionary is paused for this pass." : "Now: Visionary is not paused.")),
     flip("ai_summaries", "AI summaries", sums, sums
       ? "Under the reason, each black screen says what is happening behind it, a sentence at a time, so the plot can still be followed. Applies to films rendered from now on."

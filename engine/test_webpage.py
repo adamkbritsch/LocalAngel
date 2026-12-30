@@ -248,5 +248,22 @@ class OneButtonTests(unittest.TestCase):
         self.assertNotIn("activate", row.lower())
 
 
+class NameTests(unittest.TestCase):
+    def test_the_page_goes_by_its_name_everywhere(self):
+        """The tab, a phone's Home Screen (its own two places), the top of the page and every sentence. It had another until
+        2026-12-30."""
+        for name in sorted(os.listdir(WEB)):
+            if not name.endswith(".png"):
+                with open(os.path.join(WEB, name), encoding="utf-8") as f:
+                    self.assertNotIn("expurgate", f.read().lower(), name)
+        with open(os.path.join(WEB, "app.webmanifest"), encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual((m["name"], m["short_name"]), ("LocalAngel", "LocalAngel"))
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("<title>LocalAngel</title>", page)
+        self.assertIn('<meta name="apple-mobile-web-app-title" content="LocalAngel">', page)
+
+
 if __name__ == "__main__":
     unittest.main()
