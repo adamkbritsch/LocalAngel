@@ -191,7 +191,7 @@ class BeyondTests(unittest.TestCase):
     SHOTS = [[0, 2400], [2400, 4800], [4800, 7200]]
 
     def look(self, *moments, **kw):
-        """`there`: the frames somebody would say yes to. `none`: frames that get no answer."""
+        """`there`: the frames somebody would say yes to, but not for blood (BloodGoesOnTests). `none`: frames that get no answer."""
         self.moments, self.asked, self.rounds = list(moments), [], 0
         there, none = kw.get("there", ()), kw.get("none", ())
 
@@ -200,7 +200,7 @@ class BeyondTests(unittest.TestCase):
             self.asked += asks
             if kw.get("why"):
                 return {}, kw["why"]
-            return dict((a, None if a[0] in none else kw.get("yes", "Yes.") if a[0] in there else "No.") for a in asks), ""
+            return dict((a, None if a[0] in none else kw.get("yes", "Yes.") if a[0] in there and a[1] != edges.BLOOD else "No.") for a in asks), ""
         self.said = edges.beyond(self.moments, kw.get("shots", self.SHOTS), RATE, ask, kw.get("scores"), kw.get("never", ()))
         return [(m["start_frame"], m["end_frame"]) for m in self.moments]
 
@@ -225,7 +225,7 @@ class BeyondTests(unittest.TestCase):
 
     def test_six_seconds_and_no_further_and_the_report_counts_it(self):
         self.assertEqual(self.look(scene("a", 1000, 1200), there=range(0, 4800)), [(856, 1344)])
-        self.assertEqual(len(self.asked), 24)
+        self.assertEqual(len([a for a in self.asked if a[1] != edges.BLOOD]), 24)
         self.assertEqual([(r["edge"], r["still"]) for r in self.said["rows"]], [("start", True), ("end", True)])
 
     def test_never_past_a_cut(self):
@@ -302,7 +302,7 @@ class BeyondTests(unittest.TestCase):
     def test_a_few_rounds_and_nothing_asked_twice(self):
         """Every round loads the model once."""
         self.look(scene("a", 1000, 1200), scene("b", 1100, 1200), scene("c", 3000, 3100), there=range(0, 4800))
-        self.assertLessEqual(self.rounds, 3)
+        self.assertLessEqual(self.rounds, 5, "three for what was marked, two for blood")
         self.assertEqual(len(self.asked), len(set(self.asked)))
 
     def test_a_look_that_breaks_costs_the_look(self):
@@ -317,6 +317,121 @@ class BeyondTests(unittest.TestCase):
         for some, shots, rate in ((None, self.SHOTS, RATE), ([None, {}], self.SHOTS, RATE), ([scene("a", 1000, 1200)], None, RATE),
                                   ([scene("a", 1000, 1200)], self.SHOTS, "x")):
             self.assertEqual(edges.beyond(some, shots, rate, None)["rows"], [])
+
+
+class BloodGoesOnTests(unittest.TestCase):
+    """What is still there at the last look, six seconds out, is asked about once more: blood or an open wound alone carries the
+    black on, to twelve seconds at most, and the first look without it ends it."""
+    SHOTS = BeyondTests.SHOTS
+    END, START = [1200 + 12 * k for k in range(12, 24)], [999 - 12 * k for k in range(12, 24)]
+
+    def look(self, *moments, **kw):
+        """`there`: the frames with what was marked. `blood`: the frames with blood. `none`: no answer about blood."""
+        self.moments, self.asked, self.rounds = list(moments), [], 0
+        there, blood, none = kw.get("there", range(0, 7200)), kw.get("blood", ()), kw.get("none", ())
+
+        def ask(asks):
+            self.rounds += 1
+            self.asked += asks
+            of_blood = [a for a in asks if a[1] == edges.BLOOD]
+            if of_blood and kw.get("breaks"):
+                raise OSError("no disk")
+            return dict((a, None if a[1] == edges.BLOOD and a[0] in none else
+                         "Yes." if a[0] in (blood if a[1] == edges.BLOOD else there) else "No.") for a in asks), ""
+        self.said = edges.beyond(self.moments, kw.get("shots", self.SHOTS), RATE, ask, kw.get("scores"), kw.get("never", ()))
+        return [(m["start_frame"], m["end_frame"]) for m in self.moments]
+
+    def of_blood(self):
+        return sorted(f for f, q in self.asked if q == edges.BLOOD)
+
+    def test_it_goes_on_until_the_first_look_without_blood(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 4800), blood=range(1200, 1392)), [(1000, 1392)])
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(0, 1000), blood=range(808, 1000)), [(808, 1200)])
+        self.assertEqual([(r["edge"], r["blood"]) for r in self.said["rows"]], [("start", 4)])
+        self.assertEqual(self.moments[0]["vidangel"]["marked"], [1000, 1200])
+
+    def test_one_look_without_it_is_enough(self):
+        """Not the two that end the first six seconds."""
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 4800), blood=(1344, 1368, 1380)), [(1000, 1356)])
+
+    def test_twelve_seconds_and_no_further(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200), blood=range(0, 7200)), [(712, 1488)])
+        self.assertEqual(self.of_blood(), sorted(self.END + self.START))
+        self.assertEqual([(r["edge"], r["still"], r["blood"]) for r in self.said["rows"]], [("start", True, 12), ("end", True, 12)])
+
+    def test_a_weapon_alone_ends_at_six_seconds(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200)), [(856, 1344)])
+        self.assertTrue(all(a[1] != edges.BLOOD or a[0] in self.END + self.START for a in self.asked))
+        self.assertEqual([(r["still"], r["blood"]) for r in self.said["rows"]], [(True, 0), (True, 0)])
+
+    def test_nobody_is_asked_where_it_was_over_before(self):
+        self.look(scene("a", 1000, 1200), there=range(1200, 1330), blood=range(0, 7200))
+        self.assertEqual(self.of_blood(), [])
+
+    def test_never_past_a_cut(self):
+        shots = [[0, 1416], [1416, 7200]]                        # nine seconds after the mark
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(0, 7200), shots=shots), [(1000, 1416)])
+        self.assertEqual(self.of_blood(), [f for f in self.END if f < 1416])
+        shots = [[0, 784], [784, 7200]]                          # and before it
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(0, 1000), blood=range(0, 7200), shots=shots), [(784, 1200)])
+        self.assertEqual(self.of_blood(), sorted(f for f in self.START if f >= 784))
+
+    def test_an_end_that_reaches_the_cut_shows_no_picture_of_the_old_shot(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(0, 7200), shots=[[0, 1416], [1416, 7200]],
+                                   scores=[[1416, 0.9], [1418, 9.1]]), [(1000, 1418)])
+
+    def test_only_beside_a_scene_marked_for_somebody_hurt(self):
+        """Blood is not what a naked body or a needle is marked for: those end at six seconds. An assault is marked for both."""
+        for category, label, most in (("nudity", "Sex", 6), ("nudity", "Female Nudity", 6), ("violence", "Drugs & Alcohol", 6),
+                                      ("sexual", edges.vidangel.ASSAULT_LABEL, 12), ("violence", "Gore", 12)):
+            far = most * 24
+            self.assertEqual(self.look(scene("a", 1000, 1200, category=category, label=label), blood=range(0, 7200)),
+                             [(1000 - far, 1200 + far)], label)
+            self.assertEqual(self.of_blood(), sorted(self.END + self.START) if most == 12 else [], label)
+
+    def test_the_question_names_blood_and_no_weapon(self):
+        self.assertIn("blood", edges.BLOOD)
+        for word in ("weapon", "threat", "held", "body", "naked", "needle", "dead"):
+            self.assertNotIn(word, edges.BLOOD)
+
+    def test_a_look_without_an_answer_ends_it_where_it_was(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(0, 7200), none=(1368,)), [(1000, 1368)])
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), none=self.END), [(1000, 1344)])
+
+    def test_looks_that_break_cost_only_themselves(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200), blood=range(0, 7200), breaks=True), [(856, 1344)])
+        self.assertIn("no disk", self.said["why"])
+
+    def test_where_somebody_young_is_nobody_looks_and_it_ends_at_six_seconds(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200), blood=range(0, 7200), never=[(800, 1400)]), [(856, 1344)])
+        self.assertEqual(self.asked, [])
+
+    def test_frames_nobody_may_look_at_are_black_and_not_asked(self):
+        """The look comes from outside to where nobody looks, and the last one before said yes: in doubt it is black."""
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(1344, 1400), never=[(1392, 1500)]), [(1000, 1488)])
+        self.assertEqual(self.of_blood(), [f for f in self.END if f < 1392])
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=(1344,), never=[(1392, 1500)]), [(1000, 1356)])
+
+    def test_as_far_as_it_may_go_two_scenes_may_be_one_black_screen(self):
+        """`unlooked` asks scenes together that `joined` could make one of: each may now go twelve seconds towards the other."""
+        body = scene("a", 1000, 1200, category="nudity", label="Sex")
+        body["vidangel"]["tags"] = [1]
+        far = 1200 + int((edges.slotfit.SLOT_S + 2 * (edges.BLOOD_S + edges.FLASHES_S + edges.FLASH_S)) * 24) - 1
+        other = scene("b", far, far + 100, category="nudity", label="Sex")
+        other["vidangel"]["tags"] = [2]
+        rows = [NobodyLooksTests.row(1, 0, 6, "A girl is on a bed."), NobodyLooksTests.row(2, 0, 6, "A couple is on a bed.")]
+        for r in rows:
+            r.pop("local_start", None)
+        self.assertTrue(edges.no_look(edges.unlooked([body, other], rows, RATE), far + 50))
+
+    def test_a_few_rounds_more_and_nothing_asked_twice(self):
+        self.look(scene("a", 1000, 1200), scene("b", 1100, 1200), scene("c", 3000, 3100), blood=range(0, 7200))
+        self.assertLessEqual(self.rounds, 5)
+        self.assertEqual(len(self.asked), len(set(self.asked)))
+
+    def test_the_scan_says_how_many_went_on(self):
+        self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(1200, 1392))
+        self.assertIn("1 of them on for blood", edges.line([], [], RATE, self.said))
 
 
 class NobodyLooksTests(unittest.TestCase):
@@ -369,13 +484,13 @@ class NobodyLooksTests(unittest.TestCase):
         self.assertEqual(edges.unlooked([scene("b", 1340, 1440), body], rows, RATE), [(856, 1584)])
 
     def test_a_scene_that_only_comes_near_when_the_edges_move_counts_too(self):
-        """Two edges may go towards each other, six seconds each by the look and three by the scraps, before it is asked
+        """Two edges may go towards each other, twelve seconds each by the look and three by the scraps, before it is asked
         whether the two are one."""
         rows = [self.row("a", 41.7, 50.0, "A teenager is hit.", "violence", "Graphic Violence"), self.row("b", 60.0, 66.0, "Somebody undresses.")]
         one = scene("a", 1000, 1200)
-        for later in (240, 408, 575):
+        for later in (240, 575, 863):
             self.assertEqual(edges.unlooked([one, sex("b", 1200 + later, 1344 + later)], rows, RATE), [(856, 1488 + later)], later)
-        self.assertEqual(edges.unlooked([one, sex("b", 1776, 1920)], rows, RATE), [])
+        self.assertEqual(edges.unlooked([one, sex("b", 2064, 2208)], rows, RATE), [])
 
     def test_the_abuse_of_a_child_counts_when_nobody_can_say_who_is_young(self):
         rows = [self.row("a", 41.7, 50.0, "A man beats a small child.", "violence", "Graphic Violence")]
@@ -695,7 +810,7 @@ class FromTheListToTheFilmTests(unittest.TestCase):
             took.extend(frames)
             return real(source, frames, *more, **kw)
         real = edges_seen.stills
-        fight = test_seen.tag(12, 12, "Somebody hits a man.", leaf=0, tid=902, root="Graphic Violence", mapped_to="violence", seen=False)
+        fight = test_seen.tag(0, 0, "Somebody hits a man.", leaf=0, tid=902, root="Graphic Violence", mapped_to="violence", seen=False)
         for says, looked in (("Somebody undresses.", True), ("A teenager undresses.", False)):
             del took[:]
             mark = test_seen.tag(48, 48, says, leaf=38, tid=901, root="Sex", mapped_to="nudity", seen=False)
