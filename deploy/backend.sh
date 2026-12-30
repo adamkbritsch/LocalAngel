@@ -141,7 +141,8 @@ rsync -ac --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store' \
   "$ROOT/engine" "$ROOT/docs" "$ROOT/config.example.json" "$HOST:$NEXT/discretion/"
 rsync -ac --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store' \
   "$ROOT/worker/lib" "$HOST:$NEXT/discretion/worker/"
-rsync -ac "$ROOT/deploy/suites.sh" "$HOST:$NEXT/discretion/deploy/"
+# The unit too: a test starts the engine the way it says.
+rsync -ac "$ROOT/deploy/suites.sh" "$ROOT/deploy/expurgate.service" "$HOST:$NEXT/discretion/deploy/"
 [ ! -f "$ROOT/worker/requirements.txt" ] || rsync -ac "$ROOT/worker/requirements.txt" "$HOST:$NEXT/discretion/worker/"
 # A model the backend has never had: what git holds of it (its pin and small files), never what is
 # linked into the copy, its weights. One that is there keeps the pin its weights were fetched by.

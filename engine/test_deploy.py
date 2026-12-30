@@ -242,6 +242,19 @@ class DeployTests(unittest.TestCase):
         # One that is there keeps the pin its weights were fetched by.
         self.assertEqual(read(os.path.join(there, "describer", "MODEL.json")), "the pin of what is there")
 
+    def test_the_suites_there_have_the_unit_that_will_be_installed(self):
+        """2026-12-30: a test that starts the engine the way its unit says read deploy/expurgate.service, which is here and was
+        not in the copy the suites run in there: every test passed here, one could not there, and nothing went."""
+        self.film("new", extra="    def test_the_unit(self):\n        import os\n"
+                               "        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n"
+                               "        with open(os.path.join(here, 'deploy', 'expurgate.service')) as f:\n"
+                               "            self.assertIn('[Service]', f.read())\n")
+        self.commit("it reads the unit")
+        self.git("push", "-q", "origin", "vidangel-plan")
+        self.assertEqual(self.deploy(), 0, self.said)
+        self.assertIn("new", self.runs())
+        self.assertFalse(os.path.exists(os.path.join(self.live, "deploy")), "for the suites alone")
+
     def test_a_test_file_for_another_machine_is_not_a_failure(self):
         """The first deploy after the suites were run a file at a time (2026-12-29): a file that says
         "Apple only" as it is imported is skipped by discovery and an error to a run by name."""
