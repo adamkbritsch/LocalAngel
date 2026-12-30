@@ -10,7 +10,8 @@ Which marks are of that kind stands in the tag ("seen", written.of). About each 
          it says it read is held against the word HERE (holds): its "yes" alone is worth nothing.
   SURELY the places are shown once more, from near by, and all that is written there is asked for without naming the word
          (_sure). The model now and then finds the word it is asked for in other writing, and one such place used to
-         free the rest of the window, where the word itself may be: one of them has to be confirmed first.
+         free the rest of the window, where the word itself may be: one of them has to be confirmed first. A shot in which
+         other writing can plainly be read, and nothing like the word, has no place at all (other_writing).
   THEN   read: black while it is there and half a second more on both sides, also beyond the window. In place of that
          black screen stands a box that goes with the word, where wordbox.py can prove one (`ensure`'s `place`).
          Not read, or nobody could look: all of the window is black. A person at VidAngel saw it there, so
@@ -27,6 +28,7 @@ The black screen keeps its sound: what is written makes none.
 """
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -60,6 +62,7 @@ SCRAP_S = 1.0           # less of the picture than this is not shown between two
 SAME_SHOT_S = 5.0       # in one shot the word was there between two looks that have it, read or not
 MISREAD_S = 1.0         # so near a look that has the word, other writing in its very place is the word (misread)
 IN_ITS_PLACE = 0.5      # so much of the smaller of the two places lies on the other
+LEGIBLE = 2             # so many words of four letters or more read alike at two looks: there is writing that can be read
 FEW = 4                 # one look of so many where our own subtitles say the word (explained)
 AROUND_S = 2.0          # looked at on both sides of the window from the start...
 FURTHER_S = 30.0        # ...and further out, twice as far each time, while it is still there
@@ -79,7 +82,7 @@ STANDS_FOR = {"fuck": "WTF", "god": "OMG", "ass": "LMAO"}
 # beside a painted one (wordbox._prove). Asked for the word there, the model does not mention half of it. MEASURED 2026-12-29 on
 # 40 places from near by: it reads the word at every one where a person can (a palm, a black shirt in the dark), and at none of the
 # four that only the first question had taken for it. But of the seven looks at a small dark wallet that IS the word it got one, and
-# made up another word each time else ("CANDY", "SOUTH STREET"). So what it reads instead never uncovers a place.
+# made up another word each time else ("CANDY", "SOUTH STREET"). So other words read there once uncover nothing (other_writing).
 LETTERS = ("Output every piece of writing that can be read in this image, also single letters and parts of words, in JSON format as "
            '[{"bbox_2d": [x1, y1, x2, y2], "text_content": "text"}, ...]. If there is none, output [].')
 SUBTITLES = (0.0, 0.6, 1.0, 1.0)    # where a subtitle stands in a picture
@@ -271,6 +274,49 @@ def partly(text, want):
     return False
 
 
+# Letters that are read for others, in capitals above all: "FLICK", "FVCK", "CLINT".
+_MISTAKEN = (("li", "u"), ("v", "u"), ("cl", "d"), ("rn", "m"))
+
+
+def _off(line, word):
+    """PURE. How many letters (one more, one less, another) lie between the word and what in the line is most like it. A star in it
+    is any letter."""
+    row = [0] * (len(line) + 1)
+    for n, y in enumerate(word, 1):
+        new = [n]
+        for at, x in enumerate(line, 1):
+            new.append(min(row[at] + 1, new[-1] + 1, row[at - 1] + (y not in (x, "*"))))
+        row = new
+    return min(row)
+
+
+def _may_be(read, want, lx):
+    """PURE. Is there anything in what was read (rows()) that is the word or could be: a piece of it, a letter off it, in one
+    with other letters, or letter by letter on lines of their own?"""
+    lines = [text for text, _box in read or [] if text]
+    if any(holds(t, want, lx) or partly(t, want) for t in lines):
+        return True
+    runs = ["".join(_tokens(t)).translate(_LOOKS_LIKE) for t in lines]
+    runs.append("".join(runs))
+    runs += [run.replace(wrong, right) for run in runs for wrong, right in _MISTAKEN]
+    words = ["".join(_tokens(w)) for w in list(want.get("words") or ()) + list(want.get("written") or ())]
+    return any(_off(run, w) <= (len(w.replace("*", "")) > 3) for w in words for run in runs)
+
+
+def other_writing(want, looks, lx):
+    """PURE. Is something else written there, and can it be read? `looks` is [(frame, what was read there (rows()))] at the places of
+    one shot, from near by and without naming the word. Two pictures of it have to read alike: MEASURED 2026-12-30, the print on a
+    shirt that was taken for the word reads the same each time, and on the dark wallet that has the word there were other words at
+    every look."""
+    if any(_may_be(read, want, lx) for _f, read in looks):
+        return False
+    said = [(f, set(t for text, _box in read for t in _tokens(text) if len(t) > 3)) for f, read in looks if complete(read)]
+
+    def again(some, others):
+        return sum(1 for a in some if any(min(_off(a, b), _off(b, a)) < 2 for b in others))
+    return any(min(again(a, b), again(b, a)) >= LEGIBLE for (f, a), (g, b) in itertools.combinations(said, 2) if f != g)
+
+
 # --- which frames -----------------------------------------------------------------------------
 
 def samples(first, last, rate, shots):
@@ -312,14 +358,30 @@ def misread(want, looked, rate, shots, lx):
 
 
 def places(want, looked, shots, lx):
-    """PURE. [(frame, where in it the word was read)] that are asked about once more: of the marked time, and of every shot in it the
-    first, the middle and the last one."""
+    """PURE. [(frame, where in it the word was read)] that are asked about once more: of every shot the first, the middle and the last
+    one, of those in the marked time where it has some."""
     shot = {}
     for f in sorted(looked):
-        for text, box in (looked[f] or [] if want["first"] <= f < want["last"] else []):
+        for text, box in looked[f] or []:
             if box and holds(text, want, lx):
                 shot.setdefault(shots_mod.shot_index_for_frame(shots, f), []).append((f, views.back(box, None)))
-    return [at for some in shot.values() for at in sorted(set((some[0], some[len(some) // 2], some[-1])))]
+    out = []
+    for some in shot.values():
+        some = [at for at in some if want["first"] <= at[0] < want["last"]] or some
+        out += sorted(set((some[0], some[len(some) // 2], some[-1])))
+    return out
+
+
+def without(want, looked, gone, shots, lx):
+    """PURE. `looked` without the word in the shots `gone`: what was taken for it there is other writing, and so is a piece of it in that
+    very place. A piece elsewhere stays what it is, for nobody has looked at that one again."""
+    out = dict(looked)
+    for f, rows in looked.items():
+        if rows and shots_mod.shot_index_for_frame(shots, f) in gone:
+            its = [box for text, box in rows if box and holds(text, want, lx)]
+            out[f] = [(text, box) for text, box in rows if not holds(text, want, lx)
+                      and not (box and partly(text, want) and views.on(box, its) >= IN_ITS_PLACE)]
+    return out
 
 
 def _frames_in(seconds, rate):
@@ -638,13 +700,47 @@ def _surely(reader, asks, shots):
 
 
 def _sure(wants, reads, shots, reader, size, lx):
-    """[is it the word] for each mark: at one of its places at least the word is among all that is written there, asked for from near by
-    and without naming it."""
+    """(what was read, without what is other writing; [is it the word] for each mark). It is where at one of its places in the marked
+    time at least the word is among all that is written there, asked for from near by and without naming it.
+    A shot is one place for itself, and another one that is sure says nothing for it (2026-12-30: a box on the print of a shirt,
+    because a wallet was sure). It is other writing where all of this is so, for a word that stays uncovered is the dear mistake:
+    every place in it at which the word was read is looked at again (three at most, then), and fewer than half of its looks have it,
+    for writing that stands still is read wrong the same way each time; other_writing; and asked for the word by its name, from near
+    by, more of its places say no than not (a door with a sign and paint across it: the sign is what can be read). All marks of one
+    word say it together, for the looks of one can end in the middle of the shot."""
     small = views.picture_size(size)
-    asks = [[(f, LETTERS, (views.rounded(views.near(at, *small)), ())) for f, at in places(w, mine, shots, lx)]
-            for w, mine in zip(wants, reads)]
-    read = _surely(reader, set(a for some in asks for a in some), shots)
-    return [any(holds(text, w, lx) for a in some for text, _box in read[a] or []) for w, some in zip(wants, asks)]
+
+    def near(spot, what):
+        return (spot[0], what, (views.rounded(views.near(spot[1], *small)), ()))
+
+    def has(rows, w):
+        return any(holds(text, w, lx) for text, _box in rows or [])
+
+    def shot(f):
+        return shots_mod.shot_index_for_frame(shots, f)
+
+    def word(w):
+        return tuple(sorted(w.get("words") or ())), tuple(sorted(w.get("written") or ()))
+    spots = [places(w, mine, shots, lx) for w, mine in zip(wants, reads)]
+    read = _surely(reader, set(near(s, LETTERS) for some in spots for s in some), shots)
+    sure = [any(w["first"] <= s[0] < w["last"] and has(read[near(s, LETTERS)], w) for s in some) for w, some in zip(wants, spots)]
+    there = {}                          # {(word, shot): (a mark of it, {frame: what was read}, places)}
+    for w, mine, some in zip(wants, reads, spots):
+        for i in set(shot(f) for f, _at in some) - {None}:
+            _w, looks, here = there.setdefault((word(w), i), (w, {}, set()))
+            looks.update((f, rows) for f, rows in mine.items() if shot(f) == i)
+            here.update(s for s in some if shot(s[0]) == i)
+    there = dict((at, (w, here)) for at, (w, looks, here) in there.items()
+                 if here == set((f, box and views.back(box, None)) for f in looks for text, box in looks[f] or [] if holds(text, w, lx))
+                 and 2 * len(set(f for f, _at in here)) < len(looks)
+                 and other_writing(w, [(s[0], read[near(s, LETTERS)]) for s in sorted(here)], lx))
+    named = _surely(reader, set(near(s, question(w)) for w, here in there.values() for s in here), shots) if there else {}
+    gone = set()
+    for at, (w, here) in there.items():
+        said = [named[near(s, question(w))] for s in here]
+        if 2 * sum(1 for rows in said if complete(rows) and not _may_be(rows, w, lx)) > len(said):
+            gone.add(at)
+    return [without(w, mine, set(i for its, i in gone if its == word(w)), shots, lx) for w, mine in zip(wants, reads)], sure
 
 
 def _model(abort=None):
@@ -710,7 +806,7 @@ def ensure(join, tags, source, rate, total, shots, cues, hdr, work_dir, lx, word
         if not further or reader.why:
             break
 
-    sure = _sure(todo, reads, shots, reader, size, lx)
+    reads, sure = _sure(todo, reads, shots, reader, size, lx)
     if cancel.stopped(abort):
         return [], None
     marks = [dict(verdict(w, looked, mine, rate, shots, lx, reader.why if q else NO_WORD, fast, one), tags=[w["tag"]],

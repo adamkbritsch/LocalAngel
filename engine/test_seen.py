@@ -259,10 +259,111 @@ class ReadAgainTests(unittest.TestCase):
         looked = dict((f, [("FUCK", (400, 400, 600, 500))]) for f in range(0, 96, 6))
         self.assertEqual([f for f, _at in seen.places(want(lo=0, hi=200), looked, self.SHOTS, LX)], [0, 48, 90])
 
-    def test_only_in_the_time_that_is_marked(self):
-        """What is read outside it is covered, and frees nothing."""
+    def test_in_the_time_that_is_marked_where_it_is_there(self):
+        """That frees the rest of it. A shot that has it only outside is asked about as well: it may be other writing."""
         looked = dict((f, [("FUCK", (400, 400, 600, 500))]) for f in (6, 60, 150))
-        self.assertEqual([f for f, _at in seen.places(want(lo=50, hi=100), looked, self.SHOTS, LX)], [60])
+        self.assertEqual([f for f, _at in seen.places(want(lo=50, hi=100), looked, self.SHOTS, LX)], [60, 150])
+
+
+class OtherWritingTests(unittest.TestCase):
+    """Pulp Fiction 2:25:50 (2026-12-30): a wallet with the word on it was confirmed, and so the print of a university on a shirt in the
+    next shot, which only the first question had taken for the word, got a black box as well. From near by the print reads the same at
+    every look; on the dark wallet, where the word is, the model made up new words at each."""
+    SHIRT = [["PLATO", "F.C.", "CA", "UG", "ARINA", "SANTA CRU"], ["FLATO", "F", "CA", "TF", "UG", "ARMINA", "SANTA CR", "RAT"],
+             ["HAT", "HATO", "IF", "F.C.", "M", "DE", "FAC", "SANTACRUZ", "RINA"]]
+
+    def other(self, *looks, **kw):
+        def rows(lines):
+            return None if lines is None else [seen.BROKE_OFF if t is None else (t, (0, 0, 9, 9)) for t in lines]
+        return seen.other_writing(want(**kw), [(6 * n, rows(x)) for n, x in enumerate(looks)], LX)
+
+    def test_a_print_that_reads_the_same_twice_is_no_swear_word(self):
+        self.assertTrue(self.other(*self.SHIRT))
+        self.assertTrue(self.other(["PLATO", "SANTACRU"], ["PLATO", "SANTACRO"]))
+
+    def test_words_made_up_anew_at_each_look_say_nothing(self):
+        self.assertFalse(self.other(["EAG", "NEVADA", "PURSES"], ["BOLD", "BOLD", "BOLD"], ["BIG BROTHER"]))
+        self.assertFalse(self.other(["EGL", "VATURE", "COKER"], ["RADIO", "CABLE", "CABLE"], ["COSMOS"]))
+
+    def test_one_word_read_twice_is_too_little(self):
+        """A still picture is read wrong the same way each time."""
+        self.assertFalse(self.other(["CANDY"], ["CANDY"], ["CANDY"]))
+        self.assertFalse(self.other(["BOLD", "BOLD", "BOLD"], ["BOLD", "BOLD"]))
+
+    def test_one_look_is_too_little(self):
+        self.assertFalse(self.other(self.SHIRT[0]))
+        self.assertFalse(self.other(self.SHIRT[0], None, []))
+        self.assertFalse(self.other())
+
+    def test_two_pieces_of_one_picture_are_one_look(self):
+        rows = [(t, (0, 0, 9, 9)) for t in self.SHIRT[0]]
+        self.assertFalse(seen.other_writing(want(), [(6, rows), (6, rows)], LX))
+        self.assertTrue(seen.other_writing(want(), [(6, rows), (6, rows), (12, rows)], LX))
+
+    def test_an_answer_that_broke_off_is_none(self):
+        self.assertFalse(self.other(self.SHIRT[0], self.SHIRT[1] + [None]))
+
+    def test_the_word_or_anything_like_it_at_one_look_keeps_the_place(self):
+        """A page (The Girl with the Dragon Tattoo): "explain to me what the FOCK is", read so twice from near by."""
+        page = ["please explain to me what", "Wennerstrom Group"]
+        self.assertTrue(self.other(page, page))
+        for said in ("the FOCK is", "FUCK", "FUC", "UCK", "FLICK", "FVCK", "MOTHERFOCKER", "F0CK", "F U C K", "F U G K"):
+            self.assertFalse(self.other(page, page, [said]), said)
+            self.assertFalse(self.other(page + [said], page), said)
+        self.assertFalse(self.other(page, page + ["F", "U", "C", "K"]), "painted letter by letter, each one a line")
+        self.assertFalse(self.other(page, page + ["F U", "C K"]), "on two lines")
+        self.assertFalse(self.other(page, page + ["BULLSHLT"], words=("shit",)))
+        self.assertFalse(self.other(page, page + ["skonk"], words=(), written=("skunk",)))
+
+    def test_a_word_of_three_letters_is_looked_for_as_it_is(self):
+        """One letter off it is half of all writing."""
+        cans = ["BOOTY SWEAT", "ENERGY DRINK"]
+        self.assertTrue(self.other(cans, cans, words=("ass",)))
+        self.assertFalse(self.other(cans, cans + ["CLASS"], words=("ass",)))
+
+
+class LetGoTests(unittest.TestCase):
+    PLACE, FAR = (400, 400, 600, 500), (0, 0, 90, 90)
+
+    def test_only_what_was_looked_at_again(self):
+        looked = {90: [("FUCK", self.PLACE)], 100: [("UCK", self.PLACE), ("FUCK", self.PLACE), ("OPEN", self.PLACE), ("FUC", self.FAR)],
+                  106: None, 112: [("FUCK", self.PLACE), seen.BROKE_OFF], 118: [("UCK", self.PLACE)]}
+        got = seen.without(want(), looked, {1}, [(0, 100), (100, 200)], LX)
+        self.assertEqual(got, {90: [("FUCK", self.PLACE)], 100: [("OPEN", self.PLACE), ("FUC", self.FAR)], 106: None,
+                               112: [seen.BROKE_OFF], 118: [("UCK", self.PLACE)]})
+
+
+class OneShotTests(unittest.TestCase):
+    """What a shot comes to in which other writing was taken for the word at a few looks."""
+    PLACE = (10, 20, 300, 60)
+
+    def left(self, finds, looks=(range(60, 192, 6),), shots=((0, 60), (60, 192)), wants=(want(lo=0, hi=156),)):
+        """[frames that still have the word] for each mark. From near by it always reads the same print, and never the word."""
+        class Reader(object):
+            why = ""
+
+            def read(_self, asks):
+                return dict((a, [("SANTA CRUZ SLUGS", self.PLACE)] if a[1] == seen.LETTERS else []) for a in asks)
+        reads = [dict((f, [("FUCK", finds[f])] if f in finds else []) for f in some) for some in looks]
+        got, sure = seen._sure(list(wants), reads, list(shots), Reader(), (320, 180), LX)
+        self.assertEqual(sure, [False] * len(wants))
+        return [sorted(f for f in mine if mine[f]) for mine in got]
+
+    def test_it_is_let_go(self):
+        self.assertEqual(self.left({60: self.PLACE, 90: self.PLACE, 120: self.PLACE}), [[]])
+
+    def test_not_where_one_of_them_was_not_looked_at_again(self):
+        """There are more than three, or nobody can say where in the picture it is."""
+        self.assertEqual(self.left(dict((f, self.PLACE) for f in (60, 90, 120, 150))), [[60, 90, 120, 150]])
+        self.assertEqual(self.left({60: self.PLACE, 90: self.PLACE, 120: None}), [[60, 90, 120]])
+
+    def test_the_marks_of_one_word_say_it_together(self):
+        """The looks of the first stop a second after the cut, and one look alone lets nothing go."""
+        marks, looks = [want(lo=0, hi=60, tid=1), want(lo=0, hi=156, tid=2)], [range(60, 90, 6), range(60, 192, 6)]
+        self.assertEqual(self.left({60: self.PLACE, 120: self.PLACE, 126: self.PLACE}, looks, wants=marks), [[], []])
+
+    def test_nothing_is_let_go_where_nobody_knows_the_shot(self):
+        self.assertEqual(self.left({60: self.PLACE, 90: self.PLACE, 120: self.PLACE}, shots=[(0, 60)]), [[60, 90, 120]])
 
 
 class MisreadTests(unittest.TestCase):
@@ -516,7 +617,7 @@ class LookTests(unittest.TestCase):
         cls.film = cls.drawn(24)
 
     def setUp(self):
-        self.dir, self.asked, self.shown, self.again, self.views = tempfile.mkdtemp(), [], [], [], []
+        self.dir, self.asked, self.shown, self.again, self.named, self.views = tempfile.mkdtemp(), [], [], [], [], []
         self.addCleanup(shutil.rmtree, self.dir)
 
     @classmethod
@@ -533,9 +634,11 @@ class LookTests(unittest.TestCase):
         # darker on the engine's machine than on a Mac, and a right picture was called wrong (2026-12-29).
         return [sum(g) / float(len(g)) - 16 for g in greys(pictures, 320 * 180, "extractplanes=y")]
 
-    def model(self, first, last, fails=None, letters=None, below=(), instead=None):
+    def model(self, first, last, fails=None, letters=None, below=(), instead=None, named=None):
         """Sees the word on the frames first..last, told by their brightness alone. Asked for everything that is written near a place it says
         `letters(frame)`, the word itself where nobody says otherwise, and on the frames of `below` it reads a line where a subtitle stands.
+        Asked there for the word by its name it says what `named(frame)` gives, lines (None: nothing one can make out), and nobody asks
+        where that is not given.
         `instead` is {frame: what it says to anything it is asked about it}."""
         def run(spec_path, said_path, abort=None, on_progress=None):
             with open(spec_path) as f:
@@ -557,8 +660,13 @@ class LookTests(unittest.TestCase):
                     out.append({"id": item["id"], "text": instead[int(item["id"][:8])]})
                     continue
                 if item["id"] in closer:
-                    self.assertEqual(item["question"], seen.LETTERS)
                     f = int(item["id"][:8])
+                    if named and '"fuck"' in item["question"]:
+                        said = named(f)
+                        self.named.append(f)
+                        out.append({"id": item["id"], "text": "?" if said is None else answer(*said)})
+                        continue
+                    self.assertEqual(item["question"], seen.LETTERS)
                     if tuple(closer[item["id"]]["crop"]) == seen.SUBTITLES:
                         said = [("Give me the key.", [300, 500, 700, 700])] if f in below else []
                     else:
@@ -606,7 +714,7 @@ class LookTests(unittest.TestCase):
         self.assertEqual(ask([(20, "Is it dark?")], ready=(False, "no model")), ({(20, "Is it dark?"): None}, "no model"))
 
     def test_a_place_nobody_can_confirm_frees_nothing(self):
-        cards, rec = self.look(self.model(60, 95, letters=lambda f: "SANTA CRUZ"))
+        cards, rec = self.look(self.model(60, 95, letters=lambda f: "SANTA CRUZ", named=lambda f: ["FUCK"]))
         self.assertEqual([(c["start_frame"], c["end_frame"]) for c in cards], [(0, rec["marks"][0]["last"])])
         self.assertEqual([(r["found"], r["why"]) for r in rec["marks"]], [(None, seen.NOT_SURE)])
 
@@ -617,6 +725,65 @@ class LookTests(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         self.assertTrue(cards[0]["start_frame"] > 24 and 80 < cards[0]["end_frame"] < 110, cards)
         self.assertEqual(sorted(self.again), [42, 54, 59, 60, 72, 78], "three pictures a shot, and no more")
+
+    PRINT = staticmethod(lambda f: "FUCK YOU" if f < 60 else "SANTA CRUZ SLUGS")        # what is written from the cut at 60 on
+
+    def test_other_writing_in_a_shot_of_its_own_is_not_covered_for_the_word_in_another(self):
+        """The shirt after the wallet (OtherWritingTests). It is asked by name only where all the rest says that it is something else."""
+        cards, rec = self.look(self.model(40, 74, letters=self.PRINT, named=lambda f: ["FUCK"] if f == 72 else []),
+                               shots=[(0, 60), (60, 192)])
+        self.assertEqual([(r["found"], r["why"]) for r in rec["marks"]], [(True, "")])
+        self.assertEqual([c["end_frame"] for c in cards], [60])
+        self.assertEqual((sorted(self.again), sorted(self.named)), ([42, 54, 59, 60, 66, 72], [60, 66, 72]))
+
+    def test_nor_does_it_get_a_box(self):
+        given = []
+        self.look(self.model(40, 74, letters=self.PRINT, named=lambda f: []), shots=[(0, 60), (60, 192)],
+                  place=lambda marks, wants, reads, *_a, **_k: given.extend(reads))
+        have = [f for f, rows in sorted(given[0].items()) if any(seen.holds(t, want(), LX) for t, _b in rows or [])]
+        self.assertEqual(have, [42, 48, 54, 59])
+
+    def test_a_shot_with_more_of_them_than_are_looked_at_again_stays_covered(self):
+        cards, _rec = self.look(self.model(40, 84, letters=self.PRINT), shots=[(0, 60), (60, 192)])
+        self.assertGreater(cards[0]["end_frame"], 84)
+        self.assertEqual(self.named, [])
+
+    def test_asked_by_name_it_has_to_say_no_more_often_than_not(self):
+        """A door (Ghostbusters): the sign on it is read each time, the paint across it never."""
+        for named in (lambda f: ["FUCK"] if f > 60 else [], lambda f: ["FUCK YOU"], lambda f: ["FOCK"] if f > 60 else [], lambda f: None):
+            self.dir = tempfile.mkdtemp(dir=self.films)
+            cards, _rec = self.look(self.model(40, 74, letters=self.PRINT, named=named), shots=[(0, 60), (60, 192)])
+            self.assertGreater(cards[0]["end_frame"], 80)
+        self.dir = tempfile.mkdtemp(dir=self.films)
+        cards, _rec = self.look(self.model(40, 66, letters=self.PRINT, named=lambda f: ["FUCK"] if f == 60 else []),
+                                shots=[(0, 60), (60, 192)])
+        self.assertGreater(cards[0]["end_frame"], 66, "one yes and one no")
+
+    def test_what_is_found_at_most_looks_of_its_shot_stays_covered(self):
+        """Writing that stands still is read wrong the same way at each look, and there it is found at each as well."""
+        cards, _rec = self.look(self.model(40, 74, letters=self.PRINT), shots=[(0, 60), (60, 84), (84, 192)])
+        self.assertGreater(cards[0]["end_frame"], 80)
+        self.assertEqual(self.named, [])
+
+    def test_other_writing_alone_is_a_word_that_was_not_found(self):
+        cards, rec = self.look(self.model(66, 80, letters=self.PRINT, named=lambda f: []))
+        self.assertEqual([(c["start_frame"], c["end_frame"]) for c in cards], [(0, rec["marks"][0]["last"])])
+        self.assertEqual([(r["found"], r["why"]) for r in rec["marks"]], [(False, seen.NOT_READ)])
+
+    def test_the_same_past_the_time_that_is_marked(self):
+        """The mark before looked on into that shot, for the word was there up to its end."""
+        last = self.look(self.model(-1, -1))[1]["marks"][0]["last"]
+        self.dir = tempfile.mkdtemp(dir=self.films)
+        cards, rec = self.look(self.model(last - 40, last + 10, letters=lambda f: "FUCK YOU" if f < last else "SANTA CRUZ SLUGS",
+                                          named=lambda f: []), shots=[(0, last), (last, 192)])
+        self.assertEqual(([r["found"] for r in rec["marks"]], [c["end_frame"] for c in cards]), ([True], [last]))
+
+    def test_a_sure_one_past_the_marked_time_frees_nothing_of_it(self):
+        last = self.look(self.model(-1, -1))[1]["marks"][0]["last"]
+        self.dir = tempfile.mkdtemp(dir=self.films)
+        _cards, rec = self.look(self.model(last - 40, last + 10, letters=lambda f: "CANDY" if f < last else "FUCK YOU"),
+                                shots=[(0, last), (last, 192)])
+        self.assertEqual([(r["found"], r["why"]) for r in rec["marks"]], [(None, seen.NOT_SURE)])
 
     def test_it_is_shown_from_near_by_in_the_films_own_shape(self):
         self.look(self.model(60, 95), size=(3840, 1600))

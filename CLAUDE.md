@@ -2194,7 +2194,15 @@ nobody says it, and the word itself stayed on the screen, at G too.
   go, where the word itself may be. So up to three places a shot are shown from near by and all that is written there is
   asked for; without the word at one of them all of the marked time is black. MEASURED on 40 places: the word at all 29
   a person can read, at none of 4 false ones, and at 1 of 7 looks at a small dark wallet. At the other six it
-  made up another word each time, so **what is read there instead never uncovers a place**.
+  made up another word each time, so **other words read there once uncover nothing**.
+- **A shot in which something else is plainly written does not have it** (`seen.other_writing`, 2026-12-30). Sure of that
+  wallet, the engine laid a box on the shirt in the next shot too, which only the first question had taken for the word. Each
+  shot speaks for itself now, and one is let go only where ALL of this is so: the word was read at fewer than half of its looks
+  and at three at most, and each of those places was looked at again; from near by, without naming the word, nothing like it is
+  read there (a piece of it, one letter off it) and the same two other words are at two pictures; and asked for it by its name
+  more of the places say no than not. What has no answer stays covered. MEASURED on the kept looks at 23 shots of twelve
+  pieces and at the film itself: that shirt goes, both times, and nothing else. To let a shot go as soon as other writing can
+  be read in it would have uncovered five more, the wallet itself among them.
 - **Read, it is black while it is there**, half a second more on both sides, and up to the cut where less than a
   second would be left. Other writing in the word's very place, within a second of a look that has it, is the word too
   (`seen.misread`): on that wallet it began half a second earlier than the first look that read it.
