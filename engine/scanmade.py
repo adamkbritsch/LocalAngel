@@ -23,6 +23,8 @@ WORDS = os.path.expanduser("~/.expurgate/lexicon.json")
 
 # The workers a scan runs, and those that only a render does (test_scanmade: a new one is in one of the two).
 SCANNERS = ("run_align", "run_audio", "run_describe", "run_detect", "run_embed", "run_faces", "run_follow", "run_ocr")
+# What the code reads beside itself and decides by, no module: the weights of the judge of single sentences (judge.py).
+BESIDE = ("judge.json",)
 OTHER_WORKERS = ("run_caption", "run_fill", "run_shield", "run_voice")
 
 _CODE = [None]
@@ -53,7 +55,7 @@ def _with_imports(names, folder):
 
 def files():
     """Every file whose text decides what a scan writes on a map."""
-    return _with_imports(("pass1",), HERE) + _with_imports(SCANNERS, WORKERS)
+    return _with_imports(("pass1",), HERE) + [os.path.join(HERE, n) for n in BESIDE] + _with_imports(SCANNERS, WORKERS)
 
 
 def code_of(paths):

@@ -1114,6 +1114,10 @@ def _pipeline_view(remote_path, sm, transcript_pending, sup, plan=None, decide=N
         if p is None:
             p = _persisted_pipelines().get(remote_path)
     v = progress.view(p, sm, transcript_pending, plan=plan, decide=decide)
+    if not reading.MARK:            # nobody reads yet: a step the app does not do is in no list, not to come and not left out
+        for s in v["steps"]:
+            if s["key"] == "read":
+                s["moot"] = True
     v["summary"] = progress.summary(v)
     return v
 

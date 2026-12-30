@@ -69,6 +69,12 @@ class CodeTests(unittest.TestCase):
             self.assertNotIn(os.path.join("engine", name + ".py"), files, "it makes no map")
         self.assertFalse([f for f in files if os.path.basename(f).startswith("test_")])
 
+    def test_what_the_code_decides_by_beside_itself(self):
+        """New weights of the judge are other decisions, and no module changes with them (2026-12-30)."""
+        self.assertIn(os.path.join(HERE, "judge.json"), scanmade.files())
+        for name in scanmade.BESIDE:
+            self.assertTrue(os.path.isfile(os.path.join(HERE, name)), name)
+
     def test_every_worker_is_known_to_be_the_scans_or_not(self):
         """A new one left out here would change what a scan finds and no waiting film would notice."""
         there = set(n[:-3] for n in os.listdir(WORKERS) if n.startswith("run_") and n.endswith(".py"))

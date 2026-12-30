@@ -2373,3 +2373,14 @@ class RenameRecordTests(_Maps):
         import threading
         self.assertFalse([t for t in threading.enumerate() if t.name == "renames"])
 
+
+
+class ReadStepTests(unittest.TestCase):
+    def test_the_step_is_in_the_list_only_when_somebody_reads(self):
+        """2026-12-30: every film, the finished ones too, would have had a row "Read the scenes" with nothing behind it."""
+        done = {"steps": [{"key": k, "title": t, "pass": n, "status": "done"} for k, t, n in server.progress.STEPS if k != "read"]}
+        for mark, moot in ((None, True), ("a reader", None)):
+            with mock.patch.object(server.reading, "MARK", mark), mock.patch.object(server, "_persisted_pipelines", return_value={"/M/A.mkv": done}):
+                for path in ("/M/A.mkv", "/M/New.mkv"):
+                    steps = {s["key"]: s.get("moot") for s in server._pipeline_view(path, None, False, None)["steps"]}
+                    self.assertEqual((steps["read"], steps["vidangel"]), (moot, None), (mark, path))

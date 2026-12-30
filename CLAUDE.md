@@ -161,7 +161,7 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
     the sentences until then and says so beside the toggle. The scan has it as a step of its own, before anything is decided
     ("Read the scenes", only where something is on Trust: `plan.weighs`): no reading, no decision, and the film says why.
   - **NOBODY READS YET** (`reading.MARK` None): `read` is a stand-in with the sentences' answers, and page and scan go by the
-    sentences. Whoever writes the real one replaces its body and sets MARK.
+    sentences; the step is in no film's list (`server._pipeline_view`). Whoever writes the real one replaces its body and sets MARK.
   - **The toggle beside the level** (`plan.trusts`; `set.trust` False where he turned it off) takes everything off Trust:
     the five stand where the level had them before (`plan._WITHOUT`), to the last entry. A picked level puts it back.
   - `plan.RULE` is 3 since then. An older plan whose non-graphic violence was off kept what is on the floor filtered;

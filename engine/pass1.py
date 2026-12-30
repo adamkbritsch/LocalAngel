@@ -582,7 +582,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 del report["rejected"]          # nobody answered: that says nothing about the file
             return None, report
         if join is None:
-            progress.skipped("read", "no filters for this title")
+            progress.skipped("read", "not needed: no filters for this title")
             _say("vidangel: no list (%s) — full local scan" % (va.get("reason") or "no timeline"))
             progress.done("vidangel", "no filters for this title (%s) — full local scan"
                           % (va.get("reason") or "no timeline"))
@@ -599,7 +599,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 join["tags"] = got
                 progress.done("read", "%d entries read in their order" % len(got))
             else:
-                progress.skipped("read", "nothing in this film is on Trust" if reading.MARK else "each sentence is judged by itself")
+                progress.skipped("read", "not needed: nothing in this film is on Trust" if reading.MARK else "not needed: each sentence is judged by itself")
             va_stats = None
             if vidalign.lean(join):
                 va_rows, unheard = vidalign.unheard_rows(join, lx, lang_tier)
@@ -670,7 +670,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             _say("vidangel: %s" % line)
             progress.done("vidangel", line + ((" — " + drift) if drift else ""))
     else:
-        progress.skipped("read", "filters off for this scan")
+        progress.skipped("read", "not needed: filters off for this scan")
         progress.skipped("vidangel", "filters off for this scan")
 
     # --- one picture decode: the proxy, the shots, the framing, the frames ---------------------

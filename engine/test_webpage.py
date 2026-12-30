@@ -265,7 +265,17 @@ class WordsTests(unittest.TestCase):
         lx, says = lexicon.Lexicon(), got["says"]
         self.assertEqual(set(says), set(plan.SETTINGS) - {"silly", "shots"}, "every setting has its line, and no line is left over")
         two = run('''out.two = [[true, false].map(words.sillySays), [true, "trust", false].map(words.shotsSay)]; out.shots = words.SHOTS;''')
-        self.assertEqual([len(set(t)) for t in two["two"]], [2, 3], "these two say what they do, in each position")
+        self.assertEqual(len(set(two["two"][0])), 2, "it says what it does, in each position")
+        shot = dict(zip((True, plan.TRUST, False), two["two"][1]))
+        self.assertNotEqual(shot[True], shot[False])
+        for level in ("G", "PG", "PG-13"):
+            heard = plan.no_shots({"set": {"shots": plan.TRUST}, "rule": plan.RULE}, level)
+            self.assertEqual(shot[plan.TRUST], shot[heard], "Trust promises no sound the film does not have")
+        levels = run("out.says = words.LEVEL_SAYS;")["says"]
+        without = {k: plan.setting({"set": {"trust": False}, "rule": plan.RULE}, "PG-13", k) for k in ("violence", "graphic", "drugs", "medical")}
+        self.assertEqual(without, {"violence": None, "graphic": True, "drugs": True, "medical": True}, "and the level's own words hold with Trust off too:")
+        self.assertIn("so are graphic violence, drugs and medical scenes, except, with Trust on,", levels["PG-13"])
+        self.assertIn("non-graphic violence, immodesty and kissing stay where nothing worse is described", levels["PG-13"])
         self.assertEqual(two["shots"], [[True, "Another sound"], ["trust", "Trust"], [False, "Soft"]])
         self.assertEqual(got["again"], list(says.values()) + [got["every"]], "none names a swear word plainly")
         self.assertEqual(got["told"], ["G", "PG", "PG-13"])
