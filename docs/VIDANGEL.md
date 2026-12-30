@@ -12,7 +12,7 @@ open questions below were decided with defaults (see "Decisions"); say so if any
 
 ## What this update is
 
-Adam's direction, 2026-12-25: Expurgate becomes a VidAngel-style filter over OUR files, not a
+Adam's direction, 2026-12-25: LocalAngel becomes a VidAngel-style filter over OUR files, not a
 covering filter. Three changes:
 
 1. **Cuts replace covers.** Offending segments are skipped out of the output instead of being
@@ -22,7 +22,7 @@ covering filter. Three changes:
    delivery path. Only *when* matters, never *who*.
 3. **VidAngel's timestamps seed the scan.** We fetch its per-second tag timeline for a film at no
    cost (no subscription, no auth — verified), align it to the local file, and use it as a
-   starting map that Expurgate's own detectors confirm or correct.
+   starting map that LocalAngel's own detectors confirm or correct.
 
 The result is "a copy of VidAngel's master built from our own files", simplified: the tracked
 rectangle renderer, the mask pipeline and per-speaker muting are no longer the product.
@@ -149,7 +149,7 @@ Reading:
   ~3x) — the anchor fit is load-bearing, confirming V2's least-squares design.
 - **Violence recall is the honest gap**: VidAngel covers only 20/29 local spans (69%). It works
   as the VIOLENCE.md cold-start PROPOSER (points pass 1 at frames) but must not be the sole
-  source; Expurgate's own scan still runs. The 3 unmatched nudity VA tags are either VA
+  source; LocalAngel's own scan still runs. The 3 unmatched nudity VA tags are either VA
   over-tagging or spans the curated truth rejected — one film cannot tell which.
 - Caveats: one film; local language moments are pending (never adjudicated), so "agreement"
   is against lexicon-derived timing; truth regions are claude-provenance, not Adam-approved.
@@ -303,10 +303,10 @@ one master but not the other, credit and post-credit lengths that differ by edit
 Design: affine alignment.
 
 1. Scale VidAngel time by local/preview runtime ratio.
-2. Anchor points: VidAngel tag boundaries that Expurgate's own scan independently finds near the
+2. Anchor points: VidAngel tag boundaries that LocalAngel's own scan independently finds near the
    scaled position. Least-squares fit over anchors -> offset (+ optionally refine scale).
 3. Flag a zone at each end (outside the anchor span) UNRELIABLE: those segments are verified by
-   Expurgate's scan, not by the mapping.
+   LocalAngel's scan, not by the mapping.
 4. Cut boundaries get handle padding (cuts are less forgiving than masks: a mask 3 s too big is
    invisible; a cut 3 s too big eats dialogue or a reaction shot).
 
@@ -380,14 +380,14 @@ stage must know the cut list. This is a real rework of `pass2.py`'s verification
 
 | Phase | Deliverable | Gate |
 |---|---|---|
-| V0 | **Calibration experiment**: one owned film already scanned by Expurgate; fetch its VidAngel timeline, align, count per-category agreement and boundary error. No product code — a script, not a module. | Real numbers decide whether V1+ is worth it. Answers "how accurate" with data, not estimates. |
+| V0 | **Calibration experiment**: one owned film already scanned by LocalAngel; fetch its VidAngel timeline, align, count per-category agreement and boundary error. No product code — a script, not a module. | Real numbers decide whether V1+ is worth it. Answers "how accurate" with data, not estimates. |
 | V1 | `engine/vidangel.py`: fetch chain + on-disk cache under `~/.expurgate/vidangel/` + one-time label-tree dump (free account) + title/year/runtime matcher with confidence score. Stdlib urllib/json only. | Unit-tested; matcher picks the right work for a fixture set. |
 | V2 | `engine/align.py`: affine fit, anchor detection against pass-1 results, unreliable zones, per-category confidence. PURE decision functions. | V0's film reproduces the measured alignment; sparse-anchor and cut-mismatch cases degrade loudly. |
 | V3 | Cut render: fork the copy/encode planner, cut-list generation between `mask_spans` and `plan_render`, all-track mute via the `volume=enable` fallback, mute-span remap onto cut timeline, gates recomputed for the cut runtime. | A cut file passes every gate with a real 4K source; full-re-encode cost measured. |
 | V4 | Review UI: approve/reject SEGMENTS (cut decisions), alignment confidence + unreliable zones visible. Per-speaker controls and mask review leave the default path. | Adam can review a film end to end. |
 | V5 | Measure a real batch; replace every estimate in this doc with a measurement. | — |
 
-V0 first, always. If V0 shows VidAngel agreement below seed quality for the categories Expurgate
+V0 first, always. If V0 shows VidAngel agreement below seed quality for the categories LocalAngel
 already trusts, the whole update shrinks to "language seeds + violence proposer".
 
 ## Hard-rule collisions — decide before V3
@@ -401,7 +401,7 @@ already trusts, the whole update shrinks to "language seeds + violence proposer"
   fix mid-shot nudity without amputating. Recommend keeping the mask renderer as the FALLBACK for
   segments that cannot be cut cleanly, rather than deleting it. Mask mode off by default, cut mode
   on.
-- **Titles VidAngel doesn't have**: full Expurgate scan, as today. VidAngel is an accelerator for
+- **Titles VidAngel doesn't have**: full LocalAngel scan, as today. VidAngel is an accelerator for
   matched titles, never a dependency. The pipeline must not fail when the fetch chain is down or
   gated.
 

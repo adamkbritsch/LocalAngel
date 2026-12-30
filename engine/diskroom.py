@@ -110,5 +110,5 @@ def full(why, free):
     one read "90 of 1440 frames". The disk is asked as well as the words."""
     if "no space left" not in (why or "").lower() and (free is None or free >= FULL_GB or not why):
         return ""
-    return ("the disk Expurgate works on is full%s. What is made so far is kept: make room there and "
+    return ("the disk LocalAngel works on is full%s. What is made so far is kept: make room there and "
             "start the film again" % ("" if free is None else " (%.1f GB free)" % free))

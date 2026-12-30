@@ -37,7 +37,7 @@ def _download(row, model_dir):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Fetch and verify Expurgate's film-sound splitter")
+    ap = argparse.ArgumentParser(description="Fetch and verify LocalAngel's film-sound splitter")
     ap.add_argument("--dir", default=MODEL_DIR)
     ap.add_argument("--check", action="store_true", help="verify only")
     a = ap.parse_args(argv)

@@ -7,7 +7,7 @@ put 96 of 586 word tags near a heard word, opened 234 language cards that were n
 left every nudity seed without a box. What replaced it, in the order a scan uses it:
 
   open_join()        fetch the timeline and CHECK THE VERSION against the words heard in this
-                     file. Decided 2026-12-27: Expurgate finds out by itself whether a file is
+                     file. Decided 2026-12-27: LocalAngel finds out by itself whether a file is
                      the version VidAngel's timestamps were made for, and rejects one that is not.
   rejection()        the sentence a scan of the wrong cut fails with — before any picture work.
   visual_spans()     where VidAngel marks nudity and violence, on the local clock, as the full
@@ -35,7 +35,7 @@ import slotfit
 import timing
 import vidangel
 
-# The Expurgate categories a VidAngel tag can become a card in.
+# The LocalAngel categories a VidAngel tag can become a card in.
 SEED_CATS = ("language", "nudity", "violence")
 VISUAL_CATS = ("nudity", "violence")
 
@@ -110,7 +110,7 @@ def title_year_from_path(path):
 
 def va_by_cat(tags):
     """PURE. {cat: [(start_s, end_s)]} for mapped tags. "unmapped" leaves are dropped: the
-    anonymous-tree gap has no Expurgate category to anchor or seed (V0 measured it on Drive:
+    anonymous-tree gap has no LocalAngel category to anchor or seed (V0 measured it on Drive:
     leaves 13 and 26)."""
     out = {}
     for t in tags or []:
@@ -421,7 +421,7 @@ def rejection(join):
         return None
     info = join.get("info") or {}
     reasons = (join.get("fit") or {}).get("reasons") or ["it does not line up with this file"]
-    return ("Wrong version for the filters: %s. Expurgate needs the same cut they were made for "
+    return ("Wrong version for the filters: %s. LocalAngel needs the same cut they were made for "
             "(%s, usually the theatrical release) so they land on the right scenes."
             % (reasons[0][0].upper() + reasons[0][1:],
                "%s (%s)" % (info.get("title") or "this title", info.get("year") or "?")))

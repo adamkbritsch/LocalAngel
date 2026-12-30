@@ -62,7 +62,7 @@ BUSY_SECONDS = 1.0
 RUNNING_TO_QUEUED = {"pass1_running": "pass1_queued", "pass2_running": "ready_for_pass_2"}
 
 # HALF THE LEASE TTL. One missed renewal then still leaves a whole TTL of slack before Visionary
-# resumes, and the TTL itself stays short — it is the only thing that stops a crashed Expurgate
+# resumes, and the TTL itself stays short — it is the only thing that stops a crashed LocalAngel
 # wedging the upscaling queue, so it must not be lengthened to cover a long pass.
 LEASE_RENEW_SECONDS = versions.YIELD_LEASE_SECONDS * 0.5
 
@@ -140,7 +140,7 @@ def settings_lease_pair():
             on = True
         if not on:
             return True, "yielding disabled in Settings"
-        # NOTHING TO ASK where Visionary is not running (2026-10-07: Expurgate works completely
+        # NOTHING TO ASK where Visionary is not running (2026-10-07: LocalAngel works completely
         # without it). Asking anyway POSTed to whatever held the port and logged a refusal every
         # renewal; checked at every take, so a Visionary started mid-pass is asked at the next one.
         if not visionary.running():
@@ -365,7 +365,7 @@ def file_is_open(path, lsof="/usr/sbin/lsof"):
 # THE AI-SESSION PAUSE (Adam, 2026-12-26, the Ally move: "an ai session should automatically pause
 # any processing in expurgate until the ai session is done"). local-ai's backend on 127.0.0.1:11435
 # answers only while it is awake, and stays awake between a session's requests — the session IS the
-# backend's lifetime, so a poll of /health says whether a chat is open. While it answers, Expurgate
+# backend's lifetime, so a poll of /health says whether a chat is open. While it answers, LocalAngel
 # starts no new work and SIGSTOPs its children (procs.freeze) so a chat does not fight a 33 GB scan
 # for the GPU; when the backend idles out or is closed, the children are SIGCONTed back. Any HTTP
 # answer counts as up — even a 400 from the gated proxy means something is listening.
@@ -1187,7 +1187,7 @@ class Supervisor(object):
         ffmpeg at 165%, and the detection worker fell to 48% of one core with no sign in the app that
         anything had changed.
 
-        A RENEWAL, NOT A LONGER TTL. The TTL is the only thing that keeps a crashed Expurgate from
+        A RENEWAL, NOT A LONGER TTL. The TTL is the only thing that keeps a crashed LocalAngel from
         wedging the upscaling queue, so it stays short and this keeps asking. The renewer is a daemon
         thread and it is joined before the release, so it can never re-take a lease the pass has just
         given back."""
@@ -1672,7 +1672,7 @@ class Supervisor(object):
         with self._lease_lock:
             if not self._lease_active or self._stop.is_set() or self._lease_stop is not None:
                 return
-            why = self._lease_why or "Expurgate pass"
+            why = self._lease_why or "LocalAngel pass"
             ok, detail = self._take_lease(why)
             self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
             self._note_lease(ok, detail, why)
@@ -1782,14 +1782,14 @@ class Supervisor(object):
         with self._lease_lock:
             if not self._lease_active or self._stop.is_set():
                 return False
-            why = self._lease_why or "Expurgate pass"
+            why = self._lease_why or "LocalAngel pass"
             ok, detail = self._take_lease(why)
             self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
             self._note_lease(ok, detail, why)
             return True
 
     def disarm(self):
-        """Deactivate (user-dictated 2026-10-06: Visionary pauses only while Expurgate is open AND
+        """Deactivate (user-dictated 2026-10-06: Visionary pauses only while LocalAngel is open AND
         activated). Signals the thread to stop after its current unit of work and gives the lease
         back NOW rather than when that unit ends — a pass that runs on after Deactivate runs without
         holding Visionary off. The renewer is joined before the release so it cannot re-take it."""
@@ -1811,7 +1811,7 @@ class Supervisor(object):
             if stop:
                 stop()
             if self._lease_active:
-                ok, detail = self._release_lease("Expurgate deactivated")
+                ok, detail = self._release_lease("LocalAngel deactivated")
                 self._on_event("lease_released", {"ok": ok, "detail": detail, "why": "deactivated"})
                 self._note_lease(False, detail, "deactivated")
         return self.running()

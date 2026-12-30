@@ -242,37 +242,37 @@ def check_disk():
     free = diskroom.free_gb(SCRATCH)
     if free is None:
         return [_check("disk:scratch", False,
-                       "the free space on the disk Expurgate works on could not be read",
+                       "the free space on the disk LocalAngel works on could not be read",
                        "each film is still checked against its own size as it starts",
                        severity="warn")]
     fits = int(free / diskroom.COPIES)
     detail = ("%d GB free: room for a film of up to %d GB (a render holds a film about %d "
               "times over)" % (int(free), fits, diskroom.COPIES))
     return [_check("disk:scratch", fits >= 1, detail,
-                   "free space on the disk Expurgate works on: no film fits", severity="warn")]
+                   "free space on the disk LocalAngel works on: no film fits", severity="warn")]
 
 
 def check_visionary():
-    """Coexistence, not a hard gate — and never a requirement (user-dictated 2026-10-07: Expurgate
+    """Coexistence, not a hard gate — and never a requirement (user-dictated 2026-10-07: LocalAngel
     must work completely without Visionary). A bare TCP probe, not /api/state: that payload is
     hundreds of KB and timed out under load."""
     import visionary
     p = visionary.presence()
-    detail = ("running — Expurgate takes a yield lease while it works" if p["running"]
+    detail = ("running — LocalAngel takes a yield lease while it works" if p["running"]
               else ("installed but not running — nothing to yield to" if p["installed"]
-                    else "not on this machine — Expurgate runs on its own"))
+                    else "not on this machine — LocalAngel runs on its own"))
     return [_check("visionary:presence", True, detail, "", severity="warn")]
 
 
 def check_nas_config():
-    """Every film comes from the NAS, so its settings are a hard requirement — and Expurgate's OWN:
+    """Every film comes from the NAS, so its settings are a hard requirement — and LocalAngel's OWN:
     on a Mac that never had Visionary nothing else documents them (review 2026-10-07)."""
     import transfer
     missing = transfer.config_problems()
     fix = ("cp config.example.json ~/.expurgate/config.json; chmod 600 ~/.expurgate/config.json; "
            "fill in ftp_hosts, ftp_user, ftp_pass (ftp_port if not 21)")
     if not missing:
-        return [_check("nas:settings", True, "NAS host, user and password set in Expurgate's own config", fix)]
+        return [_check("nas:settings", True, "NAS host, user and password set in LocalAngel's own config", fix)]
     return [_check("nas:settings", False, "missing: %s" % ", ".join(missing), fix)]
 
 
@@ -282,7 +282,7 @@ def check_plex():
     import cast
     src = cast.config_source()
     if src in ("env", "expurgate"):
-        return [_check("plex:settings", True, "Plex url/token in Expurgate's own config", severity="warn")]
+        return [_check("plex:settings", True, "Plex url/token in LocalAngel's own config", severity="warn")]
     fix = ('add "plex_url" and "plex_token" to ~/.expurgate/config.json (chmod 600) so cast names '
            "do not depend on Visionary")
     if src == "visionary":

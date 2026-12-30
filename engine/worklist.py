@@ -98,7 +98,7 @@ def follow_rename(wl, move):
 
 
 def made_here(name):
-    """PURE. Is this file an edition Expurgate made (render.edition_name), or a reel cut from one? It
+    """PURE. Is this file an edition LocalAngel made (render.edition_name), or a reel cut from one? It
     lies beside its original and is never one: nothing lists it, and nothing filters it again."""
     return "{edition-filtered" in str(name or "").rsplit("/", 1)[-1].lower()
 
@@ -112,7 +112,7 @@ def add(wl, path, tier="PG"):
     the name Magnet has since given it, and an edition made here."""
     items = wl.setdefault("items", [])
     if made_here(path):
-        return False, "that is an edition Expurgate made; add the original"
+        return False, "that is an edition LocalAngel made; add the original"
     if any(path in (i.get("remote_path"), nas_path(i)) for i in items):
         return False, "already in the queue"
     # EVERYTHING ON THE DISK IS FOUND BY THE FILE'S NAME (runners.film_dir, the download), so two films

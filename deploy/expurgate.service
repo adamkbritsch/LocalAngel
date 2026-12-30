@@ -1,7 +1,7 @@
 # The engine's systemd USER unit on the backend: ~/.config/systemd/user/expurgate.service.
 # deploy/backend.sh puts this file there whenever the two differ.
 [Unit]
-Description=Expurgate engine (dashboard server)
+Description=LocalAngel engine (dashboard server)
 After=network-online.target
 
 [Service]

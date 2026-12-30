@@ -222,7 +222,7 @@ def open_reader(name, custom_words=None, revision=REVISION):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Expurgate subtitle OCR worker")
+    ap = argparse.ArgumentParser(description="LocalAngel subtitle OCR worker")
     ap.add_argument("--manifest", action="append")
     ap.add_argument("--out")
     ap.add_argument("--custom-words", default=None, help="a JSON list of words the corrector keeps")

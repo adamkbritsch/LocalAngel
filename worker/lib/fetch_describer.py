@@ -154,7 +154,7 @@ def pin(source, model_dir=MODEL_DIR, revision=None, suffixes=WANTED_SUFFIXES, li
 def main(argv=None, model_dir=MODEL_DIR, suffixes=WANTED_SUFFIXES, what="describing"):
     """`model_dir`, `suffixes` and `what` are another model's (fetch_separator.py): the
     fetching, the pinning and the proof are the same for every model this repo holds."""
-    ap = argparse.ArgumentParser(description="Fetch and verify Expurgate's %s model" % what)
+    ap = argparse.ArgumentParser(description="Fetch and verify LocalAngel's %s model" % what)
     ap.add_argument("--dir", default=model_dir)
     ap.add_argument("--check", action="store_true", help="verify only")
     ap.add_argument("--pin", metavar="REPO", help="choose a model (rewrites MODEL.json)")

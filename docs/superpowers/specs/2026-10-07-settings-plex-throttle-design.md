@@ -18,9 +18,9 @@ config.json, which holds the FTP password.
 
 ## The throttle, compared with Visionary's
 
-- Visionary detects a stream through Plex /status/sessions. Expurgate keeps the NAS stream-guard
+- Visionary detects a stream through Plex /status/sessions. LocalAngel keeps the NAS stream-guard
   flag over FTP, the same source the harvest uses. Any failure to read it counts as streaming.
-- Visionary caps its DV lane at 25 MB/s. Expurgate does that for transfers already in flight
+- Visionary caps its DV lane at 25 MB/s. LocalAngel does that for transfers already in flight
   (streamgate.StreamLimiter + transfer.Pacer). It also keeps its stricter rule that nothing new
   starts during a stream.
 - The stream check runs in the background. The transfer thread never blocks on an FTP login. The

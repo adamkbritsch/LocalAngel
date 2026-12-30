@@ -602,7 +602,7 @@ def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Expurgate sound-fill worker")
+    ap = argparse.ArgumentParser(description="LocalAngel sound-fill worker")
     ap.add_argument("--spec", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--device", default=None, help="cuda | mps | cpu (default: the best there is)")

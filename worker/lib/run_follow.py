@@ -74,7 +74,7 @@ def picture(item):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Expurgate following worker")
+    ap = argparse.ArgumentParser(description="LocalAngel following worker")
     ap.add_argument("--spec", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)

@@ -1,7 +1,7 @@
 # Attribution
 
 This repository holds no model weights and no programs of others. Everything below is fetched on the user's
-own machine, or is already installed there. These notices say what Expurgate *uses*.
+own machine, or is already installed there. These notices say what LocalAngel *uses*.
 
 ## Models fetched from their makers
 

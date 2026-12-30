@@ -1264,7 +1264,7 @@ class Kit(object):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Expurgate voice worker")
+    ap = argparse.ArgumentParser(description="LocalAngel voice worker")
     ap.add_argument("--spec", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--device", default=None, help="cuda | mps | cpu (default: the best there is)")

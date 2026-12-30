@@ -54,7 +54,7 @@ sample plus the codec's 256 (5.3 ms), the same at every place.
 - One folder per film AND level: G, PG and PG-13 say different words, and one may not overwrite
   another.
 - It outlives the render: not a leftover, never freed with the segments. It goes when the film is
-  removed from Expurgate. Estimate: a few hundred MB for a film like Pulp Fiction.
+  removed from LocalAngel. Estimate: a few hundred MB for a film like Pulp Fiction.
 - A take that passed is kept as it is. A new render uses it again, sample for sample, unless its
   text, its times or the voice model changed.
 - The film itself is not copied. The video step reads its frames from the film on the NAS.

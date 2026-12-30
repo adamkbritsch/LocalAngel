@@ -73,7 +73,7 @@ def write_pgm(path, w, h, data):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Expurgate caption worker")
+    ap = argparse.ArgumentParser(description="LocalAngel caption worker")
     ap.add_argument("--spec", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)

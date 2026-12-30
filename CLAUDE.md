@@ -1,7 +1,10 @@
-# Claude instructions — Expurgate
+# Claude instructions — LocalAngel
 
-Expurgate (renamed from Discretion 2026-09-24; the repo directory is still `~/discretion`) makes
-a filtered edition of a movie from a 4K HDR/Dolby Vision Plex library. Since 2026-12-27 it is
+Called Expurgate until 30 December 2026, and Discretion until 24 September. **What only machines read keeps the old
+names, on purpose** (`engine/dashboard/server.py`, at `STATE_DIR`): the repo directory `~/discretion`, `~/.expurgate`,
+`expurgate.service`, the `EXPURGATE_` variables, `X-Expurgate-Token`, and `visionary.HOLDER`.
+
+LocalAngel makes a filtered edition of a movie from a 4K HDR/Dolby Vision Plex library. Since 2026-12-27 it is
 **VidAngel's experience with Activate in place of Play** (user-dictated; until 2026-12-30 it was called Start): a film opens on its title
 page (poster, rating, length, description) with VidAngel's filters for that title laid out on
 three shelves (Language, Sex & Nudity, Violence; a fourth, Other, when the film has a drug, a
@@ -197,7 +200,7 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
 
 ## VidAngel's pages (engine/catalog.py, engine/web/titles.js)
 
-Decided 2026-12-28: Expurgate has nearly all the pages VidAngel shows somebody signed in, laid out as
+Decided 2026-12-28: LocalAngel has nearly all the pages VidAngel shows somebody signed in, laid out as
 closely but in our own look, with a mark on what still has to be downloaded; and they hold what the
 API can answer, no banner or anything else that is only on show there today. So Browse (a row a genre), a list with its kinds,
 genres, orders and ratings, Search and a title's page are drawn from VidAngel's public API
@@ -220,7 +223,7 @@ Browse, in search and on a page of its own and can be processed, from the copy a
 longer names (`Backup._mark_gone`, each round) and what has a record there that counts nothing (198 films on 2026-12-29,
 besides ten that are gone altogether). A 404 or an empty answer never replaces or removes what is kept.
 
-**Nothing one can read or press in Expurgate names VidAngel or leads to its site** (decided 2026-12-29): not the
+**Nothing one can read or press in LocalAngel names VidAngel or leads to its site** (decided 2026-12-29): not the
 page, not a sentence the engine sends (a reason, an error, an event, a step). Say "filters", "the filter list",
 "there are no filters for this title". Field names, picture addresses, comments and the code's own names keep it.
 Every answer passes `webfront.plainly`, which takes it out of what films kept from before; a new sentence does
@@ -245,7 +248,7 @@ without from the start (test_webfront.UnnamedTests, test_server.TestUnnamed).
 - **Nothing there downloads or offers to.** The mark is the whole of it; "Choose filters" appears
   only for a file that is on the NAS, and adds it at PG like the add sheet does.
 - **VidAngel's lists leave out what no streaming service has today**, because there it plays the
-  service's copy. Expurgate plays his own file. MEASURED that day: 585 of the site map's 3,456
+  service's copy. LocalAngel plays his own file. MEASURED that day: 585 of the site map's 3,456
   films are in no list; 383 of them have filters, 19 of those are on the NAS (Drive, Venom,
   Paddington, The Hateful Eight). `catalog.gather` finds them behind the page, once a day, about
   half a minute, and the lists here hold them: by name each in its place, else after the last page.
@@ -329,7 +332,7 @@ Phase 0 verification results live in
 
 ## Filters first, then straight through
 
-Visionary is fully automatic. Expurgate takes one thing from a person, before anything is
+Visionary is fully automatic. LocalAngel takes one thing from a person, before anything is
 downloaded: the filter switches and a press of Activate (`POST /api/start`). After that there is no
 stop in the middle: download, scan, render, checks, upload. Adam hand-picks at most **5 films**.
 There is no per-moment review, no player and no covered stills any more; an edition is
@@ -505,7 +508,7 @@ film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
 
 ## How films move (engine/transfer.py + engine/naslink.py)
 
-Visionary's lane, ported 2026-10-07 as Expurgate's own code:
+Visionary's lane, ported 2026-10-07 as LocalAngel's own code:
 - Resumable 8 MiB legs, 12 dropped legs before failing.
 - Uploads staged at `<share>/_expurgate-tmp/` and renamed into place.
 - Every transfer verified by size plus 8 sampled byte ranges.
@@ -2238,7 +2241,7 @@ nobody says it, and the word itself stayed on the screen, at G too.
 
 ## Hard rules (do NOT)
 
-- **Never depend on Visionary.** Expurgate must work completely on a Mac where Visionary is not
+- **Never depend on Visionary.** LocalAngel must work completely on a Mac where Visionary is not
   installed (user-dictated 2026-10-07). Coexistence is optional and benign: the yield lease fails
   harmlessly, Visionary's config is at most a FALLBACK (Plex settings live in
   `~/.expurgate/config.json`), and the page hides Visionary-only controls when it is absent
@@ -2361,7 +2364,7 @@ nobody says it, and the word itself stayed on the screen, at G too.
   the user's machine, never vendored, never shipped.
 - **Never commit or print secrets.** `~/.expurgate/config.json` is chmod 600 and gitignored.
 - **Respect Visionary.** Before heavy work, take a yield lease on Visionary's `POST /api/yield`.
-  The lease MUST have a TTL so a crashed Expurgate can never wedge the upscaling queue. Never ask
+  The lease MUST have a TTL so a crashed LocalAngel can never wedge the upscaling queue. Never ask
   Visionary to yield mid-`resolve` or mid-`upload`.
 
 ## Conventions (inherited from Visionary — keep them)
@@ -2501,7 +2504,7 @@ each a list, and so is the one folder every finished film goes to instead of bes
   HOME. Every state at 375x812, 768x1024 and 1280x800. An iPhone's browser is WebKit, whatever its
   name: draw the pages in a WKWebView too (a hidden window counts as a hidden page, and a hidden
   page asks nothing: tell it `document.hidden` is false).
-- Black and white, taken from the thing Expurgate makes: a black box with white text on it
+- Black and white, taken from the thing LocalAngel makes: a black box with white text on it
   (user-dictated 2026-09-24). There is no accent hue: state is brightness only, and red `--bad`
   is the single exception. Flat: no gradients, no shadows, no glass. Resting surfaces are black
   with white on them; a LIT surface inverts.

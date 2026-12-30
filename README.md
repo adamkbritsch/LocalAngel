@@ -1,4 +1,4 @@
-# Expurgate
+# LocalAngel
 
 Makes a family version of a film you own. You pick G, PG or PG-13, flip any filter you like, and press
 Activate. What comes out is a new file beside the original in Plex, with the same length and the same
@@ -25,11 +25,11 @@ and shots in place of the hard ones.
 
 ## Where the filters come from
 
-People at a filtering service have marked thousands of films moment by moment. Expurgate reads the list for
+People at a filtering service have marked thousands of films moment by moment. LocalAngel reads the list for
 your title and lays it out as switches: language, sex and nudity, violence, and other things such as drugs. Each
 heading opens down to its single moments.
 
-Those marks are only good to about six seconds, and they belong to one cut of the film. So Expurgate
+Those marks are only good to about six seconds, and they belong to one cut of the film. So LocalAngel
 
 1. checks that your file is the same cut, and refuses it if it isn't,
 2. listens to the film, reads its subtitles, and finds the exact word behind each mark,
@@ -102,7 +102,7 @@ they are.
 
 I am not a lawyer. In the United States the Family Movie Act (17 U.S.C. §110(11)) covers hiding parts of a
 film *while it plays* in a private home. It says nothing about making a filtered copy, and that is what this
-does. Expurgate is a private tool for films you own, and nothing it makes is meant to be shared.
+does. LocalAngel is a private tool for films you own, and nothing it makes is meant to be shared.
 
 ## Licence
 

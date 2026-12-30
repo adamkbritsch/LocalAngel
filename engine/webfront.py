@@ -1,4 +1,4 @@
-"""The front of Expurgate: a web page the engine serves itself, and who may open it.
+"""The front of LocalAngel: a web page the engine serves itself, and who may open it.
 
 Decided 2026-12-28: a page in the browser instead of a Mac app, made for a phone first. The page is
 engine/web/ (plain files, nothing built, nothing fetched from anybody but VidAngel's pictures), the
@@ -83,10 +83,10 @@ def plainly(x):
 
 
 REFUSED = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Expurgate</title><body style="background:#0a0a0a;color:#f5f5f5;font:16px system-ui;padding:32px">
+<title>LocalAngel</title><body style="background:#0a0a0a;color:#f5f5f5;font:16px system-ui;padding:32px">
 <p>%s</p>
 """
-NOT_HERE = "Expurgate opens at its Tailscale address, on a device signed in to its owner's Tailscale."
+NOT_HERE = "LocalAngel opens at its Tailscale address, on a device signed in to its owner's Tailscale."
 
 
 def refused_page(why=NOT_HERE):
@@ -177,7 +177,7 @@ def turned_away(system):
     """PURE. None for a device a person sits at, else the sentence that says why it is not let in."""
     if (system or "").lower() in SAT_AT:
         return None
-    return "Expurgate opens only on a device somebody sits at, and " + (
+    return "LocalAngel opens only on a device somebody sits at, and " + (
         "this one runs %s." % system if system else "Tailscale could not say what this one is.")
 
 

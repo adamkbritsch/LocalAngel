@@ -1,5 +1,6 @@
 """Who may open the web page, and what is handed out (webfront.py)."""
 
+import ast
 import gzip
 import json
 import os
@@ -49,6 +50,33 @@ class UnnamedTests(unittest.TestCase):
                             ("the engine is at 127.0.0.1:8766", "the engine is at 127.0.0.1:8766"), ("version 2.0.1 of 3", "version 2.0.1 of 3")):
             self.assertEqual(webfront.plainly({"error": said})["error"], plain)
         self.assertEqual(webfront.plainly({"path": "/A/192.0.2.7", "name": "/A/192.0.2.7"}), {"path": "/A/192.0.2.7", "name": "/A/192.0.2.7"})
+
+
+class NameTests(unittest.TestCase):
+    """The app is called LocalAngel (2026-12-30). What only machines read keeps the old name: server.py, at STATE_DIR."""
+
+    def test_the_name_stays_whole_where_the_other_one_is_taken_out(self):
+        """It holds a piece of the name that is never said."""
+        for said, plain in (("LocalAngel looks again every day.", "LocalAngel looks again every day."),
+                            ("LocalAngel's own config", "LocalAngel's own config"),
+                            ("LocalAngel found no filters on VidAngel", "LocalAngel found no filters in the filter list")):
+            self.assertEqual(webfront.plainly({"note": said})["note"], plain)
+        self.assertIn(b"<title>LocalAngel</title>", webfront.refused_page())
+
+    def test_no_sentence_of_the_engine_has_the_old_one(self):
+        """Every piece of text in the code that is no comment and no docstring."""
+        engine = os.path.dirname(os.path.abspath(webfront.__file__))
+        found = []
+        for folder in (engine, os.path.join(engine, "dashboard"), os.path.join(os.path.dirname(engine), "worker", "lib")):
+            for name in sorted(os.listdir(folder)):
+                if not name.endswith(".py") or name.startswith("test_"):
+                    continue
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    tree = ast.parse(f.read())
+                alone = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
+                found += [(name, n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in alone
+                          and isinstance(n.value, str) and "Expurgate" in n.value]
+        self.assertEqual(found, [("card.py", "Expurgate"), ("server.py", "X-Expurgate-Token")])
 
 
 class WhoTests(unittest.TestCase):

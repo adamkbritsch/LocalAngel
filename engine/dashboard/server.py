@@ -1,4 +1,4 @@
-"""The engine's HTTP surface. ThreadingHTTPServer on 8766: Expurgate's web page (engine/web, handed
+"""The engine's HTTP surface. ThreadingHTTPServer on 8766: LocalAngel's web page (engine/web, handed
 out by webfront.py) and the API under /api that the page polls and posts to.
 
 Port 8766, not 8765: Visionary owns 8765 and both are expected to run at once.
@@ -48,6 +48,11 @@ import vidangel  # noqa: E402
 import webfront  # noqa: E402
 import worklist  # noqa: E402
 
+# THE APP IS CALLED LOCALANGEL (2026-12-30; before that Expurgate, and Discretion first). Everything a person reads says
+# so. What only machines read keeps its old name on purpose, because something would no longer be found under a new one:
+# this folder (queue, maps, settings, sign-ins), ~/discretion, ~/expurgate-scratch, the unit expurgate.service, the
+# EXPURGATE_ variables, the X-Expurgate-Token header, the mark a wait for the graphics card leaves (card.WANTED_NAME),
+# folders on the NAS, and above all the name Visionary's lease is asked for with (visionary.HOLDER): it yields to no other.
 STATE_DIR = os.path.expanduser("~/.expurgate")
 MAPS_DIR = os.path.join(STATE_DIR, "maps")
 TOKEN_PATH = os.path.join(STATE_DIR, "remote_token")
@@ -1056,7 +1061,7 @@ VISIONARY_CACHE_SECONDS = 60
 
 def visionary_presence(now=None, probe=None):
     """POLL-SAFE. Is Visionary on this Mac — cached for a minute, and only a bare TCP connect plus two
-    directory checks when it is refreshed. Expurgate works completely without it (user-dictated
+    directory checks when it is refreshed. LocalAngel works completely without it (user-dictated
     2026-10-07); the app uses this only to hide what would mean nothing (Pause Visionary)."""
     import time as _t
     import visionary
@@ -1605,7 +1610,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "running": sup.running(), "started": started})
             else:
                 # The worker finishes its current item, but the Visionary lease goes back NOW
-                # (user-dictated 2026-10-06: Visionary pauses only while Expurgate is activated).
+                # (user-dictated 2026-10-06: Visionary pauses only while LocalAngel is activated).
                 sup.disarm()
                 self._json({"ok": True, "running": sup.running(), "enabled": sup.armed(),
                             "reason": "stopping the work in progress; Activate continues it"})
