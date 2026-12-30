@@ -2440,6 +2440,43 @@ class AiPauseTests(Harness):
             p.wait()
 
 
+class KindOfFileTests(Harness):
+    """A film the app cannot make was downloaded whole, 80 GB of it, and refused by the scan (2026-12-30)."""
+
+    PATH = "/Media/Movies/a.avi"
+
+    def _look(self, answer):
+        self.looks = []
+
+        def look(nas, folder, abort=None, on_wait=None):
+            self.looks.append((nas, folder, on_wait))
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        self._map("f1", "unscanned", [])
+        self._queue((self.PATH, "f1", "PG"))
+        return self._sup(remote_look=look)
+
+    def test_it_is_refused_before_its_first_byte_and_set_aside_with_the_reason(self):
+        s = self._look("the file is an AVI")
+        self.assertEqual(s.tick(), (None, "the file is an AVI"))
+        self.assertEqual((self.downloads, self.scans), ([], []))
+        self.assertEqual(self.looks, [(self.PATH, os.path.join(self.tmp, "scratch"), progress.waiting)])
+        self.assertIn("the file is an AVI", s.parked()[self.PATH])
+        self.assertIn("the file is an AVI", s.pipeline_for(self.PATH)["error"]["message"])
+
+    def test_one_that_can_be_made_or_cannot_be_asked_goes_on(self):
+        for answer in (None, OSError("away")):
+            self.downloads[:] = []
+            s = self._look(answer)
+            self.assertEqual(s.tick()[0], "pass1")
+            self.assertEqual((self.downloads, s.parked()), ([self.PATH], {}))
+
+    def test_the_engine_hands_it_the_nas(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(runners.__file__)), "dashboard", "server.py")) as f:
+            self.assertIn("remote_look=transfer.unusable", f.read())
+
+
 class RoomForTheFilmTests(Harness):
     """A film does not start on a disk that cannot hold its render (diskroom.py, 2026-12-27). The
     need is the film's own (diskroom.need_gb, from its size on the NAS and its picture's), and the disk is the one

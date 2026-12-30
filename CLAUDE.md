@@ -574,6 +574,18 @@ is there and holds something (`transfer._volume_up`).
 Measured on this Mac: ~160-190 MB/s on the 2.5 GbE cable when the NAS is idle. Most of the speed
 gap is NAS contention (Visionary's own transfers), not block size.
 
+## What a film is, before its download (engine/filehead.py)
+
+**A film the app cannot make is refused before its first byte, in words for the page.** `transfer.unusable` reads the
+first 8 MB of the file on the NAS (and an .mp4's table of contents when that stands at the end), puts them into a
+stand-in with nothing else in it, and asks `probe.picture_verdict`, the question both passes ask.
+MEASURED 2026-12-30 on twenty kinds of the library: 0.2 to 0.6 s, every answer the whole file's. Until then an .avi was
+downloaded whole and refused by the scan. A head that cannot be read is never a refusal.
+- **A file that is cut short says so itself** (`mkvhead.length`, or the last box of an .mp4): seven of the library's
+  are. It may still be on its way there, and the reason says that too.
+- **A reason is for whoever pressed Activate**: which kind the picture is and which copy of the film works, no names
+  of our tools (`test_sources.assertPlain`). `probe.maskable_verdict` keeps the reasons for the code.
+
 ## Room for a film (engine/diskroom.py)
 
 **Room is asked per film, on the disk the engine is working on.** While a film is made the disk holds the download,

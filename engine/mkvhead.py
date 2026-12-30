@@ -61,6 +61,21 @@ def _places(head):
     return seg, places, uid
 
 
+def length(head):
+    """How many bytes the Matroska file that begins with `head` says it has, or None: it does not say (written to a pipe,
+    every bit of its length is set), or it is no such file."""
+    at = 0
+    while at < len(head):
+        eid, a = _number(head, at, True)
+        n, b = _number(head, a, False) if eid is not None else (None, a)
+        if n is None or n == (1 << (7 * (b - a))) - 1:
+            return None
+        if eid == _SEGMENT:
+            return b + n
+        at = b + n
+    return None
+
+
 def picture_bytes(read, size):
     """The bytes of the first picture track of the file of `size` bytes that `read(offset, length)` reads, or None."""
     try:

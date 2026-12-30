@@ -508,7 +508,8 @@ class Supervisor(object):
                  on_event=None, sleep=None, yield_to_visionary=True,
                  lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None, auto_stop=True,
                  ai_probe=None, ai_sleep=None, ai_enabled=None, refresh=None,
-                 disk_free=None, remote_size=None, disk_settle=None, outdated=None, remote_picture=None):
+                 disk_free=None, remote_size=None, disk_settle=None, outdated=None, remote_picture=None,
+                 remote_look=None):
         self.state_dir = state_dir
         self.scratch = scratch
         # `refresh(queued path) -> bool`: read Magnet's rename record now and say whether this
@@ -521,6 +522,8 @@ class Supervisor(object):
         self._remote_size = remote_size
         # `remote_picture(nas path, bytes)`: how many of them are its picture. None: nobody says, all of them.
         self._remote_picture = remote_picture
+        # `remote_look(nas path, folder)`: why no edition can be made of the file there, or None (transfer.unusable).
+        self._remote_look = remote_look
         # `disk_settle()`: have the disk write down what it has been told (diskroom.settle),
         # called before a "no room" is believed. None: the first reading is the answer.
         self._disk_settle = disk_settle
@@ -1005,6 +1008,14 @@ class Supervisor(object):
         progress.failed(step, "%s. Activate to try again." % reason)
         self._on_event("download_parked", {"path": path, "why": reason})
 
+    def _wrong_kind(self, item, abort=None):
+        """Why the app cannot make an edition of this film's file, asked before its first byte, or None. A file that
+        cannot be asked is not refused: the scan asks the whole of it."""
+        try:
+            return self._remote_look and self._remote_look(self._nas(item), self.scratch, abort=abort, on_wait=progress.waiting)
+        except Exception:  # noqa: BLE001 — what cannot be asked is not a refusal
+            return None
+
     def _no_room(self, item, abort=None):
         """Why this film may not start for lack of disk, or None when it may. The need is the
         film's own, from its size on the NAS, against the disk THIS engine works on, wherever
@@ -1320,7 +1331,7 @@ class Supervisor(object):
             local = None
             if self._download:
                 progress.step("download", unit="bytes")
-                short = self._no_room(item, token)
+                short = self._wrong_kind(item, token) or self._no_room(item, token)
                 if short:
                     self._set_aside(path, "download", short)
                     return None, short

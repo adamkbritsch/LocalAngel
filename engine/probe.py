@@ -172,6 +172,7 @@ def colours_of(video_stream):
 
 # No seek in these is exact: the first has no index, the second no times. Every stretch, and every
 # gate, finds its frames by seeking.
+ANOTHER_COPY = "a copy in HDR10 or Dolby Vision 8.1, or a plain one without HDR, works"
 NO_EXACT_SEEK = {"mpegts": "a transport stream", "avi": "an AVI"}
 
 
@@ -201,22 +202,31 @@ def picture_verdict(video_stream, container=None):
         ok, why = maskable_verdict(dv[0] if dv else None, dv[1] if dv else None,
                                    vs.get("color_transfer"))
         if not ok:
-            return False, why, None
+            # maskable_verdict's own reason is for whoever reads the code; this one stands on the page.
+            what = ("Dolby Vision %s" % (dv_profile_string(dv[0], dv[1]) if dv[0] == 8 else dv[0]) if dv else
+                    "HLG, the HDR of television" if tx == "arib-std-b67" else "in colours the app does not know (%s)" % tx)
+            if dv and maskable_verdict(dv[0], dv[1], None)[0]:      # the kind is a good one: its colours are named otherwise
+                return False, ("the file says two things about its colours, %s and %s, and the app cannot tell which is "
+                               "true: another copy of the film is needed" % (what, tx)), None
+            return False, "the picture is %s, and its colours would come out wrong: %s" % (what, ANOTHER_COPY), None
         colours = dict(PQ_COLOURS)
     elif tx is None and (colours["primaries"] == "bt2020"
                          or str(colours["matrix"] or "").startswith("bt2020")):
-        return False, ("the film says its colours are bt2020 and not which curve they are on: it "
-                       "could be HDR, and an edition would have to guess"), None
+        return False, ("the file says its colours are wide (bt2020) and not whether it is HDR, so an edition would "
+                       "have to guess: %s" % ANOTHER_COPY), None
     else:
         why = "standard range%s" % (", %s" % tx if tx else ", no colours named (nor will the "
                                                            "edition name any)")
     fmt = str(vs.get("pix_fmt") or "")
     if vs.get("color_range") == "pc" or fmt.startswith("yuvj"):
-        return False, "the picture is full range, and the renderer's black is limited range", None
+        return False, ("the picture is full range, as a computer's is, and black would come out wrong in it: %s"
+                       % ANOTHER_COPY), None
     if fmt and "420" not in fmt and fmt not in ("nv12", "p010le"):
-        return False, "the picture is %s, and the renderer only carries 4:2:0" % fmt, None
+        return False, ("the picture is %s, and the app can only write 4:2:0, which discs and streams have: %s"
+                       % (fmt, ANOTHER_COPY)), None
     if vs.get("field_order") in INTERLACED:
-        return False, "the picture is interlaced, and the renderer works in whole frames", None
+        return False, ("the picture is interlaced, each frame woven from two, as on old television and some DVDs, and "
+                       "the app needs whole frames: a copy that is not interlaced works"), None
     return True, why, colours
 
 

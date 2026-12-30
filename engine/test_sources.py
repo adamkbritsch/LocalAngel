@@ -78,7 +78,7 @@ class PictureVerdictTests(unittest.TestCase):
                          (dict(SDR, pix_fmt="yuvj420p"), "full"),
                          (dict(SDR, field_order="tt"), "interlaced"),
                          (dict(SDR, pix_fmt="yuv422p10le"), "4:2:0"),
-                         (dict(color_transfer="arib-std-b67"), "arib-std-b67"),
+                         (dict(color_transfer="arib-std-b67"), "HLG"),
                          (dict(color_transfer="linear"), "linear"),
                          # wide colour with no curve named: it could be HDR, and nothing says
                          (dict(color_transfer=None), "bt2020")):
@@ -86,7 +86,29 @@ class PictureVerdictTests(unittest.TestCase):
             self.assertFalse(ok, kw)
             self.assertIsNone(colours)
             self.assertIn(word, why)
+            self.assertPlain(why)
         self.assertTrue(self.verdict(**dict(SDR, field_order="progressive"))[0])
+
+    def assertPlain(self, why):
+        """The page shows it to whoever pressed Activate: no names of our tools, our flags or our gates."""
+        for word in ("renderer", "encoder", "smpte", "PQ", "RPU", "base layer", "tone curve", "re-tagged", "refus", "ship", "arib"):
+            self.assertNotIn(word, why)
+
+    def test_a_dolby_vision_that_cannot_be_made_says_which_copy_can(self):
+        for profile, compat, name in ((5, 0, "Dolby Vision 5"), (8, 4, "Dolby Vision 8.4"), (8, 2, "Dolby Vision 8.2"), (9, 2, "Dolby Vision 9")):
+            ok, why, _c = self.verdict(side_data_list=[{"side_data_type": "DOVI configuration record", "dv_profile": profile, "dv_bl_signal_compatibility_id": compat}])
+            self.assertFalse(ok)
+            self.assertIn(name + ",", why)
+            self.assertIn("a copy in HDR10 or Dolby Vision 8.1", why)
+            self.assertPlain(why)
+
+    def test_one_that_contradicts_itself_is_not_told_to_be_what_it_is(self):
+        """Dolby Vision 8.1 over colours that are named plain ones (a film of the library, 2026-12-30)."""
+        ok, why, _c = self.verdict(color_transfer="bt709", side_data_list=[
+            {"side_data_type": "DOVI configuration record", "dv_profile": 8, "dv_bl_signal_compatibility_id": 1}])
+        self.assertFalse(ok)
+        self.assertIn("says two things about its colours, Dolby Vision 8.1 and bt709", why)
+        self.assertPlain(why)
 
     def test_dolby_vision_is_judged_as_it_always_was(self):
         def dv(profile, compat, **kw):

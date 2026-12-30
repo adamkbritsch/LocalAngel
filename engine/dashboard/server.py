@@ -146,7 +146,8 @@ def supervisor():
                                                     disk_free=diskroom.free_gb,
                                                     disk_settle=diskroom.settle,
                                                     outdated=scanmade.older,
-                                                    remote_size=transfer.size, remote_picture=transfer.picture)
+                                                    remote_size=transfer.size, remote_picture=transfer.picture,
+                                                    remote_look=transfer.unusable)
         return _SUP["supervisor"]
 
 
