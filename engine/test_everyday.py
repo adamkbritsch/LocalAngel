@@ -57,8 +57,8 @@ class WhatItDoesInItsSentence(unittest.TestCase):
                            ("You can't [fool] him.", "You can't trick him."), ("The poor [fool].", "The poor fella."), ("Quit [fooling] around.", "Quit goofing around."),
                            ("This boat gives me the [creeps].", "This boat gives me the shivers."), ("They [creep] up on us.", "They sneak up on us."),
                            ("Get off your [bum].", "Get off your behind."), ("I have a [bum] knee.", "I have a bad knee."), ("Can I [bum] a ride?", "Can I borrow a ride?"),
-                           ("What the [heck] is it?", "What the blazes is it?"), ("A [heck] of a boat.", "A whale of a boat."), ("[Heck], no!", "Oh, no!"),
-                           ("[Dang] it!", "Blast it!"), ("This [dang] boat.", "This doggone boat."), ("Oh my [gosh]!", "Oh my stars!"),
+                           ("What the [heck] is it?", "What the blazes is it?"), ("A [heck] of a boat.", "A blazes of a boat."), ("[Heck], no!", "Blazes, no!"),
+                           ("[Dang] it!", "Doggone it!"), ("This [dang] boat.", "This doggone boat."), ("Oh my [gosh]!", "Oh my goodness!"),
                            ("[Shut] [up]!", ("Hush!", "Pipe down!")), ("Then [poof], no boat.", "Then whoosh, no boat."), ("The [knob] broke.", "The handle broke."),
                            ("A [hump] in the road.", "A hill in the road."), ("[Fat] chance.", "Small chance.")):
             self.assertIn(said(line), (want,) if isinstance(want, str) else want, line)

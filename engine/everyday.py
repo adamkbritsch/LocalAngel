@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""What is said in the place of an everyday word that an edition mutes: "stupid", "shut up", "gosh", "freak".
+"""What is said in the place of an everyday word that an edition mutes: "stupid", "shut up", "freak".
 
 VidAngel's lists file some 120 such words as childish, crude or a slur, G mutes them, and until 2026-12-29 no list here had a
 word for them: the place was the film's background alone. They are ordinary words, so what stands for one depends on what it
@@ -159,30 +159,9 @@ def _kook(noun):
         else ("wild",) if _goes(_THING, a) else noun
 
 
-def _dang(excl, before_it, colour):
-    """"Dang!", "dang it", "the dang door"."""
-    return lambda b, a: before_it if _goes(r"\s+it\b", a) else colour if _goes(_THING, a) else excl
-
-
-def _gosh(excl):
-    return lambda b, a: ("stars",) if _is(r"\bmy\s$", b) else excl
-
-
 def _slur(one, many=False):
     """"A ... boy" is a local boy."""
     return lambda b, a: ("local",) if not many and _goes(_THING, a) else one
-
-
-def _heck(b, a):
-    if _is(r"\b(?:the|like|as|for|in)\s$", b):
-        return ("blazes",) if not _goes(r"\s+with\b", a) else ("dickens",)
-    if _goes(r"\s+of an?\b", a):
-        return ("whale",)
-    return ("oh",) if _goes(r"[\s,]+(?:no|yes|yeah|yep|nope)\b", a) else ("dickens",) if _is(r"\b(?:an?|one)\s$", b) else ("shucks",)
-
-
-def _frick(b, a):
-    return ("blazes",) if _is(r"\bthe\s$", b) else ("goof",) if _goes(r"\s+(?:up|around|off)\b", a) else ("shucks", "rats")
 
 
 def _way(say):
@@ -232,10 +211,7 @@ sphincter: backside | backside
 # The same of what is no person: as it stands.
 _OTHERS = """
 blimey: goodness, mercy | jeepers, wowzers
-crikey: goodness, mercy | jeepers, wowzers
 gee: wow, boy | wowzers, boy
-geez: wow, boy | wowzers, boy
-jeez: wow, boy | wowzers, boy
 stupid: silly | goofy, loopy
 stupider: sillier | goofier, loopier
 stupidest: silliest | goofiest, loopiest
@@ -284,7 +260,6 @@ fattest: biggest | roundest
 nerdy: brainy | brainy
 dorky: goofy | goofy
 wimpy: feeble | noodly
-pissy: cranky, grumpy | cranky, grumpy
 genital: private | private
 foolish: silly, unwise | silly, unwise
 foolishness: nonsense | nonsense
@@ -293,7 +268,6 @@ gays: fellas | fellas
 scum: slime, filth | slime, sludge
 labia: lap | lap
 pubes: whiskers | whiskers
-danged: doggone | googly
 humping: smooching | smooching
 humped: kissed | kissed
 humps: hills | hills
@@ -311,9 +285,6 @@ jerked: yanked | yanked
 jerking: yanking | yanking
 junky: crummy | crummy
 nutty: silly | loopy
-fracking: doggone | googly
-fracked: ruined | ruined
-fricked: ruined | ruined
 bugged: bothered | bothered
 buggered: ruined | ruined
 buggers: rascals | rascals
@@ -355,13 +326,11 @@ def _tables():
     for word, p, s in (
             ("crazy", _thing(("wild",), ("wild", "bonkers")), _thing(("wacky", "kooky"), ("bonkers", "cuckoo"))),
             ("insane", _thing(("wild", "awful"), ("wild", "unhinged")), _thing(("wacky", "awful"), ("bonkers", "unglued"))),
-            ("gosh", _gosh(("mercy", "heavens")), _gosh(("jeepers", "wowzers"))), ("golly", _gosh(("mercy", "heavens")), _gosh(("jeepers", "wowzers"))),
             ("hajji", _slur(("fella",)), None), ("hajjis", _slur(("fellas",), True), None), ("kaffir", _slur(("fella",)), None),
             ("kaffirs", _slur(("fellas",), True), None), ("pikey", _slur(("drifter",)), None), ("pikeys", _slur(("drifters",), True), None),
             ("peckerwood", _slur(("yokel",)), None), ("peckerwoods", _slur(("yokels",), True), None),
             ("allah", lambda b, a: ("angels",) if _is(r"\ban\s$", b) else ("heaven",), None),
             ("limey", lambda b, a: ("British",) if _goes(_THING, a) else ("Brit",), None), ("limeys", _way(("Brits",)), None),
-            ("effed", lambda b, a: ("messed",) if _goes(r"\s+up\b", a) else ("awful",), None),
             ("mad", _mad(("wild",), ("cross", "angry")), _mad(("wild", "wacky"), ("grumpy", "cranky"))),
             ("fool", _fool(("goof", "oaf")), _fool(("goof", "goose"))),
             ("fools", lambda b, a: ("tricks",) if _goes(_WHOM, a) else ("goofs", "oafs"), lambda b, a: ("tricks",) if _goes(_WHOM, a) else ("goofs", "geese")),
@@ -383,11 +352,7 @@ def _tables():
             ("lunatic", _kook(("menace", "oddball")), _kook(("goofball", "oddball"))), ("lunatics", _way(("kooks", "oddballs")), _way(("goofballs",))),
             ("maniac", _kook(("kook", "oddball")), _kook(("goofball", "oddball"))), ("maniacs", _way(("kooks", "oddballs")), _way(("goofballs",))),
             ("psycho", _kook(("menace", "oddball")), _kook(("goofball", "oddball"))), ("psychos", _way(("kooks", "oddballs")), _way(("goofballs",))),
-            ("wacko", _kook(("menace", "oddball")), _kook(("goofball", "oddball"))), ("wackos", _way(("kooks", "oddballs")), _way(("goofballs",))),
-            ("dang", _dang(("rats", "shucks"), ("blast",), ("doggone",)), _dang(("rats", "fiddlesticks"), ("blast",), ("googly",))),
-            ("darn", _dang(("rats", "shucks"), ("blast",), ("doggone",)), _dang(("rats", "fiddlesticks"), ("blast",), ("googly",))),
-            ("darned", _dang(("doggoned",), ("doggoned",), ("doggone",)), _dang(("doggoned",), ("doggoned",), ("googly",))),
-            ("heck", _heck, None), ("frick", _frick, None), ("frack", _frick, None)):
+            ("wacko", _kook(("menace", "oddball")), _kook(("goofball", "oddball"))), ("wackos", _way(("kooks", "oddballs")), _way(("goofballs",)))):
         plain[word], silly[word] = p, s or p
     return plain, silly
 

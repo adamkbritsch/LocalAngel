@@ -347,16 +347,16 @@ class TheWordBehindTheDash(unittest.TestCase):
         for said, muted, want in (
                 ("the rest of his %s life in pain" % D, ["short-ass"],
                  "the rest of his short life in pain"),
-                ("That's a %s idiot." % D, ["fucking"], "That's a freaking idiot."),
+                ("That's a %s idiot." % D, ["fucking"], "That's a flipping idiot."),
                 ("What the %s going on out here?" % D, ["fuck's"],
-                 "What the heck's going on out here?"),
+                 "What the flip's going on out here?"),
                 ("This %s trying to kill me." % D, ["motherfucker's"],
-                 "This punk's trying to kill me."),
-                ("Hold it right there, %s it." % D, ["goddamn"], "Hold it right there, darn it."),
-                ("Who gives a %s?" % D, ["fuck"], "Who gives a hoot?"),
-                ("Don't %s \"Jimmie\" me." % D, ["fucking"], "Don't freaking \"Jimmie\" me."),
-                ("%s you, too!" % D, ["Fuck"], "Forget you, too!"),
-                ("Stop %s with me." % D, ["fucking"], "Stop messing with me."),
+                 "This rascal's trying to kill me."),
+                ("Hold it right there, %s it." % D, ["goddamn"], "Hold it right there, doggone it."),
+                ("Who gives a %s?" % D, ["fuck"], "Who gives a flip?"),
+                ("Don't %s \"Jimmie\" me." % D, ["fucking"], "Don't flipping \"Jimmie\" me."),
+                ("%s you, too!" % D, ["Fuck"], "Flip you, too!"),
+                ("Stop %s with me." % D, ["fucking"], "Stop flipping with me."),
                 ("I'm a %s idiot." % D, ["un-listed"], "I'm a %s idiot." % D)):
             self.assertEqual([t.replace(" / ", " ") for t in texts([told(0, said, *muted)],
                                                                    FIGHT, "PG")], [want], said)
@@ -397,23 +397,23 @@ class SillyAtG(unittest.TestCase):
                 ("This %s is between me, you," % D, ["shit"], "This shrimp is between me, you,"),
                 ("%s!" % D, ["Fuck"], "Fudge!"),
                 ("What the %s is that?" % D, ["hell"], "What the hiccup is that?"),
-                ("%s it, hold this." % D, ["Goddamn"], "Dagnab it, hold this."),
-                ("I don't give a %s." % D, ["damn"], "I don't give a doughnut."),
-                ("You're an %s." % D, ["ass"], "You're an armadillo."),
+                ("%s it, hold this." % D, ["Goddamn"], "Googly it, hold this."),
+                ("I don't give a %s." % D, ["damn"], "I don't give a dagnab."),
+                ("You're an %s." % D, ["ass"], "You're an acorn."),
                 ("the rest of his %s life" % D, ["short-ass"], "the rest of his short-pants life"),
                 ("%s, that hurt." % D, ["Jesus Christ"], "Jiminy Cricket, that hurt."),
                 ("%s, that hurt." % D, ["Christ"], "Crikey, that hurt."),
                 ("%s loves you." % D, ["Jesus"], "The Lord loves you."),
-                ("Oh, my %s!" % D, ["God"], "Oh, my goose!"),
+                ("Oh, my %s!" % D, ["God"], "Oh, my golly!"),
                 ("SHUT THE %s UP!" % D, ["FUCK"], "SHUT THE FUDGE UP!"),
-                ("You %s me off." % D, ["pissed"], "You pickled me off."),
-                ("Go to %s, you %s." % (D, D), ["hell", "bastard"], "Go to Hackensack, you buzzard.")):
+                ("You %s me off." % D, ["pissed"], "You peppered me off."),
+                ("Go to %s, you %s." % (D, D), ["hell", "bastard"], "Go to hiccup, you buzzard.")):
             self.assertEqual(texts([told(0, said, *muted)], FIGHT, "G"), [want], said)
 
     def test_what_reading_both_films_found(self):
         """Every muted line of Pulp Fiction and Drive read as G words it, 2026-12-29."""
         for said, muted, want in (
-                ("I got to %s." % D, ["piss"], "I got to tinkle."),
+                ("I got to %s." % D, ["piss"], "I got to pepper."),
                 ("This %s %s is his wife." % (D, D), ["fucked-up", "bitch"],
                  "This fudged-up biscuit is his wife."),
                 ("Is it as bad as eating her %s out?" % D, ["pussy"], "Is it as bad as kissing her?"),
@@ -426,22 +426,22 @@ class SillyAtG(unittest.TestCase):
                 ("Let's not start sucking each other's %s yet." % D, ["dicks"],
                  "Let's not start kissing each other yet."),
                 ("One of these %s gonna make us." % D, ["gook fucker's"],
-                 "One of these flapjack's gonna make us."),
+                 "One of these fudger's gonna make us."),
                 ("rapist here.", [], "attacker here."),
                 ("He's a rapist.", [], "He's an attacker.")):
             self.assertEqual(texts([told(0, said, *muted)], FIGHT, "G"), [want], said)
         for tier in ("PG", "PG-13"):
             self.assertEqual(texts([told(0, "He overcharged the %s out of me." % D, "shit")],
-                                   FIGHT, tier), ["He overcharged the stuffing out of me."])
+                                   FIGHT, tier), ["He overcharged the crud out of me."])
             self.assertEqual(texts([told(0, "Get the %s out of here." % D, "fuck")],
-                                   FIGHT, tier), ["Get the heck out of here."])
+                                   FIGHT, tier), ["Get the flip out of here."])
             self.assertEqual(texts([told(0, "%s who thought so" % D, "Motherfuckers")],
-                                   FIGHT, tier), ["Punks who thought so"])
+                                   FIGHT, tier), ["Rascals who thought so"])
         rows = [told(0, "I said %s!" % D, "goddamn"), told(2, "%s." % D, "Goddamn"),
                 told(4, "%s." % D, "Goddamn")]
         self.assertEqual(texts(rows, FIGHT, "G"), ["I said googly!", "Googly.", "Googly."])
         self.assertEqual(texts([told(0, "I don't give a %s what men find attractive." % D, "damn")],
-                               FIGHT, "PG"), ["I don't give a darn what / men find attractive."])
+                               FIGHT, "PG"), ["I don't give a doggone / what men find attractive."])
 
     def test_the_switch_picks_the_word_and_the_level_how_mild_the_line_is(self):
         """"Silly words" (plan.silly): on or off at any level, and the level's own where nobody moved it."""
@@ -452,8 +452,7 @@ class SillyAtG(unittest.TestCase):
                 self.assertEqual(out, [lineword.sillyword.bare(lineword.slots(r, [], tier, silly))])
             return out
         for tier in TIERS:
-            # G mutes "brat" as well, so its plain word is another one.
-            for on, want in ((True, "What a biscuit!"), (False, "What a grouch!" if tier == "G" else "What a brat!")):
+            for on, want in ((True, "What a biscuit!"), (False, "What a grouch!")):
                 self.assertEqual(said("What a %s!", "bitch", FIGHT, tier, on), [want], tier)
             self.assertEqual(said("What a %s!", "bitch", FIGHT, tier, None),
                              said("What a %s!", "bitch", FIGHT, tier, tier == "G"))
@@ -461,7 +460,7 @@ class SillyAtG(unittest.TestCase):
                 self.assertEqual(said("What a %s!", "bitch", FIGHT, tier, junk), said("What a %s!", "bitch", FIGHT, tier, None))
             for on in (True, False):                    # an act is worded by the level alone
                 self.assertEqual(said("I want to %s you.", "fuck", SEX, tier, on), said("I want to %s you.", "fuck", SEX, tier, None))
-        self.assertEqual([said("You %s!", "asshole", FIGHT, t, False)[0] for t in ("PG", "G")], ["You idiot!", "You oaf!"])
+        self.assertEqual([said("You %s!", "asshole", FIGHT, t, False)[0] for t in ("PG", "G")], ["You oaf!", "You oaf!"])
 
     def test_the_wording_says_how_mild_and_the_level_which_words(self):
         """`wording` (plan.wording) is the level whose mildness counts. The word in a muted one's place stays the edition's."""
@@ -475,7 +474,7 @@ class SillyAtG(unittest.TestCase):
                 self.assertEqual(said(asked, SEX, tier, wording=nobody), said(asked, SEX, tier))
         self.assertNotEqual(said(asked, SEX, "G", wording="PG-13"), said(asked, SEX, "G"))
         for wording in TIERS:
-            for tier, want in (("G", "What a biscuit!"), ("PG", "What a brat!"), ("PG-13", "What a brat!")):
+            for tier, want in (("G", "What a biscuit!"), ("PG", "What a grouch!"), ("PG-13", "What a grouch!")):
                 r = told(0, "What a %s!" % D, "bitch")
                 self.assertEqual(said(r, FIGHT, tier, wording=wording), [want])
                 self.assertEqual(lineword.sillyword.bare(lineword.slots(r, [], tier, wording=wording)), want)
@@ -484,10 +483,10 @@ class SillyAtG(unittest.TestCase):
 
     def test_no_plain_word_is_one_this_edition_mutes(self):
         """`mutes` (describe.words_muted): with "Childish words" or "Mild swear words" on, PG has the plain words of G."""
-        r = told(0, "You %s!" % D, "bastard")
-        for tier, mutes, silly, want in (("PG", None, None, "You jerk!"), ("PG", ["strong", "childish"], None, "You scoundrel!"),
-                                         ("PG-13", ["mild"], None, "You scoundrel!"), ("G", [], False, "You jerk!"),
-                                         ("G", None, False, "You scoundrel!"), ("PG", ["strong", "god"], None, "You jerk!")):
+        r = told(0, "You %s!" % D, "schmuck")
+        for tier, mutes, silly, want in (("PG", None, None, "You chump!"), ("PG", ["strong", "childish"], None, "You sap!"),
+                                         ("PG-13", ["mild"], None, "You sap!"), ("G", [], False, "You chump!"),
+                                         ("G", None, False, "You sap!"), ("PG", ["strong", "god"], None, "You chump!")):
             self.assertEqual(texts([r], FIGHT, tier, silly=silly, mutes=mutes), [want], (tier, mutes))
             self.assertEqual(lineword.sillyword.bare(lineword.slots(r, [], tier, silly, mutes=mutes)), want)
 
@@ -495,8 +494,8 @@ class SillyAtG(unittest.TestCase):
         """Below G the words are plain ones (plainword.py, and test_plainword.py)."""
         for tier in ("PG", "PG-13"):
             self.assertEqual(texts([told(0, "This %s is mine." % D, "shit")], FIGHT, tier),
-                             ["This stuff is mine."])
-            self.assertEqual(texts([told(0, "%s!" % D, "Fuck")], FIGHT, tier), ["Shoot!"])
+                             ["This crud is mine."])
+            self.assertEqual(texts([told(0, "%s!" % D, "Fuck")], FIGHT, tier), ["Flip!"])
 
     def test_a_slur_is_not_a_joke(self):
         self.assertEqual(texts([told(0, "Who is that %s?" % D, "nigger")], FIGHT, "G"),
@@ -537,12 +536,11 @@ class SillyAtG(unittest.TestCase):
         together = texts([told(20 * i, l, "fucking") for i, l in enumerate(lines)], fight, "G")
         alone = [texts([told(500, l, "fucking")], fight, "G")[0] for l in lines]
         self.assertEqual(together, alone)
-        self.assertGreater(len(set(w for t in together for w in t.split() if w.startswith("f")
-                                   and w != "finger." and w != "foot")), 1, together)
+        self.assertTrue(all("fudging" in t for t in together), together)
 
-    def test_a_word_said_twice_in_a_line_takes_the_next_choice(self):
+    def test_a_word_said_twice_in_a_line_is_the_same_word(self):
         got = texts([told(0, "%s %s!" % (D, D), "Shit", "shit")], FIGHT, "G")
-        self.assertIn(got, (["Shrimp sherbet!"], ["Sherbet shrimp!"]))
+        self.assertEqual(got, ["Shrimp shrimp!"])
 
     def test_god_spoken_of_in_earnest_is_no_joke_and_no_gosh(self):
         """Pulp Fiction's miracle, which its plot turns on: "Golly came down from heaven"."""

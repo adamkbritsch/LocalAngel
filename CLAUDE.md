@@ -1278,22 +1278,22 @@ keeps its sound carries none, because the line is heard. They are burned into th
     - Before moving a word or a rule, make up lines to break it, then read every such stretch of the films.
   - **Which word a dash stands for** comes with the row (`spoken.said`'s `words`, a row's
     "muted"); `fit` reads it and takes it away, so the word itself goes no further.
-  - **EVERY SWEAR WORD HAS A CLEAN ONE, AT EVERY LEVEL** (user, 2026-12-28: "on g tier have fun
-    with the swear word replacements, they should be silly words", and "I want every mute covered
-    with an audio thing"). Silly ones: `engine/sillyword.py`. Plain ones, words people really say there:
-    `engine/plainword.py`. The engine that puts them in is sillyword's (`Table`, `slots`,
-    `put`), one for all lists. The best word comes first, the funniest or the most natural;
-    how it sits on the lips only decides between two that are equally good. Never a
-    double meaning, never a word our list mutes at any level, and never one that SOUNDS like what
-    it stands for: they are spoken ("shiitake" and "shipload" are out for that). A slur is not a
-    joke and becomes a plain word. A word nobody listed with a listed root inside
-    (`lexicon._ROOTS`) gets its clean word from the root.
+  - **EVERY SWEAR WORD HAS ONE PLAIN WORD AND ONE SILLY WORD** (user, 2026-12-30; `engine/pairs.py`, whose `_TABLE` is the place to
+    swap one). Its forms are the endings of that one word, in every sentence, at every level, in a voice, a subtitle and on a word
+    seen in the picture. Nothing picks another. Where the one word does not fit (`pairs.FITS`: "take a ...", the act itself, half a
+    compound that is still heard, the film's "a" or "an"), a mute with the picture showing keeps the film's background alone;
+    a line printed or said again as a whole has no background, so there it stands all the same (`Fitting.anyway`). On both
+    films at G that is 7 of 489 muted words and 2 of 52. `test_pairs.py` holds the rule.
+  - The code that puts the words in is `engine/sillyword.py`'s (`Table`, `slots`, `put`), one for both lists; `engine/plainword.py` is
+    the plain one. Slurs, words of the body and everyday words have theirs in `sillyword.OTHERS` and `everyday.py`. Never a
+    double meaning, never a word our list mutes at any level, and never one that SOUNDS like what it stands for: they are
+    spoken ("shiitake" and "shipload" are out for that). A slur is not a joke and becomes a plain word. A word nobody
+    listed with a listed root inside (`lexicon._ROOTS`) gets its clean word from the root.
   - **WHICH WORD GOES BY THE SWITCH "SILLY WORDS", HOW MILD THE LINE IS BY THE LEVEL** (2026-12-29). The switch
     is `plan.silly`, on at G where nobody moved it. `fit` and `slots` take `silly=None` (True, False,
     anything else is the level's own) and `lineword._list` is the one place that turns it into a list. G mutes
-    "jerk", "darn", "butt" and "idiot" too, so with the switch off there the plain list says something milder
-    (`plainword.MILDER`, `Table.mild`): no list for G puts in a word that G takes out
-    (`test_plainword.ThePlainWordsOfG`). A new plain word that G mutes needs its line in `MILDER`.
+    "jerk", "butt" and "idiot" too, so where an everyday word or a slur has one of those, the plain list there says something milder
+    (`plainword.MILDER`, `Table.mild`). A swear word's own pair holds at G as it stands (`test_pairs.WhatMayStandHere`).
     Silly or not, what is done to somebody is no joke: `_act` words it as G has it wherever the silly list is on.
   - **THE WORDING IS A SETTING TOO** (2026-12-29; `plan.wording` answers with the LEVEL whose mildness counts:
     G gentle, PG plain, PG-13 exact). Whatever took `tier` only to know how mild a line is (`describe`, `told`,
@@ -1310,9 +1310,9 @@ keeps its sound carries none, because the line is heard. They are burned into th
     head.") is in `test_lineword.py`: a rule that reaches too far changes what somebody said.
   - **The rules are written with the straight apostrophe** and every line is given it first
     (`lineword._mark`). With a film's curly one "I'm coming!" stood on a black, silent screen at G.
-  - **The same line has the same word every time** (`lineword.seed`: the line's own letters choose
-    between two words), so a caption and a voice agree, and a take that was good stays good when
-    another filter is switched. Never a counter that runs through the film.
+  - **The same line has the same word every time.** A swear word has only one; where an everyday word has several, the line's own
+    letters choose (`lineword.seed`), so a caption and a voice agree, and a take that was good stays good when another filter is
+    switched. Never a counter that runs through the film.
   - "God" spoken of in earnest ("God came down from heaven", which Pulp Fiction's plot turns on)
     is "the Lord" at G and PG: neither a joke nor "gosh". Since 2026-12-29 that is the rule for every holy name, and only one
     that is called out ("Oh, ...!", alone, behind a mark) gets another word (`sillyword.in_earnest`, `_called_out`).
@@ -1961,8 +1961,8 @@ an innocent use ("homo sapiens", "the boob tube", a tosser of pancakes): `slotfi
 `ONLY_WHERE_MARKED` mute those only where a tag means them. 49 more spellings came on 2026-12-29, words neither
 film says; the rarer of them (`lexicon._SELDOM`) are never what a word with stars is read as while
 anything else fits ("b****"). A word added there
-needs its clean word in `sillyword.py` and in `plainword.py`: `test_plainword.py` asks for
-every one in both. Look too at what the tags' starred words are read as then: with "pissy" on the list
+needs its place in `pairs.py` (a form of a root there, or a pair of its own): `test_pairs.py` asks for
+every one. Look too at what the tags' starred words are read as then: with "pissy" on the list
 "p*ssy" was two words.
 **"God damn" is one word** (`lexicon.god_damn`, in the transcript and in the subtitles): whisper writes it
 apart 8 times in Pulp Fiction, and apart PG-13 muted nothing of it and PG the "God" alone.

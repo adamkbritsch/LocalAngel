@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 
 import lexicon
+import lineword
 import muteword
 import slotfit
 import spoken
@@ -66,13 +67,15 @@ class SillySwitch(unittest.TestCase):
             self.assertEqual(self.asked(**k), {("slots", "{}"), ("fit", "{}")})
 
     def test_a_word_the_edition_mutes_by_hand_stands_for_no_other(self):
-        """At PG "jerk" stays in the film and may stand for another word; not where it is muted by hand."""
-        def says(**k):
-            rows, _info = muteword.cover([mute(10.6, .6, "asshole")], [cue(10, 2, "That asshole took my coat.")], [],
+        """At PG "chump" stays in the film and may stand for another word; not where it is muted by hand."""
+        def says(word, **k):
+            rows, _info = muteword.cover([mute(10.6, .6, word)], [cue(10, 2, "That %s took my coat." % word)], [],
                                          RATE, LX, "PG", **k)
             return rows[0]["word"]
-        self.assertEqual((says(), says(mutes=["strong", "god"])), ("jerk", "jerk"))
-        self.assertNotIn(says(mutes=["strong", "god", "childish"]), ("jerk", "asshole", ""))
+        self.assertEqual((says("schmuck"), says("schmuck", mutes=["strong", "god"])), ("chump", "chump"))
+        self.assertNotIn(says("schmuck", mutes=["strong", "god", "childish"]), ("chump", "schmuck", ""))
+        for k in ({}, {"mutes": ["strong", "god"]}, {"mutes": ["strong", "god", "childish"]}):
+            self.assertEqual(says("asshole", **k), "oaf")               # a swear word has one, whatever is muted
 
 
 class OneWord(unittest.TestCase):
@@ -81,8 +84,8 @@ class OneWord(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         r = rows[0]
         self.assertEqual((r["word"], r["wide"], r["from"], r["why"]),
-                         ("freaking", False, "subtitles", ""))
-        self.assertEqual([x["text"] for x in r["lines"]], ["This is not my freaking problem!"])
+                         ("flipping", False, "subtitles", ""))
+        self.assertEqual([x["text"] for x in r["lines"]], ["This is not my flipping problem!"])
         self.assertEqual((r["lines"][0]["start_frame"], r["lines"][0]["end_frame"]), (240, 288))
         self.assertEqual((r["start_frame"], r["end_frame"]), (264, 278))
         self.assertEqual(info, {"stretches": 1, "word": 1, "line": 0, "none": 0, "black": 0})
@@ -110,26 +113,27 @@ class OneWord(unittest.TestCase):
         cues = [cue(10, 4, "This shit is not the shit I paid for.")]
         rows, _i = cover([mute(10.3, .4, "shit"), mute(12, .4, "shit")], cues, "G")
         self.assertEqual(len(rows), 2)
-        self.assertNotEqual(rows[0]["word"], rows[1]["word"])
-        text = rows[0]["lines"][0]["text"].replace("\n", " ")
-        self.assertLess(text.index(rows[0]["word"]), text.index(rows[1]["word"]))
+        self.assertEqual([r["word"] for r in rows], ["shrimp", "shrimp"])
+        self.assertEqual(rows[0]["lines"][0]["text"].replace("\n", " "), "This shrimp is not the shrimp I paid for.")
+        rows, _i = cover([mute(10.3, .4, "shit"), mute(12, .4, "damn")], [cue(10, 4, "This shit is not the damn boat I paid for.")], "G")
+        self.assertEqual([r["word"] for r in rows], ["shrimp", "dagnab"])
 
     def test_mutes_that_overlap_are_one_and_what_is_between_them_is_said(self):
         rows, _i = cover([mute(10.5, .6, "fuck"), mute(11, .7, "shit")],
                          [cue(10, 2, "You're gonna fuck my shit up.")])
         self.assertEqual(len(rows), 1)
         self.assertEqual(len(rows[0]["ids"]), 2)
-        self.assertEqual(rows[0]["word"], "mess my stuff")
+        self.assertEqual(rows[0]["word"], "flip my crud")
 
     def test_a_film_without_subtitles_is_read_from_what_was_heard(self):
         heard = [word(10, "Shut"), word(10.3, "the"), word(10.6, "fuck"), word(10.9, "up.")]
         r = cover([mute(10.6, .4, "fuck")], [], words=heard)[0][0]
-        self.assertEqual((r["word"], r["from"]), ("heck", "transcript"))
-        self.assertEqual([x["text"] for x in r["lines"]], ["Shut the heck up."])
+        self.assertEqual((r["word"], r["from"]), ("flip", "transcript"))
+        self.assertEqual([x["text"] for x in r["lines"]], ["Shut the flip up."])
 
     def test_a_word_nobody_has_the_line_of(self):
         r = cover([mute(10.6, .4, "fuck")], [cue(100, 2, "Hello.")])[0][0]
-        self.assertEqual((r["word"], r["lines"], r["wide"]), ("shoot", [], False))
+        self.assertEqual((r["word"], r["lines"], r["wide"]), ("flip", [], False))
 
     def test_what_a_list_does_not_know_is_not_made_up(self):
         r, info = cover([mute(10.6, .4, "wally")], [cue(10, 2, "Oh wally, no.")])
@@ -152,6 +156,16 @@ class OneWord(unittest.TestCase):
             self.assertEqual(r["word"], "The Lord")
 
 
+    def test_where_the_one_word_does_not_fit_the_background_stays(self):
+        """pairs.py: no other word is looked for. The line, printed or said again whole, still has it."""
+        for text, line in (("shit", "Don't shit me, Paul."), ("piss", "I have to piss."), ("screwed", "We're screwed.")):
+            for tier in ("PG", "G"):
+                r, info = cover([mute(10.6, .4, text)], [cue(10, 2, line)], tier)
+                self.assertEqual((r[0]["word"], info["word"], len(r[0]["lines"])), (None, 0, 1), (text, tier))
+                self.assertNotIn(lineword.MASK, r[0]["lines"][0]["text"])
+                self.assertNotIn(text, r[0]["lines"][0]["text"])
+
+
 class WideStretches(unittest.TestCase):
     CUES = [cue(10, 2, "Get in here!"), cue(12, 2, "Get the fuck out of my way."),
             cue(14, 2, "Okay, okay.")]
@@ -160,7 +174,7 @@ class WideStretches(unittest.TestCase):
         r, info = cover([mute(10, 6, "fuck", slot=True)], self.CUES)
         self.assertTrue(r[0]["wide"])
         self.assertEqual([x["text"] for x in r[0]["lines"]],
-                         ["Get in here!", "Get the heck out of my way.", "Okay, okay."])
+                         ["Get in here!", "Get the flip out of my way.", "Okay, okay."])
         self.assertEqual((info["line"], info["word"]), (1, 0))
 
     def test_by_its_length_alone_too(self):
@@ -189,7 +203,7 @@ class WideStretches(unittest.TestCase):
         attack = {"id": "a", "start_frame": 0, "end_frame": 2400, "category": "nudity",
                   "label": "Sexual assault", "decision": "blackout"}
         r = cover([attack, mute(12.4, .5, "fuck")], [cue(12, 2, "Get the fuck off him!")])[0]
-        self.assertEqual(r[0]["word"], "heck")
+        self.assertEqual(r[0]["word"], "flip")
 
 
 class WhatIsNotAnswered(unittest.TestCase):
@@ -223,7 +237,7 @@ class WhatIsNotAnswered(unittest.TestCase):
         marks a slur or a sexual reference, or writes the very word."""
         for form in sorted(slotfit.ONLY_WHERE_WRITTEN.union(*slotfit.ONLY_WHERE_MARKED.values())):
             for tier in TIERS:
-                line = "He said the %s was over there." % form
+                line = ("He said to %s up over there." if form.startswith("screw") else "He said the %s was over there.") % form
                 r = cover([mute(11, .4, form)], [cue(10, 3, line)], tier)[0][0]
                 self.assertTrue(r["word"], (form, tier, r))
                 self.assertNotIn(form, r["word"].split())
