@@ -49,6 +49,20 @@ class HarderTests(unittest.TestCase):
         for text in ("A man throws a glass of water in a woman's face.", "A man hits a man with a pole in the face.", "A doctor closes a clamp on a man's tooth.", "A man melts cheese.", "An arrow is stuck in a creature's eye.", "A man coughs up food stuck in his throat."):
             self.assertEqual(harder.on_trust(tag(text)), (), text)
 
+    def test_a_blade_into_the_head_or_the_neck_of_a_person(self):
+        for text in ("A man stabs a guard in the neck with a pen.", "Women slash men across the faces with swords.", "A man's eye is pierced.", "A woman pushes the tip of a knife into a man's throat.", "A man is hit in the eye with an arrow.",
+                     "A man drives a pole into a man's eye.", "A woman pulls a spike out of a man's neck.", "A man falls down. An axe is embedded in his head.", "A creature stabs a man in the throat."):
+            self.assertIn(levels.GORE, harder.on_trust(tag(text)), text)
+        for text in ("A man stabs a creature in the eye.", "A nurse puts a needle into a man's neck.", "A man hits a man in the head with a bottle.", "A man puts a pipe in his mouth.", "A stick figure is stabbed in the head by a man.",
+                     "A man stabs a man in the leg and punches him in the face.", "An arrow nearly hits a man in the head.", "A man hits a man in the head with the hilt of a sword.", "A man cuts a woman's hair at the neck with scissors.", "A woman throws a glass of wine into a man's face."):
+            self.assertEqual(harder.on_trust(tag(text)), (), text)
+
+    def test_somebody_of_whom_pieces_are_eaten(self):
+        for text in ("A giant chews on parts of a man.", "A wolf eats a man's leg.", "Zombies are eating a woman.", "A half-eaten body lies in a cave.", "A beast gnaws on human flesh."):
+            self.assertIn(levels.GORE, harder.on_trust(tag(text)), text)
+        for text in ("A man eats a piece of a cake.", "A baby chews on a man's finger.", "A dog eats a man's lunch.", "A man eats with his hands.", "A wolf eats pieces of a deer."):
+            self.assertEqual(harder.on_trust(tag(text)), (), text)
+
     def test_what_no_pg_film_shows(self):
         for text in ("Soldiers execute a prisoner. A man is executed.", "A man whips a man.", "A man is suffocated with a pillow.", "A man holds a woman under water.", "A man attacks a woman with an axe.", "A man uses a chainsaw on a man."):
             self.assertTrue(harder.past_pg(text), text)

@@ -152,7 +152,7 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
     words for the same kinds (a whip, a needle, a child held by the throat), less what films rated PG-13 are full of: a bloody nose, a wound
     that bleeds, somebody on fire go to the judge. A body opened, torn or cut up, blood that sprays, pools or covers somebody, torture stay out, and so
     does SOMEBODY YOUNG AS THE VICTIM under any heading (`harder.young_victim`: killed, dead, beaten by a grown-up, held under water, tied up; what
-    young people do, or fall into, is for the weights), a thing stuck in a head or an eye, people who melt. `harder.past_pg` is out at PG.
+    young people do, or fall into, is for the weights), a blade into the head, the face, an eye or the neck of a person, somebody of whom pieces are eaten, people who melt. `harder.past_pg` is out at PG.
   - **GUNSHOTS ON TRUST** (`shotlevel.py`, 2026-12-30): the film's own shot, a soft one or another sound, one answer for PG-13 and
     one for PG, each by itself. Rules, no learning: what counts as ultra violent is a short list. `of(moment)` answers for a
     scene; nothing asks it yet (shotsound does, when Trust reaches the sound). G never asks.

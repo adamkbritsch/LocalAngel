@@ -137,7 +137,7 @@ _OPEN = re.compile(r"\b(?:open|gaping|gruesome|infected) (?:\w+ )?(?:wounds?|lac
 _IN_PARTS = re.compile(r"\b(?:body parts|headless|brains?|mangled|flesh (?:flies|flying|wounds?)|blood (?:\w+ )?spray\w*|(?:lies?|lying|lays?) in (?:\w+ )?blood|(?:heads?|arms?|legs?|hands?) of (?:\w+ ){1,4}off"
                        r"|(?:part|piece)s? of (?:his |her |a |the )?(?:\w+ )?skull)\b(?! (?:scan|surgeon|tumor|damage|waves|activity|cancer))")
 # What the floor has no word for: a stump, somebody eaten, an arm through a body.
-_ALSO = re.compile(r"\b(?:(?:bloody|leg|arm|wrist|neck) stumps?|(?:portion|side|half) of (?:his |her |its |a |the )?(?:[\w']+ ){0,2}skull|half of (?:his|her|its) (?:face|head)|(?<!not )eats? (?:a |another |the )(?:man|woman|person)(?:'s (?:face|head|body|flesh|hand|arm|leg))?(?! \w)"
+_ALSO = re.compile(r"\b(?:(?:bloody|leg|arm|wrist|neck) stumps?|(?:portion|side|half) of (?:his |her |its |a |the )?(?:[\w']+ ){0,2}skull|half of (?:his|her|its) (?:face|head)|(?<!not )eats? (?:a |another |the )(?:man|woman|person)(?:'s (?:face|head|body|flesh|hand|arm|leg))?(?!'s| \w)"
                    r"|(?:arm|hand|fist|tentacle|claws?|horns?) through (?:a |the )?(?:his|her|(?:man|woman|person)'s) (?:chest|torso|stomach|body|back|head))\b")
 # Somebody who is tied up and burns: that is torture, not an accident.
 _TIED = re.compile(r"\b(?:tied|bound|chained|restrained|handcuffed|strapped|held down|at the stake|on a stake)\b")
@@ -241,6 +241,46 @@ _PAST_PG = re.compile(
     % (_HIM, _MAN, _IS, _HIM, _MAN, _IS, _HOLDS, _WHO + _MAN, _UNDER, _POOL, _UNDER, _MAN, _IS, _UNDER, _HIM, _SAW, _SAW, _HIM, _MAN, _IS, _SAW))
 
 
+# A BLADE INTO THE HEAD, the face, an eye, the throat or the neck of a person, and somebody of whom pieces are eaten: out at PG-13 under any heading.
+# A syringe or a needle is for the weights, and so is what is done to a creature.
+_THERE = r"(?:heads?|faces?|necks?|throats?|eyes?|eye sockets?|eyeballs?|skulls?|foreheads?|cheeks?)\b"
+_ON = r"(?:(?!(?:and|then|while|as|who|before|but|when|after)\b(?! (?:his |her |the )?%s))[\w'-]+,? ){0,8}?" % _THERE
+_POINTED = (r"(?:kni(?:fe|ves)|blades?|swords?|axe?s?|machetes?|arrows?|spears?|shards?|scissors|nails?|spikes?|pencils?|pens?|forks?|screwdrivers?|hooks?|poles?|rods?|stakes?|hatchets?|daggers?|sticks?|logs?|branch(?:es)?|pitchforks?"
+            r"|cleavers?|razors?|sickles?|scythes?|harpoons?|horns?|tusks?|claws?|crowbars?|chisels?|corkscrews?|icicles?|antlers?|pieces? of (?:broken )?(?:glass|metal|wood)|broken (?:glass|bottles?))")
+_EDGE = r"(?:kni(?:fe|ves)|blades?|swords?|axe?s?|machetes?|hatchets?|cleavers?|razors?|sickles?|scythes?|daggers?|spears?|shards?|broken glass|pieces? of (?:broken )?glass|scissors|pitchforks?|pens?|pencils?|forks?|screwdrivers?|arrows?|spikes?|ice picks?)\b(?! (?:handle|hilt))"
+_BLADE_THERE = (
+    re.compile(r"(?<!to )\b(?:stab(?:s|bed|bing)?(?! (?:wound|mark)s?)|pierc(?:es?|ed|ing)|impal(?:es?|ed|ing)|slash(?:es|ed|ing)?|gor(?:es|ed|ing)|spear(?:s|ed|ing)|skewer(?:s|ed|ing)|punctur(?:es|ed|ing)|slic(?:es?|ed|ing)|slits?|slitting) %s%s" % (_ON, _THERE)),
+    re.compile(r"(?<!to )\b(?:driv(?:es|ing|en)|drove|plung(?:es|ed|ing)|thrusts?|thrusting|sticks|sticking|stuck|rams|ramming|rammed|jams|jamming|jammed|jabs|jabbing|jabbed|shov(?:es|ed|ing)|push(?:es|ed|ing)|throws|throwing|thrown|shoots|shooting|shot|kicks|hammers|sinks|slams|lodg\w+) (?:[\w'-]+ ){0,5}?%s (?:[\w'-]+ ){0,2}?(?:in|into|through) (?!the air)%s%s" % (_POINTED, _ON, _THERE)),
+    re.compile(r"(?<!to )\b(?:cut|hit|strik|struck|chop|hack|slic|jab|shot|shoots)(?:s|es|ting|ing|ped|ed|bed|bing)? %s%s(?: (?:[\w'-]+ ){0,4}?)?(?:with|by|using) (?:an? |the |his |her |another |two |several )?(?:[\w'-]+ ){0,2}?%s" % (_ON, _THERE, _EDGE)),
+    re.compile(r"\b%s (?:[\w'-]+ ){0,2}?(?:hits?|strikes?|goes|flies|lands?|enters?|slices?|cuts?|comes?) %s(?:in|into|through|across|out of) %s%s" % (_EDGE, _ON, _ON, _THERE)),
+    re.compile(r"\b%s (?:is|are|being|gets?|get) (?:\w+ )?(?:stabbed|pierced|impaled|slashed|punctured|slit|sliced|speared|skewered)\b" % _THERE),
+    re.compile(r"\b(?:pull|remov|yank|tak|draw)\w* (?:[\w'-]+ ){0,3}?%s (?:from|out of) %s%s" % (_POINTED, _ON, _THERE)),
+    re.compile(r"\bus(?:es|ed|ing) (?:an? |the |his |her )?(?:\w+ )?%s to (?:cut|slash|slice|stab|pierce) %s%s" % (_EDGE, _ON, _THERE)),
+    re.compile(r"\b(?:slam|push|shov|smash|fall|land|drop)\w* %s%s (?:on|onto|into) (?:an? |the |his |her )?(?:\w+ )?%s" % (_ON, _THERE, _EDGE)))
+_NO_BLADE = re.compile(r"\b(?:needles?|syringes?|inject\w*|tattoo\w*|piercings?|stick figures?|skeletons?|figurines?|cartoon|shav\w*|hair|beard|mask|nearly|almost|narrowly|miss(?:es|ed)|threat\w*|lasers?|water|tasers?|stun|tranquili\w*|darts?|wooden|sheathed|blunt|fingers?|voice|sound|scream\w*)\b")
+_PEOPLE = r"(?:%s|humans?|somebody|someone|victims?|prisoners?|himself|herself|themselves|him|her|them)" % _MAN
+_WHOSE = re.compile(r"\b(?:(%s)|(?:%s|its?|itself|snakes?|dragons?|aliens?|dogs?|bulls?|wolf|wolves|beasts?|birds?|pigs?|horses?|bears?))\b" % (_PEOPLE, _BEAST.pattern.replace(r"\b", "")))
+_EATS = r"(?:eat(?:s|ing|en)?|chew(?:s|ed|ing)?|gnaw(?:s|ed|ing)?|munch(?:es|ed|ing)?|devour(?:s|ed|ing)?|feast(?:s|ed|ing)?|feeds?|feeding|swallow(?:s|ed|ing)?)"
+_BITS = r"(?:abdomens?|stomachs?|jaw ?bones?|bones?|pieces?|parts?|chunks?|bits?|limbs?|legs?|arms?|hands?|feet|foot|fingers?|flesh|remains|bod(?:y|ies)|corpses?|heads?|faces?|hearts?|livers?|organs?|brains?|intestines|meat|skin)"
+_EATEN = re.compile(r"\b%s (?:on |up |at |from )?(?:(?:the |some |a |an |several |two )?(?:\w+ )?%s (?:of|from|off) )+%s%s\b|\b%s (?:on |up |from )?(?:an? |the |several |some )?(?:human|dead|(?:dead |severed |another )?(?:human|%s)'s?) (?:\w+ )?(?:flesh|remains|bod(?:y|ies)|corpse|meat)\b"
+                    r"|\b(?:eat(?:s|ing)?|gnaw(?:s|ing)?|devour(?:s|ing)?)(?: on| up| from)? (?:an? |the |another |his |her )?(?:\w+ )?%s's? (?:\w+ )?%s\b|\b%s (?:on )?(?:an? |the |his |her )?(?:severed|dismembered|human) (?:\w+ )?%s\b|\bchew(?:s|ed|ing)? on (?:an? |the |another )?(?:dead )?%s's? (?:\w+ )?(?:arms?|legs?|limbs?|flesh|jaw ?bones?|bones?|face|neck|bod(?:y|ies)|corpse)\b|\bzombies?\b[^.;]*\beat(?:s|ing)? %s%s\b|\b%s%s eat(?:s|ing)? (?:another|other|two other) %s(?!'s)"
+                    r"|\b(?:partially|partly|half)[ -]eaten (?:\w+ )?(?:%s|bod(?:y|ies)|corpses?)\b"
+                    % (_EATS, _BITS, _WHO, _MAN, _EATS, _MAN, _MAN, _BITS, _EATS, _BITS, _MAN, _WHO, _MAN, _MAN, _IS, _MAN, _MAN))
+
+
+def _blade_there(s):
+    """PURE. Is a blade, a spear or the like driven into the head, the face, an eye or the neck of a person in this sentence?"""
+    if _NO_BLADE.search(s):
+        return False
+    for rx in _BLADE_THERE:
+        for m in rx.finditer(s):
+            # Whose it is: the first one named from there on, else the last one named before.
+            after, before = list(_WHOSE.finditer(s, m.start(), min(len(s), m.end() + 25))), list(_WHOSE.finditer(s, 0, m.start()))
+            whose = after[0] if after and after[0].start() < m.end() + (" of " in s[m.end():m.end() + 4]) * 25 else before[-1] if before else None
+            if whose is None or whose.group(1):
+                return True
+    return False
+
 def _seen(text):
     return [levels.parts(s)[0] for s in levels.sentences(text)]
 
@@ -255,6 +295,11 @@ def _in_the_head(s):
     return bool(m) and not _ONLY_NEAR.search(s[:m.end()]) or bool(_TOOLED.search(s)) and not _DENTIST.search(s) or bool(_MELTS.search(s))
 
 
+def _his(s, said):
+    """PURE. Is "his" in this sentence a person's, named in another one? Not where a creature is about."""
+    return bool(re.search(r"\b(?:his|her|him|their)\b", s)) and any(_HUMAN.search(x) for x in said) and not any(_BEAST.search(x) for x in said)
+
+
 def on_trust(tag):
     """PURE. The hard rules a moment stands under where Trust decides, in FLOOR's order: levels.floor and `floor` in what they are for, and the
     judge's for the rest. levels.floor itself is what Off and On go by, to the letter."""
@@ -262,7 +307,7 @@ def on_trust(tag):
     said = [levels.parts(s)[0] for s in levels.sentences(tag.get("description") if isinstance(tag, dict) else "")]
     if young_victim(said):
         found.add(CHILD)
-    if any((_ALSO.search(s) or _in_the_head(s) and _HUMAN.search(s) and not _NOT_SO.search(s)) and not levels._ART.search(s) for s in said):
+    if any((_ALSO.search(s) or _EATEN.search(s) and not _NOT_SO.search(s) or (_in_the_head(s) or _blade_there(s)) and (_HUMAN.search(s) or _his(s, said)) and not _NOT_SO.search(s)) and not levels._ART.search(s) for s in said):
         found.add(GORE)
     elif GORE in found:
         medical = str(tag.get("root") or "").startswith("Medical")
