@@ -535,6 +535,17 @@ LX = lexicon.Lexicon()
 
 
 class SpelledTests(unittest.TestCase):
+    def test_a_marked_word_in_y_is_found_when_several_are_named(self):
+        """The Trial of the Chicago 7, 2026-12-30: "fairy" marked, "fairies" said, and the tag kept its slot."""
+        find = lambda word, line: slotfit.marked_phrases(line.split(), ("slur",), (word,))
+        self.assertEqual(find("fairy", "these little fairies to be"), [(2, 2)])
+        self.assertEqual(find("fairy", "a little fairy to be"), [(2, 2)])
+        self.assertEqual(find("gypsy", "the gypsies are here"), [(1, 1)])
+        self.assertEqual(find("boy", "the boies are here"), [])             # a vowel before it: "boys"
+        self.assertEqual(find("boy", "the boys are here"), [(1, 1)])
+        self.assertEqual(find("fairy", "that is fair of you"), [])
+        self.assertFalse(slotfit._fits("fairy", "fairies", ""))             # the word itself and no form of it
+
     """What a word is worth that no list has and a description spells (slotfit.SPELLED): on the scale of
     lexicon.DEFAULT_ENTRIES, so a level can keep "screw" and mute "penis"."""
 

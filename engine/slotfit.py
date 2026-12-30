@@ -224,6 +224,7 @@ _WHO_SPEAKS = frozenset(("a", "an", "two", "three", "four", "several", "some", "
                          "women", "man", "woman", "boys", "girls", "someone", "somebody"))
 _WRITTEN_WORDS_MAX = 4
 _ENDINGS = "(?:s|es|'s|ed|d|er|ers|ing|in)?"
+_ENDS_IN_Y = re.compile("[^aeiou]y$")
 
 
 def meaning(description):
@@ -246,8 +247,12 @@ def meaning(description):
 
 
 def _fits(written, said, ending=_ENDINGS):
-    """PURE. Can `said` (lexicon.normalize's form) be the word written like that?"""
-    return re.match(re.escape(written).replace(re.escape("*"), "[a-z']") + ending + "$", said) is not None
+    """PURE. Can `said` (lexicon.normalize's form) be the word written like that? With endings a word
+    in -y is also its -ies: "fairy" marked over "fairies" stayed unfound, and an unfound tag keeps its
+    whole slot (The Trial of the Chicago 7, 2026-12-30: seven and a half seconds of a quiet talk)."""
+    def one(word, end):
+        return re.match(re.escape(word).replace(re.escape("*"), "[a-z']") + end + "$", said) is not None
+    return one(written, ending) or bool(ending and _ENDS_IN_Y.search(written)) and one(written[:-1], "ie[sd]")
 
 
 _listed = []
