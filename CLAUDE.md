@@ -1260,7 +1260,9 @@ keeps its sound carries none, because the line is heard. They are burned into th
   label "sexual", its edges measured like a listed word's. Such a card is never one with a listed word's (`moments`: the
   listed word would decide it), no entry of the filter list lands on it (`vidalign.join_language`), and it hides nothing in
   the caption (`spoken.hush`: the line is reworded whole). A listed word that is out wherever the phrase is needs no second
-  card. The last listening (`lastlisten`) does not know these words yet. On the transcripts of three films made at G: 4.3 s
+  card. What the voice says in such a place is what the caption has there
+  (`muteword._as_read`: "your navel" is "you" in one line and "stomach" in another), and the whole line where that cannot be
+  told from the words round it or is too long; a listed word inside the phrase does not decide it (`_another_way`). The last listening (`lastlisten`) does not know these words yet. On the transcripts of three films made at G: 4.3 s
   of new silence in all, two places a film at most; the rest was silent already.
 - **But each line is worded for the edition's level** (`engine/lineword.py`, the last thing
   `pass2.spoken_for` does, 2026-12-28), so what is printed and what a voice may speak are the

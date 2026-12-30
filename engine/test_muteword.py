@@ -186,6 +186,41 @@ class ReadAnotherWay(unittest.TestCase):
             both = cover([other, mute(11.1, .5, "mongoloid.", unsaid=True)], cues, "G")[0]
             self.assertEqual([(r["word"], r["wide"], r["lines"]) for r in both], [(r["word"], r["wide"], r["lines"]) for r in alone])
 
+    def test_the_voice_has_what_the_caption_has_in_that_place(self):
+        """By itself the phrase was "chest", and the caption beside it said "you"."""
+        for line, at, phrase, says in (("Would they pierce your nipples, then?", 10.9, "your nipples,", "you"),
+                                       ("It was cold and my nipples hurt.", 11.0, "my nipples", "I"),
+                                       ("Please cover your nipples.", 11.3, "nipples.", "shoulders")):
+            for tier in ("G", "PG"):
+                (r,), _info = cover([mute(at, .6, phrase, unsaid=True)], [cue(10, 2, line)], tier)
+                self.assertEqual((r["word"], r["lines"]), (says, []), (line, tier))
+
+    def test_a_mute_inside_the_phrase_does_not_say_what_is_looked_for(self):
+        """The voice said "chest" for the one word, over the whole phrase: "pierce chest"."""
+        line = [cue(10, 2, "Would they pierce your nipples, then?")]
+        for ms in ([mute(10.9, .6, "your nipples,", unsaid=True), mute(11.1, .4, "nipples")],
+                   [mute(11.0, .5, "nipples,"), mute(10.9, .6, "your nipples", unsaid=True)]):
+            (r,), _info = cover(ms, line, "G")
+            self.assertEqual((r["word"], r["lines"]), ("you", []))
+
+    def test_where_the_words_round_it_changed_too_the_line_is_said(self):
+        """"gave him oral sex" is "kissed him": no word of it stands for the last two, one of which the list mutes itself."""
+        (r,), _info = cover([mute(10.6, .7, "oral sex", unsaid=True)], [cue(10, 2, "She gave him oral sex in the car.")], "G")
+        self.assertEqual((r["word"], [x["text"] for x in r["lines"]]), (None, ["She kissed him in the car."]))
+
+    def test_heard_and_not_read_it_is_looked_for_in_what_was_heard(self):
+        words = [{"text": w, "start_cs": 1000 + 30 * i, "end_cs": 1025 + 30 * i, "prob": .9} for i, w in
+                 enumerate("They would pierce your nipples there".split())]
+        (r,), _info = muteword.cover([mute(10.9, .55, "your nipples", unsaid=True)], [cue(10, 2, "Nobody here said it.")], words, RATE, LX, "G")
+        self.assertEqual((r["word"], r["lines"]), ("you", []))
+        (r,), _info = cover([mute(10.6, .5, "naked", unsaid=True)], [cue(10, 2, "Nobody here said it.")], "G")
+        self.assertEqual((r["word"], r["lines"]), ("undressed", []))
+
+    def test_of_two_lines_it_is_the_one_it_is_said_in(self):
+        cues = [cue(10, 2, "Please cover your nipples."), cue(12.1, 2, "Would they pierce your nipples, then?")]
+        (r,), _info = cover([mute(12.9, .6, "your nipples,", unsaid=True)], cues, "G")
+        self.assertEqual(r["word"], "you")
+
     def test_a_phrase_without_a_word_of_its_own_has_its_line(self):
         (r,), _info = cover([mute(10.6, .9, "in my clit.", unsaid=True)], [cue(10, 2, "One in my clit.")], "G")
         self.assertIsNone(r["word"])

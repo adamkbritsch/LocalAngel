@@ -38,6 +38,7 @@ stretches of Pulp Fiction) only what cleartalk.py leaves of its lines is said ag
 "cleared": True. A line that is left out is simply not among its `lines`.
 
 THE WORD THAT WAS MUTED IS NEVER IN THE ANSWER. PURE."""
+import difflib
 import re
 
 import captions
@@ -184,6 +185,50 @@ def _alone(text, tier, moved):
     return None if OPEN in new else sillyword.bare(new).strip(_TRIM) or None
 
 
+def _as_read(text, rows, lo, hi):
+    """PURE. What the caption nearest [lo, hi) cs that has the phrase `text` says in its place ("your navel" is "you" in one
+    line and "stomach" in another). "" where that is nothing, too much for the time of the phrase, or not to be told from the
+    words round it: then the line is said whole. None: no caption here has the phrase."""
+    flat = lambda t: [re.sub(r"[^a-z0-9']", "", w.lower().replace("\u2019", "'")).strip("'") for w in str(t or "").split()]   # noqa: E731
+    want, best = [w for w in flat(text) if w], None
+    for r in rows:
+        if r["whole"] is None or not want or not (r["a"] < hi + SLACK_CS and r["b"] > lo - SLACK_CS):
+            continue
+        film = lineword._mark(r["text"], r["muted"]).replace(OPEN, "").replace(CLOSE, "")
+        old, new = flat(film), str(r["whole"]["text"]).split()
+        for i in range(len(old) - len(want) + 1):
+            if old[i:i + len(want)] == want:
+                at = r["a"] + (r["b"] - r["a"]) * (i + len(want) / 2.0) / len(old)
+                if best is None or abs(at - (lo + hi) / 2.0) < best[0]:
+                    best = (abs(at - (lo + hi) / 2.0), i, i + len(want), old, new)
+    if best is None:
+        return None
+    _off, first, last, old, new = best
+    said = []
+    for what, a, b, c, d in difflib.SequenceMatcher(None, old, flat(" ".join(new)), False).get_opcodes():
+        if b <= first or a >= last:
+            continue
+        if what != "equal" and (a < first or b > last):
+            return ""
+        said += new[c:d] if what != "equal" else new[c + max(0, first - a):d - max(0, b - last)]
+    fits = 0 < len(said) <= last - first + 1
+    said = " ".join(said).strip(_TRIM)
+    return said if fits and lineword.MASK not in said else ""
+
+
+def _another_way(ms):
+    """PURE. The phrase that the subtitle says another way (lineword.unsaid) and that is all of this stretch, or None: beside a
+    mute of another word, or of the same ones, that one says what is looked for. "nipples" inside "your nipples" does not:
+    its word was said and the "your" was gone."""
+    split = lambda m: [w for w in re.sub(r"[^a-z0-9' ]", " ", _words_of(m).lower().replace("\u2019", "'")).split()]   # noqa: E731
+    text = " ".join(_words_of(m) for m in ms if m.get("unsaid"))
+    more, rest = [w for m in ms if m.get("unsaid") for w in split(m)], [m for m in ms if not m.get("unsaid")]
+    if rest and (any(_va(m, "slot") or _va(m, "sound_only") or not split(m) for m in rest)
+                 or not set(w for m in rest for w in split(m)) < set(more)):
+        return None
+    return text or None
+
+
 def _pairs(quiet):
     """PURE. [(lo, hi)] of spoken.where_silent's rows, or of such pairs. Anything else is an error:
     read as "no mutes here", it would leave a whole film without a voice and say nothing."""
@@ -294,9 +339,9 @@ def cover(moments, cues, words, rate, lx, tier, quiet=(), silly=None, wording=No
             names += [set().union(*_bases(text, lx))] if " / " in text else _bases(text, lx)
         wide = not names or any(_va(m, "slot") or _va(m, "sound_only")
                                 or not re.search(r"\w", _words_of(m)) for m in ms)
-        got, source, why = [], None, ""
+        got, source, why, own = [], None, "", _another_way(ms)
         for rows, name in ((subs, "subtitles"), (heard, "transcript")):
-            got = _find(names, rows, a, b) if names else []
+            got = _find(names, rows, a, b) if names and not own else []
             if got:
                 source = name
                 break
@@ -306,7 +351,10 @@ def cover(moments, cues, words, rate, lx, tier, quiet=(), silly=None, wording=No
                         > WIDE_FIRST_S + WIDE_NEXT_S * (max(1, len(got)) - 1))
         word = _between(got, set().union(*names)) if got else None
         if names and not got and not any(" / " in _words_of(m) for m in ms):
-            word = _alone(" ".join(_words_of(m) for m in ms), tier, moved)
+            text = own or " ".join(_words_of(m) for m in ms)
+            # What the subtitle says another way: the voice says what is read there.
+            word = next((w for w in (_as_read(text, rows, a, b) for rows in (subs, heard)) if w is not None), None) if own else None
+            word = _alone(text, tier, moved) if word is None else word or None
         lines = subs or heard
         holds = [r for i, (r, _p) in enumerate(got)
                  if any(r is x for x in lines) and all(r is not x for x, _q in got[:i])]
