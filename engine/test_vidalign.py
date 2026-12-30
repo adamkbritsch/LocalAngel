@@ -687,6 +687,15 @@ class LanguageJoinTests(unittest.TestCase):
         self.assertIn("vidangel", confirmed[0]["sources"])
         self.assertTrue(confirmed[0]["vidangel"]["confirmed"])
 
+    def test_a_card_of_the_subtitles_table_answers_no_entry(self):
+        """It lies right behind a listed word, and the entry means that one."""
+        j, _s = _join(self.tags, self.ev)
+        cards = self._cards()
+        extra = [dict(c, text="naked", unsaid=True, start_frame=c["start_frame"] + 1, end_frame=c["end_frame"] + 5) for c in cards]
+        vidalign.join_language(j, cards + extra, RATE, LX, "PG")
+        self.assertEqual([c for c in extra if c.get("vidangel")], [])
+        self.assertGreaterEqual(len([c for c in cards if c.get("vidangel")]), 0.95 * len(cards))
+
     def test_a_word_the_tier_keeps_makes_no_card(self):
         """ "hell" is severity 1 and PG mutes profanity from 2: VidAngel tagging it changes
         nothing. The first join opened a mute card for every one of them."""

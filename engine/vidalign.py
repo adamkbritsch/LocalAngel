@@ -1004,7 +1004,7 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
     stats["tags"] = len(rows)
     lang = []
     for m in moments or []:
-        if isinstance(m, dict) and m.get("category") == "language":
+        if isinstance(m, dict) and m.get("category") == "language" and not m.get("unsaid"):     # a word no entry means
             try:
                 lang.append((int(m["start_frame"]), int(m["end_frame"]), m))
             except (KeyError, TypeError, ValueError):

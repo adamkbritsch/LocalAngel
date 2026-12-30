@@ -288,6 +288,8 @@ def cover(moments, cues, words, rate, lx, tier, quiet=(), silly=None, wording=No
         # VidAngel's name for one word it does not say which ("christ / jesus") is one word.
         names = []
         for m in ms:
+            if m.get("unsaid") and not all(x.get("unsaid") for x in ms):
+                continue                # the mute beside it says what is looked for
             text = _words_of(m)
             names += [set().union(*_bases(text, lx))] if " / " in text else _bases(text, lx)
         wide = not names or any(_va(m, "slot") or _va(m, "sound_only")
@@ -309,6 +311,8 @@ def cover(moments, cues, words, rate, lx, tier, quiet=(), silly=None, wording=No
         holds = [r for i, (r, _p) in enumerate(got)
                  if any(r is x for x in lines) and all(r is not x for x, _q in got[:i])]
         under = [r for r in lines if r["a"] < b and r["b"] > a]
+        if word is None and not wide and any(m.get("unsaid") for m in ms):
+            holds = under               # "in my ..." has no word of its own (lineword.unsaid): the line, as it is read
         if wide and word and not under and not any(_va(m, "slot") for m in ms):
             wide = False                # nothing is said here but the word
         if wide:

@@ -374,6 +374,35 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class ReadAnotherWayTests(unittest.TestCase):
+    """A word of the subtitles' table (subtitles.flagged_with_sources, "unsaid") has a card of its own."""
+
+    def _row(self, text, s, e, cat, sev, **more):
+        return (None, dict({"text": text, "start_cs": float(s), "end_cs": float(e), "prob": 0.9}, **more), cat, sev)
+
+    def test_it_is_never_one_card_with_a_word_beside_it(self):
+        """The other word may be kept, and what is on the list decides a card."""
+        rows = [self._row("damn", 1000, 1040, "profanity", 1), self._row("naked", 1020, 1070, "sexual", 2, unsaid=True),
+                self._row("hell", 1035, 1080, "profanity", 1)]
+        got = moments.language_moments(rows, "24/1", [(0, 100000)])
+        self.assertEqual([(m["text"], m["severity"], bool(m.get("unsaid"))) for m in got], [("damn hell", 1, False), ("naked", 2, True)])
+        self.assertEqual([m["start_frame"] for m in got], sorted(m["start_frame"] for m in got))
+
+    def test_the_map_keeps_what_it_is(self):
+        """An entry joined later (remark.py) and the subtitles both ask."""
+        import segmap
+        (m,) = moments.language_moments([self._row("naked", 1020, 1070, "sexual", 2, unsaid=True)], "24/1", [(0, 100000)])
+        self.assertIs(segmap.shape_moment("m1", m).get("unsaid"), True)
+
+    def test_the_level_decides_it_by_how_strong_it_is(self):
+        import lexicon
+        import plan
+        for tier, want in (("G", "mute"), ("PG", "mute"), ("PG-13", "doesnt_count")):
+            got = moments.language_moments([self._row("naked", 1020, 1070, "sexual", 2, unsaid=True)], "24/1", [(0, 100000)])
+            plan.decide(got, [], {"groups": {}, "tags": {}}, lexicon.load(None)[0], tier)
+            self.assertEqual(got[0]["decision"], want, tier)
+
+
 class OverlappingLanguageTests(unittest.TestCase):
     """Two cards for one spoken phrase, each separately approvable, with the film disagreeing with
     whichever way the reviewer split them. Measured on the test film: `jesus` ran to frame 74 while

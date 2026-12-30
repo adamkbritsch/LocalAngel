@@ -148,7 +148,7 @@ DEFAULT_ENTRIES = [
     ("blowjob",     "sexual",    3, ["blowjobs", "handjob", "handjobs"]),
     ("twat",        "sexual",    3, ["twats"]),
     ("wanker",      "crude",     3, ["wankers", "wanking", "wank", "wanks", "wanked"]),
-    ("arse",        "crude",     2, ["arses", "arsed", "arsehole", "arseholes"]),
+    ("arse",        "crude",     2, ["arses", "arsed", "arsing", "arsehole", "arseholes"]),
     # Asked of the list and missing, 2026-12-29: words neither of the first two films says. Words with an innocent use ("cum laude",
     # "homo sapiens", "the boob tube") are muted only where a tag means them: slotfit.ONLY_WHERE_*.
     ("boner",       "sexual",    3, ["boners", "hard-on", "hard-ons"]),

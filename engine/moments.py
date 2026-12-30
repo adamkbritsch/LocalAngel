@@ -372,7 +372,12 @@ def language_moments(flagged, rate, shots, stride=1):
             "text": word.get("text"),
             "frames": [],
         })
-    return merge_overlapping_language(out)
+        if word.get("unsaid"):
+            out[-1]["unsaid"] = True
+    # A word on no list (subtitles.flagged_with_sources) is never one card with a listed one beside it: the listed word decides
+    # such a card (plan), and it may be one that this edition keeps.
+    return sorted(merge_overlapping_language([m for m in out if not m.get("unsaid")])
+                  + merge_overlapping_language([m for m in out if m.get("unsaid")]), key=lambda m: (m["start_frame"], m["end_frame"]))
 
 
 def merge_overlapping_language(ms):

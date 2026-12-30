@@ -153,6 +153,14 @@ class HushTests(unittest.TestCase):
             self.assertTrue(hidden(read), read)
         self.assertFalse(spoken.hush([mute(10.5, 11, "ass")], RATE, None)(1000, 1300)[0]("as"))
 
+    def test_what_the_subtitle_says_another_way_itself_is_not_hidden(self):
+        """A card of the subtitles' own table (lineword.unsaid): the line is reworded whole, and dashes for "in" and "my"
+        would only spoil it. Nor is it a stretch nobody knows the word of."""
+        over = spoken.hush([mute(10.5, 11, "in my clit.", unsaid=True)], RATE, LX)
+        hidden, unplaced = over(1000, 1300)
+        self.assertEqual([hidden(w) for w in ("in", "my", "clit")], [False, False, False])
+        self.assertEqual(unplaced, 0.0)
+
     def test_a_mute_elsewhere_in_the_film_hides_nothing_here(self):
         over = spoken.hush([mute(60, 61, "frak")], RATE, LX)
         self.assertFalse(over(1000, 1300)[0]("frak"))

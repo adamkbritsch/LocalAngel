@@ -265,6 +265,7 @@ OTHERS = {
     "lord": lambda b, a: ("grief",) if re.search(r"\bgood $", b, re.I) else ("goodness",),
     "lords": ("goodness",), "lordy": ("goodness",),
 }
+OTHERS["arsin"] = OTHERS["arsing"]
 
 
 def _nothing(before, after):

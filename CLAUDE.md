@@ -1255,7 +1255,13 @@ keeps its sound carries none, because the line is heard. They are burned into th
 - **What a subtitle of a level does not say is not said there either** (2026-12-30: "naked" was "undressed" to read and still
   heard). `lineword.unsaid(words)` is the one table for both: the places of a line its rules word for the level although nothing
   is muted there, each with the word list's severity. No second list of such words. In a muted word's own place `slots` says
-  what `fit` prints (`_laddered`).
+  what `fit` prints (`_laddered`). The sound asks it in `subtitles.places_unsaid` (the transcript, cut into lines at a
+  sentence's end or a pause) and in `cross_reference` (read and not heard): a card for each place, "unsaid" on it, the
+  label "sexual", its edges measured like a listed word's. Such a card is never one with a listed word's (`moments`: the
+  listed word would decide it), no entry of the filter list lands on it (`vidalign.join_language`), and it hides nothing in
+  the caption (`spoken.hush`: the line is reworded whole). A listed word that is out wherever the phrase is needs no second
+  card. The last listening (`lastlisten`) does not know these words yet. On the transcripts of three films made at G: 4.3 s
+  of new silence in all, two places a film at most; the rest was silent already.
 - **But each line is worded for the edition's level** (`engine/lineword.py`, the last thing
   `pass2.spoken_for` does, 2026-12-28), so what is printed and what a voice may speak are the
   same rows. Until then Pulp Fiction's sexual lines and the shouts of its assault were

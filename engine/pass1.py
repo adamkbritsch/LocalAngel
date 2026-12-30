@@ -30,6 +30,7 @@ import cast
 import concepts
 import frames as frames_mod
 import lexicon
+import lineword
 import linearhead
 import models
 import moments as moments_mod
@@ -465,13 +466,14 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         placed = wordplace.place(
             words, lx, wav, os.path.join(out_dir, "subs", "place"), abort=abort,
             on_progress=lambda d, t: progress.progress("subtitles", d, t,
-                                                       "lines searched for where a word is said"))
+                                                       "lines searched for where a word is said"),
+            also=set(i for a, b, _s in subtitles.places_unsaid(words, lx, lineword.unsaid) for i in range(a, b + 1)))
         if cancel.stopped(abort):
             return _cancelled()
         _say("words placed: %d of %d listed words%s"
              % (placed["placed"], placed["asked"], " (%s)" % placed["why"] if placed["why"] else ""))
         words = unmarked.put(words, nobodys, lx)        # after the placing: theirs are measured already
-        xref = subtitles.cross_reference(words, cues, lx, lexicon, lang_tier)
+        xref = subtitles.cross_reference(words, cues, lx, lexicon, lang_tier, lineword.unsaid)
         if xref["read_only"]:
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
                              hear, abort=abort, words=words,
@@ -487,7 +489,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                              "xref": language["xref"], "repair": language["repair"]})
     flagged = []
     if language["words"] is not None:
-        flagged = subtitles.flagged_with_sources(language["words"], language["xref"], lx, lang_tier)
+        flagged = subtitles.flagged_with_sources(language["words"], language["xref"], lx, lang_tier, lineword.unsaid)
         lang = moments_mod.language_moments(flagged, rate, [])
         new_moments += lang
         # A transcript exists, so the review is not done until someone has read all of it for
@@ -498,11 +500,11 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         # NO TRANSCRIPT, BUT SUBTITLES: every listed word they carry still reaches review — heard again
         # where the audio allows — and the subtitles stand in as the transcript, so the innuendo read is
         # possible and still required (review 2026-10-07: such a film used to pass the gate unread).
-        xref = subtitles.cross_reference([], cues, lx, lexicon, lang_tier)
+        xref = subtitles.cross_reference([], cues, lx, lexicon, lang_tier, lineword.unsaid)
         if xref["read_only"] and os.path.exists(wav):
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
                              hear, abort=abort)
-        flagged = subtitles.flagged_with_sources([], xref, lx, lang_tier)
+        flagged = subtitles.flagged_with_sources([], xref, lx, lang_tier, lineword.unsaid)
         new_moments += moments_mod.language_moments(flagged, rate, [])
         language["xref"] = xref
         stand_in = subtitles.cue_words(cues)

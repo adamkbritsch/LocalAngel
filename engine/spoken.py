@@ -132,6 +132,8 @@ def hush(moments, rate, lx=None):
             continue
         if isinstance(m.get("vidangel"), dict) and m["vidangel"].get("sound_only"):
             continue
+        if m.get("unsaid"):             # the subtitle says it another way itself (lineword.unsaid), the whole line at once
+            continue
         try:
             a, b = cs(m["start_frame"]), cs(m["end_frame"])
         except (KeyError, TypeError, ValueError):

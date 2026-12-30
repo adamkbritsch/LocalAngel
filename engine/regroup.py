@@ -146,13 +146,14 @@ def rederive_language(sm, work_dir, tier=None):
     use_tier = tier or sm.get("tier") or "PG"
     # The SUBTITLES, re-crossed against the live lexicon and tier (2026-10-07). There is no audio here,
     # so a word an earlier scan re-heard keeps that measured timing (subtitles.carry_refined).
+    import lineword
     import subtitles
     cached = subtitles.load(work_dir) or {}
     cues = cached.get("cues") or []
-    xref = subtitles.cross_reference(words, cues, lx, lexicon, use_tier) if cues else None
+    xref = subtitles.cross_reference(words, cues, lx, lexicon, use_tier, lineword.unsaid) if cues else None
     if xref:
         subtitles.carry_refined(xref["read_only"], (cached.get("xref") or {}).get("read_only"))
-    flagged = subtitles.flagged_with_sources(words, xref, lx, use_tier)
+    flagged = subtitles.flagged_with_sources(words, xref, lx, use_tier, lineword.unsaid)
     shots = [tuple(x) for x in (sm.get("shots") or [])] or [(0, int(media.get("total_frames") or 1))]
     out = [segmap.shape_moment(None, m)
            for m in sorted(moments_mod.language_moments(flagged, rate, shots),

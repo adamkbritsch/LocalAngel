@@ -250,6 +250,7 @@ class MissingWordTests(unittest.TestCase):
 
     def test_the_british_spelling_is_the_same_word_at_every_level(self):
         self.assertEqual(self.lx.match("arsehole")[:2], self.lx.match("asshole")[:2])
+        self.assertEqual(self.lx.match("arsing"), self.lx.match("arse"))
 
     def test_the_word_vidangel_marks_with_the_other_one(self):
         """Pulp Fiction 2:01:30: VidAngel's leaf 97 stands on "Negro"; 7.5 s went silent for it."""

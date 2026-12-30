@@ -359,6 +359,8 @@ def mute_span_cs(word, pad_before=PAD_BEFORE_CS, pad_after=PAD_AFTER_CS, cap=MAX
     front of a genuinely long word audible, at 2.5 seconds. The risk it removes is silencing whole
     conversations.
 
+    A `phrase` of so many words (subtitles.flagged_with_sources) may be that many times as long.
+
     A word nobody could place (`within`, subtitles.reach: read in a line and never heard) is muted
     wherever it can be, uncapped: those edges are the line's own, with their margin in them."""
     if word.get("within"):
@@ -369,6 +371,7 @@ def mute_span_cs(word, pad_before=PAD_BEFORE_CS, pad_after=PAD_AFTER_CS, cap=MAX
                 float(word["end_cs"]) + PLACED_AFTER_CS)
     start = float(word["start_cs"])
     end = float(word["end_cs"])
+    cap = cap and cap * int(word.get("phrase") or 1)
     if cap and end - start > cap:
         start = end - cap
     return (max(0.0, start - pad_before), end + pad_after)

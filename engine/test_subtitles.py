@@ -9,6 +9,7 @@ import unittest
 
 import asr
 import lexicon
+import lineword
 import moments
 import subtitles as st
 
@@ -422,6 +423,137 @@ class FlaggedRowsTests(unittest.TestCase):
         self.assertEqual(by_text["crap"][0], None)
         self.assertEqual(by_text["crap"][1]["sources"], ["subtitle"])
         self.assertFalse(by_text["crap"][1]["subtitle"]["agreed"])
+
+
+class ReadAnotherWayTests(unittest.TestCase):
+    """What no subtitle of a level says is changed in its sound as well (lineword.unsaid, the one table for both). Until
+    2026-12-30 "naked" was another word to read at G and still heard."""
+
+    @staticmethod
+    def unsaid(words):
+        """A table of three: "naked" is out at PG and G, "in the buff" at G alone, "hell yard" at every level."""
+        said = [str(w).strip(" .,?!").lower() for w in words]
+        return [(i, i, 2) for i, w in enumerate(said) if w == "naked"] \
+            + [(i, i + 2, 1) for i in range(len(said) - 2) if said[i:i + 3] == ["in", "the", "buff"]] \
+            + [(i, i + 1, 3) for i in range(len(said) - 1) if said[i:i + 2] == ["hell", "yard"]]
+
+    @staticmethod
+    def line(text, at=1000.0):
+        return [W(w, at + 30 * i, at + 30 * i + 25) for i, w in enumerate(text.split())]
+
+    def rows(self, words, cues=(), tier="G"):
+        x = st.cross_reference(words, list(cues), LX, lexicon, tier, self.unsaid)
+        return [r for r in st.flagged_with_sources(words, x, LX, tier, self.unsaid) if r[1].get("unsaid")]
+
+    def test_a_heard_one_gets_a_row_of_its_own(self):
+        (r,) = self.rows(self.line("The girl was naked there."))
+        self.assertEqual((r[0], r[1]["text"], r[2], r[3]), (3, "naked", "sexual", 2))
+        self.assertEqual((r[1]["start_cs"], r[1]["end_cs"], r[1]["sources"]), (1090.0, 1115.0, ["asr"]))
+        (r,) = self.rows(self.line("The girl was naked there."), [cue(990, 1200, "The girl was naked there.")])
+        self.assertEqual(r[1]["sources"], ["asr", "subtitle"], "heard and read is one word")
+
+    def test_by_the_level_like_any_word(self):
+        for tier, n in (("G", 1), ("PG", 1), ("PG-13", 0), (lexicon.EVERY, 1)):
+            self.assertEqual(len(self.rows(self.line("He was naked."), tier=tier)), n, tier)
+        for tier, n in (("G", 1), ("PG", 0)):
+            self.assertEqual(len(self.rows(self.line("She was in the buff."), tier=tier)), n, tier)
+
+    def test_a_phrase_is_one_stretch(self):
+        (r,) = self.rows(self.line("She was in the buff."))
+        self.assertEqual((r[1]["text"], r[1]["start_cs"], r[1]["end_cs"]), ("in the buff.", 1060.0, 1145.0))
+
+    def test_a_phrase_said_slowly_is_muted_whole(self):
+        """One word is muted for 2.5 s at most, the end of it, and a phrase of four was cut like one."""
+        words = [W(t, 1000 + 90 * i, 1080 + 90 * i) for i, t in enumerate("She was in the buff there".split())]
+        slow = [dict(w, start_cs=1000 + 2 * (w["start_cs"] - 1000), end_cs=1000 + 2 * (w["end_cs"] - 1000)) for w in words]
+        (r,) = self.rows(slow)
+        lo, hi = asr.mute_span_cs(r[1])
+        self.assertLessEqual(lo, slow[2]["start_cs"])
+        self.assertGreaterEqual(hi, slow[4]["end_cs"])
+        (r,) = self.rows([W("He", 100, 130), W("was", 130, 160), W("naked", 1000, 3000)])
+        self.assertLess(asr.mute_span_cs(r[1])[1] - asr.mute_span_cs(r[1])[0], 300, "one word with a broken time is not")
+
+    def test_small_words_nobody_heard_are_looked_for_like_any(self):
+        x = st.cross_reference([], [cue(990, 1200, "Come on to me now.")], LX, lexicon, "G",
+                               lambda some: [(i, i + 2, 2) for i in range(len(some) - 2) if some[i:i + 3] == ["on", "to", "me"]])
+        self.assertEqual([(h["text"], h["within"][0] < h["within"][1]) for h in x["read_only"]], [("on to me", True)])
+
+    def test_a_listed_word_that_goes_wherever_the_phrase_does_needs_no_second_row(self):
+        words = self.line("She had sex with him.")
+        rows = st.flagged_with_sources(words, None, LX, "G", lineword.unsaid)
+        self.assertEqual([(r[0], r[1]["text"], bool(r[1].get("unsaid"))) for r in rows], [(2, "sex", False)])
+
+    def test_a_phrase_that_goes_where_its_listed_word_stays_is_a_row(self):
+        words = self.line("A hell yard here.")
+        for tier, want in (("G", [("hell", False), ("hell yard", True)]), ("PG-13", [("hell yard", True)])):
+            rows = st.flagged_with_sources(words, None, LX, tier, self.unsaid)
+            self.assertEqual([(r[1]["text"], bool(r[1].get("unsaid"))) for r in rows], want, tier)
+
+    def test_one_that_is_only_read_is_found_as_well(self):
+        words = self.line("The girl was there.")
+        (r,) = self.rows(words, [cue(990, 1200, "The girl was naked there.")])
+        self.assertEqual((r[0], r[1]["text"], r[2], r[3], r[1]["unheard"]), (None, "naked", "sexual", 2, True))
+        self.assertTrue(990 <= r[1]["start_cs"] < r[1]["end_cs"] <= 1250)
+        self.assertEqual(self.rows([], [cue(990, 1200, "He was naked.", "s1"), cue(995, 1200, "He was naked.", "s2")])[0][1]["text"], "naked")
+        self.assertEqual(len(self.rows([], [cue(990, 1200, "He was naked.", "s1"), cue(995, 1200, "He was naked.", "s2")])), 1)
+
+    def real(self, words, cues=()):
+        x = st.cross_reference(words, list(cues), LX, lexicon, "G", lineword.unsaid)
+        return [r for r in st.flagged_with_sources(words, x, LX, "G", lineword.unsaid) if r[1].get("unsaid")]
+
+    def test_a_piece_that_says_nothing_alone_goes_with_the_rest(self):
+        """ "give" and "oral pleasure" were two mutes with "him" between them, and two voices."""
+        (r,) = self.real(self.line("She may give him oral pleasure today."))
+        self.assertEqual((r[0], r[1]["text"], r[3]), (2, "give him oral pleasure", 3))
+        self.assertEqual([r[1]["text"] for r in self.real(self.line("Mabel was naked and quite naked."))], ["naked", "naked."])
+
+    def test_a_phrase_heard_a_little_differently_is_heard(self):
+        """The small words of a phrase are no words of their own: "a" for "the" was a mute over the whole line."""
+        words = self.line("She may give them oral pleasure today.")
+        (r,) = self.real(words, [cue(990, 1220, "She may give him oral pleasure today.")])
+        self.assertEqual((r[0], r[1]["sources"]), (2, ["asr", "subtitle"]))
+
+    def test_a_word_heard_in_a_line_that_goes_otherwise_is_heard(self):
+        words = self.line("So he is naked") + self.line("They saw naked people", 1130.0)
+        cues = [cue(990, 1110, "So he is naked."), cue(1125, 1290, "Nobody has ever met a naked one.")]
+        self.assertEqual([r[0] for r in self.real(words, cues)], [3, 6])
+
+    def test_of_a_phrase_half_heard_the_rest_is_looked_for(self):
+        words = self.line("She may give him oral measure today.")
+        had, r = self.real(words, [cue(990, 1220, "She may give him oral pleasure today.")])
+        self.assertEqual((had[0], had[1]["text"], r[0], r[1]["text"]), (2, "give him oral", None, "pleasure"))
+        self.assertTrue(1110 <= r[1]["within"][0] <= r[1]["start_cs"] < r[1]["end_cs"] <= r[1]["within"][1] <= 1220, r[1])
+
+    def test_what_the_transcript_has_in_another_shape_keeps_its_measured_place(self):
+        """The transcript's sentence ends inside the phrase, so the table has only half of it, or nothing."""
+        got = lambda heard, read: [(r[0], r[1]["text"], r[1]["start_cs"], r[1]["end_cs"], bool(r[1].get("within")))
+                                   for r in self.real(self.line(heard), [cue(990, 1220, read)])]
+        self.assertEqual(got("She may give him oral. Pleasure today.", "She may give him oral pleasure today."),
+                         [(2, "give him oral.", 1060.0, 1145.0, False), (None, "pleasure", 1150.0, 1175.0, False)])
+        self.assertEqual(got("You turn. Me on, Mabel.", "You turn me on, Mabel."), [(None, "turn me on", 1030.0, 1115.0, False)])
+
+    def test_heard_again_it_takes_the_measured_time(self):
+        hits = st.cross_reference([], [cue(1000, 1200, "He was naked.")], LX, lexicon, "G", self.unsaid)["read_only"]
+        st.refine(hits, "x.wav", "/tmp/x", LX, lambda *a, **kw: ([W("He", 1000, 1020), W("naked.", 1130, 1170)], ""))
+        self.assertEqual((hits[0]["refined"], hits[0]["start_cs"], hits[0]["end_cs"]), (True, 1130.0, 1170.0))
+
+    def test_a_line_ends_where_the_talk_does(self):
+        """The table reads a line, and a transcript has none: a sentence, or what is said without a pause."""
+        asked = []
+        words = self.line("Oh no. He was here") + self.line("She was with him", 2000.0)
+        st.flagged_with_sources(words, None, LX, "G", lambda some: asked.append(" ".join(some)) or [])
+        self.assertEqual(asked, ["Oh no.", "He was here", "She was with him"])
+
+    def test_nobody_who_does_not_ask_gets_one(self):
+        """vidalign looks for one tag's word with a list of its own."""
+        words = self.line("The girl was naked there.")
+        self.assertEqual(st.flagged_with_sources(words, st.cross_reference(words, [], LX, lexicon, "G"), LX, "G"), [])
+
+    def test_with_the_real_table(self):
+        words = self.line("But the exact sperm at the exact moment got you this.")
+        (r,) = [r for r in st.flagged_with_sources(words, None, LX, "PG", lineword.unsaid)]
+        self.assertEqual((r[1]["text"], r[2], r[3]), ("sperm", "sexual", 2))
+        self.assertEqual(st.flagged_with_sources(words, None, LX, "PG-13", lineword.unsaid), [])
 
 
 class WrittenApartTests(unittest.TestCase):

@@ -166,6 +166,34 @@ class OneWord(unittest.TestCase):
                 self.assertNotIn(text, r[0]["lines"][0]["text"])
 
 
+class ReadAnotherWay(unittest.TestCase):
+    """A mute for what the subtitle says another way (lineword.unsaid): the voice says what is read."""
+
+    def test_one_word_has_its_word(self):
+        for tier in ("G", "PG"):
+            (r,), _info = cover([mute(10.6, .5, "naked", unsaid=True)], [cue(10, 2, "The girl was naked there.")], tier)
+            self.assertFalse(r["wide"])
+            shown = lineword.fit([dict(id="a", start_frame=240, end_frame=288, text="The girl was naked there.")], [], RATE, tier,
+                                 heard=True)[0][0]["text"]
+            self.assertIn(r["word"], shown, tier)
+
+    def test_beside_another_mute_it_changes_nothing(self):
+        """The same word with a card of its own was looked for twice, and the voice said the next line as well."""
+        cues = [cue(10, 2, "Mabel hates a mongoloid."), cue(12.1, 2, "Mabel saw no mongoloid.")]
+        for more in ({}, {"slot": True}):
+            other = mute(11, .7, "mongoloid.", **more)
+            alone = cover([other], cues, "G")[0]
+            both = cover([other, mute(11.1, .5, "mongoloid.", unsaid=True)], cues, "G")[0]
+            self.assertEqual([(r["word"], r["wide"], r["lines"]) for r in both], [(r["word"], r["wide"], r["lines"]) for r in alone])
+
+    def test_a_phrase_without_a_word_of_its_own_has_its_line(self):
+        (r,), _info = cover([mute(10.6, .9, "in my clit.", unsaid=True)], [cue(10, 2, "One in my clit.")], "G")
+        self.assertIsNone(r["word"])
+        self.assertEqual(len(r["lines"]), 1)
+        self.assertNotIn("clit", r["lines"][0]["text"])
+        self.assertNotIn(lineword.MASK, r["lines"][0]["text"])
+
+
 class WideStretches(unittest.TestCase):
     CUES = [cue(10, 2, "Get in here!"), cue(12, 2, "Get the fuck out of my way."),
             cue(14, 2, "Okay, okay.")]

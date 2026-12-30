@@ -38,11 +38,11 @@ STEP_CS = 2
 TIMEOUT = 3600
 
 
-def ask(words, lx):
+def ask(words, lx, also=()):
     """PURE. (lines, which): the stretches of sound to look in, each with its words in order, and for
-    every line [(the listed word's place in it, its index in `words`)]."""
+    every line [(the listed word's place in it, its index in `words`)]. `also`: words on no list that are looked for too."""
     maybe = {i for a, b in slotfit.marked_phrases([w.get("text") for w in words or []],
-                                                  slotfit.ONLY_WHERE_MARKED) for i in (a, b)}
+                                                  slotfit.ONLY_WHERE_MARKED) for i in (a, b)} | set(also)
     marked = [i for i, w in enumerate(words or [])
               if w.get("mark_cs") is not None and (i in maybe or lx.match(w.get("text")))]
     groups = []
@@ -146,11 +146,12 @@ def _asked(lines, folder, model, listen, abort, on_progress, **more):
         return None, str(e)[:200]
 
 
-def place(words, lx, wav, folder, model=MODEL_DIR, listen=None, abort=None, on_progress=None):
+def place(words, lx, wav, folder, model=MODEL_DIR, listen=None, abort=None, on_progress=None, also=()):
     """Mutates `words`: a listed word whose place is sure gets it as start_cs and end_cs, and
     `placed`; the words said beside it keep whisper's times and get theirs as `exact_cs`.
-    {"asked", "placed", "why"}; never raises, and whatever goes wrong leaves whisper's."""
-    lines, which = ask(words, lx)
+    {"asked", "placed", "why"}; never raises, and whatever goes wrong leaves whisper's. `also`: the places of words on no
+    list that are muted too (subtitles.places_unsaid)."""
+    lines, which = ask(words, lx, also)
     said = {"asked": sum(map(len, which)), "placed": 0, "why": None}
     if not lines:
         return said

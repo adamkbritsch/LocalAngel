@@ -50,6 +50,11 @@ class AskTests(unittest.TestCase):
         self.assertTrue(all(q["hi"] - q["lo"] <= 30 for q in lines))
         self.assertEqual(sorted(i for row in which for _k, i in row), list(range(60)))
 
+    def test_the_words_somebody_names_are_asked_about_as_well(self):
+        words = [word("He", 100), word("was", 140), word("naked", 180)]
+        self.assertEqual(wordplace.ask(words, self.lx), ([], []))
+        self.assertEqual(wordplace.ask(words, self.lx, also={2})[1], [[(2, 2)]])
+
     def test_a_word_whisper_did_not_mark_is_not_asked_about(self):
         words = [dict(word("damn", 100), mark_cs=None)]
         del words[0]["mark_cs"]

@@ -273,6 +273,11 @@ class RederiveLanguageTests(unittest.TestCase):
         self.assertIsNotNone(got, why)
         self.assertTrue(any(m["category"] == "language" for m in got))
 
+    def test_a_word_no_subtitle_says_is_there_as_well(self):
+        self._transcript([self._seg("the girl was naked there", 1000, 2000)])
+        got, why = regroup.rederive_language(self.sm, self.d)
+        self.assertEqual([m["text"] for m in got], ["naked"], why)
+
     def test_a_missing_transcript_leaves_the_existing_mutes_alone(self):
         """Losing a reviewed mute to a missing file would be the expensive direction."""
         got, why = regroup.rederive_language(self.sm, tempfile.mkdtemp())

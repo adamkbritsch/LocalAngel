@@ -262,6 +262,11 @@ def _norm(w, lexicon_mod):
 # already applies) and must not anchor an estimate: on Drive one such word started 11 s before the cue
 # it ran into and dragged an estimate 13 s out of its own line.
 ANCHOR_MAX_CS = 250
+# A line of the transcript, for a table that reads lines: it ends with a sentence, with a pause, or when it is as long as this.
+PAUSE_CS = 100
+LINE_WORDS = 60
+PIECES = 2                  # this many words between two pieces of one phrase
+_ENDS = re.compile(r"[.!?\u2026][\"'\u201d\u2019)]*$")
 
 
 def _anchors(cue_toks, words, idxs, lexicon_mod):
@@ -379,8 +384,96 @@ def _joined(k, toks, words, idxs, near_cs, taken, lexicon_mod):
     return None
 
 
-def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
-    """PURE. The two readings compared, for every listed word the subtitles carry at this tier.
+def _lines_said(words):
+    """PURE. [[index]]: the transcript as lines, for a table that reads one. A line ends with its sentence, or with a pause."""
+    lines = []
+    for i, w in enumerate(words or []):
+        last = words[i - 1] if i else None
+        if last is None or float(w["start_cs"]) - float(last["end_cs"]) > PAUSE_CS or len(lines[-1]) >= LINE_WORDS \
+                or _ENDS.search(str(last.get("text") or "")):
+            lines.append([])
+        lines[-1].append(i)
+    return lines
+
+
+def places_unsaid(words, lx, unsaid):
+    """PURE. [(first, last, severity)]: where the transcript says what no subtitle of a level does (`unsaid`:
+    lineword.unsaid, the one table for both). What a listed word's own card does already is not in it."""
+    out = []
+    for line in _lines_said(words) if unsaid else []:
+        out += [(line[a], line[b], severity) for a, b, severity in _phrases([words[i].get("text") for i in line], lx, unsaid)]
+    return out
+
+
+def _phrases(texts, lx, unsaid):
+    """PURE. `unsaid` of one line, without what goes anyway, and with a piece that says nothing alone ("give" of "give him
+    ...") as one with the piece beside it: two mutes there were two voices with "him" between them."""
+    out = []
+    for a, b, severity in unsaid(texts):
+        if out and a - out[-1][1] <= PIECES + 1 and not (unsaid(texts[out[-1][0]:out[-1][1] + 1]) and unsaid(texts[a:b + 1])):
+            out[-1] = (out[-1][0], b, max(severity, out[-1][2]))
+        else:
+            out.append((a, b, severity))
+    return [p for p in out if not _goes_anyway(texts[p[0]:p[1] + 1], p[2], lx)]
+
+
+def _goes_anyway(texts, severity, lx):
+    """PURE. Is there a word of the list among these that is out at every level this place is out at? Its own card does it:
+    "sex" in "had sex with"; not in "oral sex", which PG-13 does not say either."""
+    levels = [t for t in lexicon.TIERS.values() if severity >= t["sexual"]]
+    return any(hit and all(t.get(hit[0]) is not None and hit[1] >= t[hit[0]] for t in levels) for hit in map(lx.match_any, texts))
+
+
+def _is(word, base, lx):
+    """PURE. Is this heard word the one a hit is for? One of the subtitles' table is on no list, and is itself."""
+    text = word.get("text")
+    return (lx.match_any(text) or (None, None, lexicon.normalize(text or "")))[2] == base
+
+
+# Not looked for where the rest of their phrase was heard.
+_SMALL = frozenset("a an the my your his her its our their me you him us them it this that in on of to with and or for".split())
+
+
+def _read_another_way(ks, cue, toks, anchors, words, heard, taken):
+    """PURE. ([heard place], hit or None) for a read phrase, cue tokens `ks` (places_unsaid is `heard`). A phrase heard with
+    other small words is that phrase. What of it nobody heard is the hit, or what was heard and is in no heard place
+    (the transcript ends a sentence there): that keeps its measured time. Mutates `taken`."""
+    norm = lambda t: lexicon.normalize(str(t or ""))
+    mine = set(norm(toks[k]) for k in ks) - _SMALL
+    names = lambda h: set(norm(words[i].get("text")) for i in range(h[0], h[1] + 1))
+    had = [h for h in heard if any(h[0] <= anchors[k] <= h[1] for k in ks if k in anchors)]
+    if not had:
+        at = _estimate(ks[0], cue, toks, anchors, words)[0]
+        had = sorted((h for h in heard if h not in taken and mine & names(h)
+                      and cue["start_cs"] - WINDOW_CS <= float(words[h[0]]["start_cs"]) <= cue["end_cs"] + 50),
+                     key=lambda h: abs(float(words[h[0]]["start_cs"]) - at))[:1]
+    taken.update(had)
+    rest = list(ks)
+    if had:
+        inside = [k for k in ks if k in anchors and any(h[0] <= anchors[k] <= h[1] for h in had)]
+        rest = [k for k in ks if k not in inside and not (inside and inside[0] < k < inside[-1])
+                and norm(toks[k]) not in _SMALL.union(*map(names, had))]
+        if not rest:
+            return had, None
+    loose = [k for k in rest if k not in anchors]
+    if loose and (had or len(loose) == len(rest) or any(norm(toks[k]) not in _SMALL for k in loose)):
+        a, b = loose[0], loose[-1]
+        start, _e, how = _estimate(a, cue, toks, anchors, words)
+        end = _estimate(b, cue, toks, anchors, words)[1]
+        more = {"within": [reach(a, cue, anchors, words)[0], reach(b, cue, anchors, words)[1]]}
+    else:
+        a, b = rest[0], rest[-1]
+        its = [words[anchors[k]] for k in rest if k in anchors]
+        start, end, how = float(its[0]["start_cs"]), max(float(w["end_cs"]) for w in its), "heard, and the line says what it is"
+        more = {"refined": True, "reheard": False, "prob": min(float(w.get("prob") or 0.0) for w in its)}
+    text = " ".join(toks[a:b + 1])
+    return had, dict({"text": text, "base": norm(text), "start_cs": round(start, 1), "end_cs": round(max(end, start + 1), 1),
+                      "how": how}, **more)
+
+
+def cross_reference(words, cues, lx, lexicon_mod, tier="PG", unsaid=None):
+    """PURE. The two readings compared, for every listed word the subtitles carry at this tier, and with `unsaid`
+    (lineword.unsaid) for every word that they say another way at it.
 
     Returns {"corroborated": {word index: cue dict}, "read_only": [hit], "stats": {...}}, where a hit is
     {text, base, category, severity, start_cs, end_cs, how, reverent, censored, cue: {...}}.
@@ -394,6 +487,7 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
     corroborated, read_only = {}, []
     n_flagged = 0
     words = words or []
+    heard = places_unsaid(words, lx, unsaid)
     claimed = {}                                    # track -> transcript indices already answering
     for cue in sorted(cues or [], key=lambda c: c["start_cs"]):
         cue = _ended(cue)
@@ -462,6 +556,19 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
                               "within": reach(k, cue, anchors, words),
                               "reverent": bool(reverent),
                               "censored": bool(len(hit) > 3 and hit[3]), "cue": cue_ref})
+        for a, b, severity in _phrases(toks, lx, unsaid) if unsaid else []:
+            if severity < thresholds["sexual"]:
+                continue
+            n_flagged += 1
+            cue_ref = {"track": cue.get("track"), "role": cue.get("role"),
+                       "start_cs": cue["start_cs"], "end_cs": cue["end_cs"], "text": clean(cue.get("text"))[:300]}
+            had, hit = _read_another_way(range(a, b + 1), cue, toks, anchors, words, heard,
+                                         claimed.setdefault(("unsaid", cue.get("track")), set()))
+            for h in had:
+                corroborated.setdefault(h[0], cue_ref)
+            if hit:
+                read_only.append(dict(hit, category="sexual", severity=severity, reverent=False, censored=False,
+                                      unsaid=True, cue=cue_ref))
     # The same line on two TRACKS is one word; two utterances on one track are two (the first version
     # collapsed a word said twice in one line). Each hit pairs with at most one hit from another track,
     # compared against every kept hit nearby, so a different word in between cannot defeat it.
@@ -509,7 +616,7 @@ def _said_in(h, words, lx):
         return "".join(c for c in str(w.get("text") or "").lower() if c.isalnum())
     words, whole, out = list(words or []), letters(h), []
     for i, w in enumerate(words):
-        if (lx.match_any(w.get("text")) or (None, None, None))[2] == h["base"]:
+        if _is(w, h["base"], lx):
             out.append((_mark(w), float(w["start_cs"]), float(w["end_cs"]), float(w.get("prob") or 0.0)))
         elif i and letters(words[i - 1]) and letters(w) and letters(words[i - 1]) + letters(w) == whole:
             out.append((_mark(w), float(words[i - 1]["start_cs"]), float(w["end_cs"]), float(w.get("prob") or 0.0)))
@@ -596,7 +703,7 @@ def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE
             # window's first sample (a window's first word always does: an artefact of words_from_tokens
             # that once stretched a mute a second before its line and called it measured).
             same = [w for w in (got or [])
-                    if (lx.match_any(w.get("text")) or (None, None, None))[2] == h["base"]
+                    if _is(w, h["base"], lx)
                     and WORD_LEAST_CS <= float(w["end_cs"]) - float(w["start_cs"]) <= ANCHOR_MAX_CS
                     and a - 50 <= float(w["start_cs"]) <= b + 50
                     and float(w["start_cs"]) > win_lo + 1]
@@ -676,10 +783,12 @@ def cue_words(cues):
     return out
 
 
-def flagged_with_sources(words, xref, lx, tier="PG"):
+def flagged_with_sources(words, xref, lx, tier="PG", unsaid=None):
     """PURE. lexicon.flagged() rows for the HEARD words — each marked heard-and-read when a cue agreed —
     plus a row for every word READ but not heard, ready for moments.language_moments. A read-only row
-    has index None, carries `unheard`, and keeps the reverent reading the heard path would have made."""
+    has index None, carries `unheard`, and keeps the reverent reading the heard path would have made.
+    With `unsaid` (lineword.unsaid) also a row for every place that a subtitle of this tier says another way, a phrase as
+    one stretch: "unsaid" on its word, the category "sexual". What is read is what is heard (decided 2026-12-30)."""
     corr = (xref or {}).get("corroborated") or {}
     out = []
     for row in lx.flagged(words, tier):
@@ -689,6 +798,21 @@ def flagged_with_sources(words, xref, lx, tier="PG"):
         if cue:
             w["subtitle"] = dict(cue, agreed=True)
         out.append((i, w) + tuple(row[2:]))
+    floor = (lexicon.TIERS.get(tier) or lexicon.TIERS["PG"])["sexual"]
+    for a, b, severity in places_unsaid(words, lx, unsaid):
+        if severity < floor:
+            continue
+        cue = next((c for c in (corr.get(i) or corr.get(str(i)) for i in range(a, b + 1)) if c), None)
+        w = dict(words[a], text=" ".join(str(words[i].get("text") or "").strip() for i in range(a, b + 1)),
+                 end_cs=max(float(words[i]["end_cs"]) for i in range(a, b + 1)), unsaid=True,
+                 prob=min(float(words[i].get("prob") or 0.0) for i in range(a, b + 1)),
+                 sources=["asr", "subtitle"] if cue else ["asr"])
+        if b > a:
+            w["mark_cs"], w["placed"] = words[b].get("mark_cs"), all(words[i].get("placed") for i in range(a, b + 1))
+            w["phrase"] = b - a + 1
+        if cue:
+            w["subtitle"] = dict(cue, agreed=True)
+        out.append((a, w, "sexual", severity))
     for h in (xref or {}).get("read_only") or []:
         refined = bool(h.get("refined"))
         # CONFIDENCE is whisper's own probability when the word was heard again, and 0 otherwise —
@@ -700,6 +824,8 @@ def flagged_with_sources(words, xref, lx, tier="PG"):
                               censored=bool(h.get("censored")), agreed=False)}
         if h.get("within") and not refined:
             w["within"] = list(h["within"])     # not a measurement: muted wherever it can be
+        if h.get("unsaid"):
+            w["unsaid"], w["phrase"] = True, len(str(h["text"]).split())
         row = (None, w, h["category"], int(h["severity"]))
         out.append(row + (True,) if h.get("reverent") else row)
     return out
