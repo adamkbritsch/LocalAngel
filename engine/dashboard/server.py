@@ -1632,6 +1632,12 @@ _LIBRARY = {"path": None, "rows": [], "error": None}
 VIDEO_EXT = (".mkv", ".mp4", ".m4v", ".ts", ".mov")
 
 
+def _none_chosen(kind):
+    """The library browse where Settings has no folder of this kind."""
+    _LIBRARY.update({"path": None, "rows": [], "error": folders.NONE[kind]})
+    return dict(_LIBRARY), 200
+
+
 def _library_action(body):
     """Browse a remote directory so a film can be added to the queue. (payload, status).
 
@@ -1647,7 +1653,9 @@ def _library_action(body):
                 "error": _LIBRARY["error"]}, 200
     if (body.get("mode") or "movies").strip() == "tv":
         return _library_tv(body)
-    path = (body.get("path") or "").strip() or folders.chosen("movies", settings_path())[0]
+    path = (body.get("path") or "").strip() or "".join(folders.chosen("movies", settings_path())[:1])
+    if not path:
+        return _none_chosen("movies")
     try:
         out = _folder_rows(path)
         if catalog.entry(path)["year"] is None:         # a title's own folder shows its files
@@ -1800,7 +1808,7 @@ def catalog_get(q):
         if any(w.get("path") and not w.get("poster") for w in works):
             catalog.lend(works, catalog.plex_rated(_ratings_path()))
     # Why the marks may be old or missing, for the page to say.
-    return dict(out, library_error=lib.get("error")), 200
+    return dict(out, library_error=lib.get("error"), no_folders=not lib.get("folders")), 200
 
 
 def _library_tv(body):
@@ -1823,6 +1831,8 @@ def _library_tv(body):
         import series
         import transfer
         if not path:
+            if not series.tv_roots():
+                return _none_chosen("shows")
             ftp = transfer.connect(timeout=10)
             try:
                 ftp.quit()
@@ -1832,7 +1842,7 @@ def _library_tv(body):
             roots = series.tv_roots()
             rows = _told_mild([{"name": transfer.display_name(n), "size": 0, "dir": True,
                                 "path": series.show_path(n)} for n in names], "show")
-            out_path = roots[0] if roots else None
+            out_path = roots[0]
             if series.UNREAD:
                 away = "%s did not answer, so shows may be missing here. Try it again." % " and ".join(series.UNREAD)
         else:

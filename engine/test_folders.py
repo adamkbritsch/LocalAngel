@@ -56,21 +56,23 @@ class Harness(unittest.TestCase):
 
 
 class ChosenTests(Harness):
-    def test_nobody_has_chosen_anything_and_all_is_as_it_was(self):
-        self.assertEqual(folders.chosen("movies", self.path), folders.DEFAULTS["movies"])
-        self.assertEqual(folders.chosen("shows", self.path), folders.DEFAULTS["shows"])
-        self.assertEqual(folders.chosen("finished", self.path), [])
+    def test_nobody_has_chosen_anything_and_there_is_none(self):
+        """The code knows no folder of anybody's NAS by itself."""
+        for kind in folders.KEYS:
+            self.assertEqual(folders.chosen(kind, self.path), [])
+        self.assertEqual(folders.view({}, self.path), {"movies": [], "shows": [], "finished": []})
 
-    def test_the_page_comes_before_the_config_file_and_that_before_the_built_in_ones(self):
+    def test_the_page_comes_before_the_config_file(self):
         with mock.patch.object(transfer, "_config", lambda: {"tv_roots": ["/Old/Shows/"]}):
             self.assertEqual(folders.chosen("shows", self.path), ["/Old/Shows"])
-            self.assertEqual(folders.chosen("movies", self.path), folders.DEFAULTS["movies"])
+            self.assertEqual(folders.chosen("movies", self.path), [])
             settings.set_settings({"show_folders": ["/One/Shows"]}, self.path)
             self.assertEqual(folders.chosen("shows", self.path), ["/One/Shows"])
 
-    def test_what_is_handed_out_can_be_changed_without_changing_the_built_in_ones(self):
+    def test_what_is_handed_out_can_be_changed_without_changing_what_is_kept(self):
+        settings.set_settings({"movie_folders": ["/One/Films"]}, self.path)
         folders.chosen("movies", self.path).append("/X")
-        self.assertNotIn("/X", folders.chosen("movies", self.path))
+        self.assertEqual(folders.chosen("movies", self.path), ["/One/Films"])
 
 
 class BrowseTests(Harness):
@@ -106,9 +108,11 @@ class BrowseTests(Harness):
 
 
 class ChangeTests(Harness):
-    def test_the_first_one_added_stands_beside_those_that_were_there(self):
+    def test_one_is_added_to_none_and_the_next_beside_it(self):
         self.assertIsNone(folders.change("movies", "add", "/One/Films", self.path))
-        self.assertEqual(self.kept()["movie_folders"], folders.DEFAULTS["movies"] + ["/One/Films"])
+        self.assertEqual(self.kept()["movie_folders"], ["/One/Films"])
+        self.assertIsNone(folders.change("movies", "add", "/Two/Films", self.path))
+        self.assertEqual(self.kept()["movie_folders"], ["/One/Films", "/Two/Films"])
         self.assertEqual(self.kept()["show_folders"], [], "the other list is untouched")
 
     def test_one_that_cannot_be_read_is_not_kept(self):

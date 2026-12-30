@@ -838,6 +838,7 @@ class TestTVLibraryBrowse(unittest.TestCase):
     def test_a_volume_that_did_not_answer_is_named_beside_the_shows_that_are_there(self):
         import series
         with mock.patch("transfer.connect"), mock.patch("series.list_series", return_value=["Show A (2010)"]), \
+                mock.patch("series.tv_roots", return_value=["/Media/TV-Shows", "/MediaVolume2/TV-Shows"]), \
                 mock.patch("series.show_path", side_effect=lambda n: "/Media/TV-Shows/" + n), mock.patch.object(series, "UNREAD", ["/MediaVolume2/TV-Shows"]):
             body, _code = server._library_action({"mode": "tv"})
         self.assertEqual([r["name"] for r in body["rows"]], ["Show A (2010)"])
@@ -850,7 +851,7 @@ class TestTVLibraryBrowse(unittest.TestCase):
         self.assertIn("could not be read", body["error"])
 
     def test_an_unreachable_nas_reports_an_error_not_an_empty_root(self):
-        with mock.patch("transfer.connect", side_effect=OSError("ftp down")):
+        with mock.patch("transfer.connect", side_effect=OSError("ftp down")), mock.patch("series.tv_roots", return_value=["/Media/TV-Shows"]):
             body, code = server._library_action({"mode": "tv"})
         self.assertEqual(code, 200)
         self.assertEqual(body["rows"], [])
@@ -908,6 +909,7 @@ class TestTVLibraryBrowse(unittest.TestCase):
         self.assertEqual(browse("/Media/Movies/Paddington (2014)", "Paddington (2014) [2160p].mkv"), {"Paddington (2014) [2160p].mkv": None})
         self.assertEqual(browse("/Media/Movies", *root, side_effect=OSError("no copy")), dict.fromkeys(root), "nothing is known: all are shown")
         with mock.patch("transfer.connect"), mock.patch.object(server.vabackup, "known", side_effect=lambda root, kind: known[kind]), \
+                mock.patch("series.tv_roots", return_value=["/Media/TV-Shows"]), \
                 mock.patch("series.list_series", return_value=["Heroes (2006)", "Psych (2006)"]), mock.patch("series.show_path", side_effect=lambda n: "/Media/TV-Shows/" + n):
             body, _code = server._library_action({"mode": "tv"})
         self.assertEqual([r.get("mild") for r in body["rows"]], [None, True])
@@ -929,6 +931,13 @@ class TestTVLibraryBrowse(unittest.TestCase):
                 mock.patch("transfer.ftp_listdir_typed", return_value=[("Drive (2011)", 0, True), ("@eaDir", 0, True)]):
             body, code = server._library_action({})
         self.assertEqual((code, body["path"], [r["name"] for r in body["rows"]]), (200, "/A/Films", ["Drive (2011)"]))
+
+    def test_a_browse_with_no_folder_chosen_says_so(self):
+        with mock.patch.object(server.folders, "chosen", return_value=[]), mock.patch("transfer.connect") as connect:
+            for mode, kind in (("movies", "movies"), ("tv", "shows")):
+                body, code = server._library_action({"mode": mode})
+                self.assertEqual((code, body), (200, {"path": None, "rows": [], "error": server.folders.NONE[kind]}))
+        connect.assert_not_called()
 
     def test_a_folder_that_is_not_there_is_said_and_no_sign_in_with_it(self):
         gone = mock.Mock(**{"cwd.side_effect": ftplib.error_perm("550 no")})
@@ -988,9 +997,9 @@ class CatalogTests(unittest.TestCase):
         soon = mock.patch.object(server.catalog, "gather_soon")
         self.soon = soon.start()
         self.addCleanup(soon.stop)
-        self.folders = {"/Media/Movies": [("Drive (2011)", 0, True)], "/MediaVolume2/Movies": [],
-                        "/MediaVolume3/Movies": [], "/Media/TV-Shows": [], "/MediaVolume2/TV-Shows": [],
-                        "/MediaVolume3/TV-Shows": [],
+        server.settings_mod.set_settings({"movie_folders": ["/Media/Movies", "/MediaVolume2/Movies"], "show_folders": ["/Media/TV-Shows"]},
+                                         server.settings_path())
+        self.folders = {"/Media/Movies": [("Drive (2011)", 0, True)], "/MediaVolume2/Movies": [], "/Media/TV-Shows": [],
                         "/Media/Movies/Drive (2011)": [("Drive (2011).mkv", 44, False), ("poster.jpg", 1, False)]}
         self.nas = mock.patch("transfer.connect")
         self.connect = self.nas.start()
@@ -1052,6 +1061,17 @@ class CatalogTests(unittest.TestCase):
         with mock.patch.object(server.worklist, "load", return_value=({"items": [{"remote_path": added, "nas_path": now}]}, None)):
             page, _ = server.catalog_get({"page": "title", "kind": "movie", "slug": "drive-6bfce"})
         self.assertEqual((page["title"]["status"], page["title"]["path"]), ("queued", added))
+
+    def test_with_no_folder_chosen_the_pages_say_so_and_call_nothing_missing(self):
+        page, _ = server.catalog_get({"page": "library"})
+        self.assertFalse(page["no_folders"])
+        os.remove(server.settings_path())
+        self.connect.reset_mock()
+        page, code = server.catalog_get({"page": "home", "kind": "movie"})
+        self.assertEqual((code, page["no_folders"], page["library_error"], page["rows"][0]["works"][0]["status"]), (200, True, None, None))
+        page, _ = server.catalog_get({"page": "library"})
+        self.assertEqual((page["ok"], page["works"], page["no_folders"]), (True, [], True))
+        self.connect.assert_not_called()
 
     def test_a_nas_that_is_asleep_leaves_the_pages_and_says_so(self):
         self.connect.side_effect = OSError("no route to host")

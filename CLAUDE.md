@@ -2446,7 +2446,9 @@ nobody says it, and the word itself stayed on the screen, at G too.
 Decided 2026-12-29: the movie folders and the TV show folders are chosen on the page (Settings, "Library folders"),
 each a list, and so is the one folder every finished film goes to instead of beside its original (`deliver_to`).
 - **`folders.chosen(kind)` is the only answer to "where"**: the page's choice in settings.json (`movie_folders`,
-  `show_folders`), then config.json's `tv_roots`, then the built-in layout. Nobody else names a library folder.
+  `show_folders`), for the shows then config.json's `tv_roots`, and otherwise none. The code names no library folder
+  (the three volumes built in until 2026-12-30 are saved on the Ally). With none chosen every page says so, and no title
+  is called missing from the NAS.
 - **They are changed one at a time through `POST /api/folders`** (`browse`, `add`, `remove`), never through
   `/api/settings`: a folder is read before it is kept, and the last one of a list stays.
 - **The NAS lists a folder that is not there as an empty one**, without an error. `folders.listed` steps into a folder

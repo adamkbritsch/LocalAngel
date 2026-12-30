@@ -112,7 +112,7 @@ async function into(p, path) {
 
 function places() {
   const held = local.held, away = held && PLACES.some(([k]) => held[k].some((f) => f.away));
-  return h("div", { class: "group" }, fold("Library folders", local.places, away ? "one cannot be read" : null, () => { local.places = !local.places; draw(); }, away ? "bad" : ""),
+  return h("div", { class: "group" }, fold("Library folders", local.places, away ? "one cannot be read" : held && !held.movies.length && !held.shows.length ? "none chosen yet" : null, () => { local.places = !local.places; draw(); }, away ? "bad" : ""),
     local.places && h("div", { class: "inside places" },
       local.no && h("p", { class: "bad", role: "alert" }, local.no),
       !held && !local.no && h("p", { class: "wait" }, spinner(), "Reading the NAS."),

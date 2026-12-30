@@ -933,7 +933,8 @@ def library(path, listing, movie_roots, show_roots, now=None):
 
     `listing(roots)` answers {root: [(name, is_dir)] or None for a volume that did not answer}, and
     raises when the NAS is not there at all. A volume that does not answer keeps what it had; one
-    that never has makes every "not here" of its kind a guess, and `unsure` names the kind."""
+    that never has makes every "not here" of its kind a guess, and `unsure` names the kind; so does a kind
+    no folder is chosen for."""
     now = time.time() if now is None else now
     try:
         with open(path) as f:
@@ -971,7 +972,7 @@ def library(path, listing, movie_roots, show_roots, now=None):
 
     def entries(of):
         return [entry(r.rstrip("/") + "/" + n) for r in of for n in held["roots"].get(r) or []]
-    unsure = [k for k, of in (("movie", movie_roots), ("show", show_roots)) if any(r not in held["roots"] for r in of)]
+    unsure = [k for k, of in (("movie", movie_roots), ("show", show_roots)) if not of or any(r not in held["roots"] for r in of)]
     return {"at": held.get("at"), "error": held.get("error"), "unsure": unsure,
             "movies": entries(movie_roots), "shows": entries(show_roots),
             "folders": {r: {"titles": len(held["roots"][r]) if r in held["roots"] else None,

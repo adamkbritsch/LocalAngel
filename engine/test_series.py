@@ -155,15 +155,15 @@ class TvRootsTests(unittest.TestCase):
         with mock.patch.object(series.transfer, "_config", lambda: {"tv_roots": ["/TV"]}):
             self.assertEqual(series.tv_roots(), ["/A/Shows"])
 
-    def test_defaults_when_unconfigured(self):
-        # Expurgate's repo ships no addresses; the defaults are the three NAS TV volumes.
-        # Patched, not read live: Adam's own config.json must not decide a unit test.
-        real = series.transfer._config
-        series.transfer._config = lambda: {}
-        try:
-            self.assertEqual(series.tv_roots(), series.DEFAULT_TV_ROOTS)
-        finally:
-            series.transfer._config = real
+    def test_none_where_nobody_has_chosen_any(self):
+        """No folder is no fault: nothing is asked of the NAS, and nothing raises."""
+        # Patched, not read live: this machine's own config.json must not decide a unit test.
+        with mock.patch.object(series.transfer, "_config", lambda: {}), mock.patch.object(series.transfer, "connect") as connect, \
+                mock.patch.object(series, "_SERIES_ROOTS", {"Lost (2004)": "/b"}), mock.patch.object(series, "UNREAD", ["/b"]):
+            self.assertEqual((series.tv_roots(), series.list_series(), series.UNREAD), ([], [], []))
+            self.assertIsNone(series.series_root("Lost (2004)"))
+            self.assertIsNone(series.list_episodes("Lost (2004)"), "not known, which is not the same as no episodes")
+        connect.assert_not_called()
 
     def test_config_overrides_and_bads_fall_back(self):
         real = series.transfer._config
@@ -172,7 +172,7 @@ class TvRootsTests(unittest.TestCase):
             self.assertEqual(series.tv_roots(), ["/Media/TV-Shows", "/TV"])
             for bad in ([], "nope", ["/ok", 7]):
                 series.transfer._config = lambda bad=bad: {"tv_roots": bad}
-                self.assertEqual(series.tv_roots(), series.DEFAULT_TV_ROOTS)
+                self.assertEqual(series.tv_roots(), [])
         finally:
             series.transfer._config = real
 

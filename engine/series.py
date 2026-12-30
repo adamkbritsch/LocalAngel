@@ -44,8 +44,6 @@ _TITLE_YEAR = re.compile(r"^(.+?)\s*\((\d{4})\)\s*$")
 # test only screens the bare season folders out of parse_path's title search.
 _SEASON_DIR = re.compile(r"^(?:Season\s*(\d+)|S(\d{1,2}))\s*$", re.IGNORECASE)
 
-DEFAULT_TV_ROOTS = folders.DEFAULTS["shows"]
-
 
 def tv_roots():
     """The folders the shows are in, as chosen in Settings (folders.chosen)."""
@@ -212,6 +210,9 @@ def list_series(*, timeout=20):
     """Series dir names across EVERY TV root, de-duplicated; [] if unreachable. Records each
     show's volume in _SERIES_ROOTS (first root wins a name collision)."""
     global _SERIES_ROOTS, UNREAD
+    if not tv_roots():
+        _SERIES_ROOTS, UNREAD = {}, []
+        return []
     try:
         ftp = transfer.connect(timeout=timeout)
     except ftplib.all_errors:
@@ -244,12 +245,12 @@ def list_series(*, timeout=20):
 
 def series_root(series):
     """The TV root (volume) a show lives on — cached from list_series, re-listed if unknown,
-    defaulting to the first configured root."""
+    defaulting to the first configured root. None where no folder is chosen."""
     roots = tv_roots()
     if _SERIES_ROOTS.get(series) in roots:
         return _SERIES_ROOTS[series]
     list_series()
-    return _SERIES_ROOTS.get(series, roots[0])
+    return _SERIES_ROOTS.get(series, roots[0] if roots else None)
 
 
 def show_path(series):
@@ -310,8 +311,8 @@ def _files_of(series, timeout):
     renders an empty show during the exact moments FTP is least likely to answer (a just-woken
     machine, a VPN rekeying)."""
     root = series_root(series)      # resolve the volume first (may re-list on its own connection)
-    if series not in _SERIES_ROOTS and UNREAD:
-        return None                 # it may be on the volume that did not answer
+    if root is None or (series not in _SERIES_ROOTS and UNREAD):
+        return None                 # no folder is chosen, or it may be on the volume that did not answer
     try:
         ftp = transfer.connect(timeout=timeout)
     except ftplib.all_errors:

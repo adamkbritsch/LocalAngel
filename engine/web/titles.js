@@ -200,7 +200,7 @@ export function libraryPage(q) {
     ratingTabs("library", q, rated.some(bare) && h("label", { class: "beside" },
       toggle(hide, "Hide titles without filters", (v) => go("library", { ...q, filters: v ? null : "all" }, true)), "Hide titles without filters")),
     nasNote(p.got),
-    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : !works.length ? note(!on.length ? NONE_ON : rated.length ? "Nothing here has filters." : "Nothing on the NAS has this rating.")
+    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : p.got.no_folders ? note("No library folder is chosen yet. Add one in Settings, Library folders.") : !works.length ? note(!on.length ? NONE_ON : rated.length ? "Nothing here has filters." : "Nothing on the NAS has this rating.")
       : still("own", [p.got, on.join(), hide, says.map((s) => s && s[1]).join("|")], () => h("div", { class: "grid" }, works.map((w, i) => ownTile(w, says[i])))));
 }
 

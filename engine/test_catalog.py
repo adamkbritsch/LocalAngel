@@ -823,6 +823,13 @@ class LibraryTests(unittest.TestCase):
         self.read(1000.0 + catalog.LIBRARY_S + 1, films=("/A/Films", "/New"))
         self.assertEqual(len(self.asked), 3)
 
+    def test_a_kind_without_a_folder_is_not_known_and_not_missing(self):
+        lib = self.read(1000.0, films=())
+        self.assertEqual((lib["movies"], lib["unsure"]), ([], ["movie"]))
+        self.assertEqual(catalog.mark({"type": "movie", "title": "Drive", "year": 2011}, lib, {})["status"], None)
+        lib = catalog.library(os.path.join(self.d, "none.json"), mock.Mock(side_effect=AssertionError("asked")), [], [], now=1000.0)
+        self.assertEqual((lib["folders"], lib["at"], lib["error"], lib["unsure"]), ({}, None, None, ["movie", "show"]))
+
     def test_a_folder_taken_off_the_list_is_forgotten(self):
         self.read(1000.0)
         lib = self.read(1001.0, films=("/A/Films",))

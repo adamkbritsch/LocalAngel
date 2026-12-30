@@ -1,9 +1,9 @@
 """engine/folders.py: where the library is, chosen on the page (2026-12-30).
 
 Three things, all kept in settings.json: the folders the films are in ("movie_folders"), the folders the shows are in
-("show_folders"), and the one every finished edition goes to instead of beside its original ("deliver_to"). A list
-nobody has touched is empty there, and then config.json's "tv_roots" or the built-in layout stands, as it did before
-there was a choice.
+("show_folders"), and the one every finished edition goes to instead of beside its original ("deliver_to"). The app
+knows no folder by itself: a list nobody has touched is empty, for the shows after config.json's "tv_roots" from before
+there was a choice, and then every page says that none is chosen instead of calling the library empty.
 
 A FOLDER IS READ BEFORE IT IS KEPT (Visionary's rule for its own: one that does not resolve never reaches the walk).
 Its own way to them, taking them from Plex's libraries, was left out: they are picked from the NAS itself.
@@ -18,10 +18,10 @@ import threading
 import settings
 import transfer
 
-DEFAULTS = {"movies": ["/Media/Movies", "/MediaVolume2/Movies", "/MediaVolume3/Movies"],
-            "shows": ["/Media/TV-Shows", "/MediaVolume2/TV-Shows", "/MediaVolume3/TV-Shows"]}
 KEYS = {"movies": "movie_folders", "shows": "show_folders", "finished": "deliver_to"}
 OTHER = {"movies": ("shows", "That folder is one of the TV show folders."), "shows": ("movies", "That folder is one of the movie folders.")}
+NONE = {"movies": "No movie folder is chosen yet. Add one in Settings, Library folders.",
+        "shows": "No TV show folder is chosen yet. Add one in Settings, Library folders."}
 
 _LOCK = threading.Lock()
 
@@ -40,12 +40,13 @@ def _configured():
 
 
 def chosen(kind, path=None):
-    """The folders of one of KEYS, in the order they are read: of two with the same show in them the first counts.
+    """The folders of one of KEYS, in the order they are read: of two with the same show in them the first counts. []
+    where nobody has chosen any.
     `path` is the settings file. "finished" is none or one."""
     got = settings.get_settings(path)[KEYS[kind]]
     if kind == "finished":
         return [got] if got else []
-    return list(got or (_configured() if kind == "shows" else []) or DEFAULTS[kind])
+    return list(got or (_configured() if kind == "shows" else []))
 
 
 def hidden(name):

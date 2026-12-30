@@ -50,7 +50,7 @@ DEFAULT_SETTINGS = {
     # a Plex library — Adam's rule is that nothing lands in the library folders without his yes.
     "deliver_to": "",
     # WHERE THE LIBRARY IS (2026-12-30): the NAS folders the films and the shows are in. Empty, the default: nobody
-    # has chosen any, and folders.chosen says what stands then. The page changes them through folders.change, which
+    # has chosen any, and there is no library until somebody does (folders.chosen). The page changes them through folders.change, which
     # reads a folder before it is kept.
     "movie_folders": [],
     "show_folders": [],
