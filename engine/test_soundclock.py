@@ -598,6 +598,57 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(probe.dv_info(probe.video_stream(probe.probe(src)))[:3], (8, 6, False))
         self.one_layer(self.same_pictures(src, (100, 130))["output"])
 
+    def strayed(self):
+        """A film joined from parts, each ending "picture, the next part's headers, that picture's own
+        metadata": those headers and the metadata lie in a packet that holds no picture. Each frame's
+        metadata names a number of its own (headless)."""
+        base, spec, rpu, raw, out = [os.path.join(self.d, x) for x in ("b.hevc", "g.json", "r.bin", "raw.hevc", "Joined.mkv")]
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=%dx%d:r=%s:d=10" % (W, H, RATE), "-c:v", "libx265", "-preset",
+               "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error:keyint=24:min-keyint=24:"
+               "scenecut=0:open-gop=0:repeat-headers=1:bframes=0" + self.PQ, base)
+        n = render.hevc_frame_count(base)
+        with open(spec, "w") as f:
+            json.dump({"cm_version": "V29", "length": n, "level6": {
+                "max_display_mastering_luminance": 1000, "min_display_mastering_luminance": 1,
+                "max_content_light_level": 1000, "max_frame_average_light_level": 400},
+                "shots": [{"start": i, "duration": 1, "metadata_blocks": [{"Level1": {
+                    "min_pq": 0, "max_pq": 2100 + i, "avg_pq": 1500}}]} for i in range(n)]}, f)
+        dovi("generate", "-j", spec, "-o", rpu)
+        dovi("inject-rpu", "-i", base, "--rpu-in", rpu, "-o", raw)
+        with open(raw, "rb") as f:
+            nals = [x for x in re.split(b"\0\0\0\1|\0\0\1", f.read()) if x and x[0] >> 1 != 35]
+        parts, files = [], []
+        for x in nals:
+            if x[0] >> 1 == 32:
+                parts.append([])
+            parts[-1].append(x)
+        for i, part in enumerate(parts):
+            if i + 1 < len(parts):
+                part = part[:-1] + parts[i + 1][:3] + part[-1:]
+            name = os.path.join(self.d, "p%d" % i)
+            with open(name + ".hevc", "wb") as f:
+                f.write(b"".join(b"\0\0\0\1" + x for x in part))
+            subprocess.run([versions.MKVMERGE, "-q", "-o", name + ".mkv", "--default-duration", "0:24000/1001p",
+                            name + ".hevc"], check=True)
+            files += (["+"] if i else []) + [name + ".mkv"]
+        subprocess.run([versions.MKVMERGE, "-q", "-o", out + "1.mkv"] + files, check=True)
+        # such a packet has the next picture's time, and the pictures run evenly past it
+        ffmpeg("-i", out + "1.mkv", "-map", "0:v:0", "-c", "copy", "-bsf:v",
+               "setts=ts=round((24*floor(N/25)+mod(N\\,25))*1001/24000/TB)", out)
+        return self.film(of=out, codec=("ac3",)), n
+
+    def test_metadata_in_a_packet_without_a_picture_stays_with_its_picture(self):
+        """The Back to the Future films, about once in ten seconds: every count of packets was too high, and
+        dovi_tool threw those pictures' metadata away ("rpu 2380 != source 2414", 2026-12-30)."""
+        src, n = self.strayed()
+        self.assertEqual(len(self.every_picture(src)), n)
+        self.assertEqual(probe.packet_frame_count(src), n)
+        for black in ((100, 130), None):
+            report = self.same_pictures(src, black, seg_seconds=3)
+            self.assertGreater(report["stages"]["plan"]["copy_frames"], 100)
+            self.one_layer(report["output"])
+            self.assertEqual(self.brightest(report["output"]), list(range(2100, 2100 + n)))
+
     def test_a_film_that_misnames_its_rate_is_worked_at_the_one_it_runs_at(self):
         """8 of 790 films say 500/21 (42 ms a frame) and run at 24000/1001: declined until now."""
         long = os.path.join(self.d, "l.mkv")

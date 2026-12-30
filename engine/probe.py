@@ -54,16 +54,6 @@ def build_probe_command(ffprobe, path):
             "-show_entries", "stream_side_data", "-of", "json", path]
 
 
-def build_packet_count_command(ffprobe, path):
-    """PURE. Exact video frame count by demux-only packet scan.
-
-    Matroska NEVER carries nb_frames (it is an MP4/MOV field), and NUMBER_OF_FRAMES is an
-    mkvmerge-only tag that bare WEBRips and DTOne remuxes lack. Visionary fell through to a full
-    decode on a 54 GB feature and timed out five times, parking the item. This is ~0.7 s/GB."""
-    return [ffprobe, "-v", "error", "-select_streams", "v:0", "-count_packets",
-            "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", path]
-
-
 def build_span_command(ffprobe, path):
     """PURE. What the video stream's OWN timestamps cover — never derived from the declared rate,
     because that is the thing being checked."""
@@ -450,7 +440,11 @@ def uneven(times, rate, frames):
 # ---- runners ----------------------------------------------------------------------------
 
 def build_times_command(ffprobe, path):
-    """PURE. When every packet of the film's picture is shown."""
+    """PURE. When every packet of the film's picture is shown; how many there are is how long it is.
+
+    Read off the container, never decoded. Matroska never carries nb_frames and NUMBER_OF_FRAMES is an
+    mkvmerge-only tag; Visionary fell through to a full decode on a 54 GB feature and timed out five
+    times. This is ~0.7 s/GB. A stream with side data ends each line with a comma (parse_times)."""
     return [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
             "-of", "csv=p=0", path]
 
@@ -555,7 +549,7 @@ def _once(known, path, ask):
     return known[path][1]
 
 
-_LATE, _LEAD = {}, {}
+_LATE, _LEAD, _STRAY = {}, {}, {}
 
 
 def late_of(path):
@@ -649,32 +643,38 @@ def lead_of(path, ffprobe=FFPROBE):
     return _once(_LEAD, path, ask) or 0
 
 
-def first_int_field(text):
-    """PURE. The first integer in a CSV-ish ffprobe line, or 0.
-
-    live-caught 2026-09-23: with `-of csv=p=0`, a stream that also carries side data emits a
-    TRAILING COMMA — a Dolby Vision file answers "1460," where a plain HDR10 file answers "1456".
-    int("1460,") raises, and the old handler swallowed it and returned 0. That meant the frame count
-    silently read as zero for exactly the files this app exists to process, which then produced zero
-    shots, which dropped every visual detection. Pass 1 reported success the whole way."""
-    for field in str(text or "").replace("\n", ",").split(","):
-        field = field.strip()
-        if field.isdigit():
-            return int(field)
-    return 0
-
-
 def packet_frame_count(path, ffprobe=FFPROBE, timeout=1800, abort=None):
-    """Exact video frame count, without the opening pictures nothing can decode (lead_of). 0 when
-    unreadable, and when stopped (`abort`): it reads the file from end to end, a minute or more
-    of a film, and Deactivate used to wait for it."""
+    """Exact video frame count, without the opening pictures nothing can decode (lead_of) and the
+    packets that hold no picture (strays). 0 when unreadable, and when stopped (`abort`): it reads
+    the file from end to end, a minute or more of a film, and Deactivate used to wait for it."""
+    import render
     try:
-        r = procs.run_capture(build_packet_count_command(ffprobe, path), timeout=timeout,
-                              abort=abort)
-        n = 0 if r.aborted else first_int_field(r.stdout)
+        r = procs.run_capture(build_times_command(ffprobe, path), timeout=timeout, abort=abort)
+        times = [] if r.aborted else parse_times(r.stdout)
+        said = [t for t in times if t is not None]
+        n = len(times)
+        if len(set(said)) < len(said):                 # two packets at one time: is each a picture?
+            n = render.source_frame_count(path, abort=abort) or n
+            if abort is not None and abort.is_set():
+                return 0
+        if times:
+            _once(_STRAY, path, lambda: n < len(times))
         return max(0, n - lead_of(path, ffprobe)) if n else 0
     except (subprocess.SubprocessError, OSError):
         return 0
+
+
+def strays(path, abort=None):
+    """Whether some of an HEVC film's packets hold no picture (2026-12-30, the Back to the Future films).
+
+    Whoever joined such a film cut each part behind its last picture and the next part's headers, and
+    that picture's Dolby Vision metadata came after them, in a packet of its own: about one in ten
+    seconds. The pictures are whole. But a count of packets is too high, a copy of so many packets
+    holds fewer pictures, and dovi_tool takes the metadata for the next picture's and throws it away
+    (render.tidied). Told by two packets at one time, and then by counting the pictures."""
+    if _once(_STRAY, path, lambda: None) is None:
+        packet_frame_count(path, abort=abort)
+    return bool(_once(_STRAY, path, lambda: None))
 
 
 def video_span(path, ffprobe=FFPROBE, timeout=60):

@@ -157,13 +157,14 @@ class TestParseSpan(unittest.TestCase):
 
 
 class TestCommandBuilders(unittest.TestCase):
-    def test_packet_count_uses_count_packets_not_a_decode(self):
-        """Matroska never carries nb_frames and NUMBER_OF_FRAMES is an mkvmerge-only tag, so the
-        fallback must be a demux scan. A full decode timed out on a 54 GB feature five times."""
-        cmd = probe.build_packet_count_command("ffprobe", "/x.mkv")
-        self.assertIn("-count_packets", cmd)
-        self.assertIn("nb_read_packets", " ".join(cmd))
+    def test_a_film_is_counted_by_its_packets_not_by_a_decode(self):
+        """A full decode timed out on a 54 GB feature five times."""
+        cmd = probe.build_times_command("ffprobe", "/x.mkv")
+        self.assertIn("packet=pts_time", cmd)
         self.assertNotIn("-count_frames", cmd)
+        self.assertNotIn("frame=", " ".join(cmd))
+        self.assertEqual(probe.parse_times("0.000000,\nN/A,\n0.042000,\n"), [0.0, None, 0.042],
+                         "a Dolby Vision film's lines end with a comma")
 
     def test_probe_command_requests_side_data(self):
         """Without stream_side_data there is no DOVI record and every film looks like plain HDR10."""
@@ -171,7 +172,7 @@ class TestCommandBuilders(unittest.TestCase):
 
     def test_builders_put_the_path_last(self):
         for cmd in (probe.build_probe_command("ffprobe", "/x.mkv"),
-                    probe.build_packet_count_command("ffprobe", "/x.mkv"),
+                    probe.build_times_command("ffprobe", "/x.mkv"),
                     probe.build_span_command("ffprobe", "/x.mkv")):
             self.assertEqual(cmd[-1], "/x.mkv")
             self.assertEqual(cmd[0], "ffprobe")

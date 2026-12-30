@@ -1014,20 +1014,35 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None, one_layer=False):
             pass
 
     late, opening = probe.late_of(source), a <= 0 and probe.lead_of(source) > 0
+    stray = probe.strays(source, abort=abort)
     seeks = [None] if a <= 0 else [timing.copy_seek_seconds(a, rate, late=late),
                                    timing.copy_seek_seconds(a, rate, backoff=False, late=late)]
     want = None
     why = "copy failed"
     for seek in seeks:
-        cmd = render.build_seg_copy_command(versions.FFMPEG, source, seek, b - a, part, opening)
-        r = procs.run_capture(cmd, abort=abort)
-        if r.aborted:
-            discard()
-            return False, cancel.REASON
-        if r.returncode != 0 or not os.path.exists(part):
-            discard()                        # on a disk that filled up, the room for the next try
-            return False, "copy failed: %s" % (r.stderr or "").strip()[:300]
-        n = render.hevc_frame_count(part)
+        take, tries = b - a, 0
+        while True:
+            cmd = render.build_seg_copy_command(versions.FFMPEG, source, seek, take, part, opening)
+            r = procs.run_capture(cmd, abort=abort)
+            if r.aborted:
+                discard()
+                return False, cancel.REASON
+            if r.returncode != 0 or not os.path.exists(part):
+                discard()                    # on a disk that filled up, the room for the next try
+                return False, "copy failed: %s" % (r.stderr or "").strip()[:300]
+            if not stray:
+                n = render.hevc_frame_count(part)
+                break
+            # Some packets hold no picture (probe.strays): so many more are taken, and the one
+            # behind the last picture when that holds its metadata.
+            n, told = render.tidy_copy(part, abort=abort)
+            tries += 1
+            if cancel.stopped(abort):
+                discard()
+                return False, cancel.REASON
+            if n > b - a or n == told == b - a or tries > 9:
+                break
+            take += max(b - a - n, n - told, 1)
         if n != b - a:
             discard()
             return False, "copied %d frames, expected %d from frame %d" % (n, b - a, a)

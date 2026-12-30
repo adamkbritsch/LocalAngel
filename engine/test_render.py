@@ -1,7 +1,10 @@
 """Tests for render.py. Several assert the ABSENCE of things — that is the point."""
 import os
+import tempfile
+import threading
 import unittest
 
+import cancel
 import render
 import versions
 
@@ -128,6 +131,34 @@ class TestProfile7(unittest.TestCase):
         self.assertEqual(cmd[1], "-m")
         self.assertEqual(cmd[2], "2")
         self.assertLess(cmd.index("-m"), cmd.index("extract-rpu"))
+
+    def test_metadata_goes_behind_its_picture_however_the_stream_is_cut(self):
+        """probe.strays: "picture, the next one's headers, the first one's metadata"."""
+        nal = lambda kind, body: b"\0\0\0\1" + bytes([kind << 1, 1]) + body
+        sets = nal(32, b"v") + nal(33, b"sps") + nal(34, b"p")
+        p1, p2, p3 = [nal(k, b"\x80picture%d" % i) for i, k in enumerate((20, 1, 20))]
+        m1, m2, m3 = [nal(62, b"entry%d" % i) for i in range(3)]
+        good = sets + p1 + m1 + p2 + m2 + sets + nal(39, b"sei") + p3 + m3
+        self.assertEqual(b"".join(render.tidied([good])), good)
+        for stray, want in ((sets + p1 + m1 + p2 + sets + m2 + sets + p3 + m3, sets + p1 + m1 + p2 + m2 + sets + sets + p3 + m3),
+                            (sets + p1 + sets + m1, sets + p1 + m1 + sets)):
+            for size in range(1, len(stray) + 1):
+                got = b"".join(render.tidied(stray[i:i + size] for i in range(0, len(stray), size)))
+                # a zero in front of a start code goes with what stands before it
+                self.assertEqual(*[[x.rstrip(b"\0") for x in y.split(b"\0\0\1")] for y in (got, want)], size)
+                self.assertEqual(sorted(got), sorted(stray), "nothing added, nothing left out")
+
+    def test_metadata_that_cannot_be_read_out_says_why(self):
+        with tempfile.TemporaryDirectory() as d:
+            junk, out = os.path.join(d, "junk.mp4"), os.path.join(d, "r.bin")
+            with open(junk, "wb") as f:
+                f.write(b"not a film" * 100)
+            ok, why = render.extract_rpu(junk, out)
+            self.assertFalse(ok)
+            self.assertIn("junk.mp4", why)
+            stopped = threading.Event()
+            stopped.set()
+            self.assertEqual(render.extract_rpu(junk, out, abort=stopped), (False, cancel.REASON))
 
     def test_no_mode_for_an_already_single_layer_source(self):
         cmd = render.build_rpu_extract_command("dovi_tool", "/s.mkv", "/r.bin")

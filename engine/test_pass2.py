@@ -1146,6 +1146,9 @@ class CopyProofTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.out = os.path.join(self.tmp, "seg.hevc")
         self.copies = []
+        whole = mock.patch.object(pass2.probe, "strays", return_value=False)     # there is no film to look at
+        whole.start()
+        self.addCleanup(whole.stop)
 
     def run_with(self, lands, source_md5="a" * 32, count=None, a=480, b=1460, structure=None):
         """copy_segment with ffmpeg stood in for: `lands` maps a copy's -ss (None: no seek) to

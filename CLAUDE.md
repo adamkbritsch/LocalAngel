@@ -864,6 +864,11 @@ edition each counted from another moment.
   `probe.lead_of` knows how many; they are in no count, and their metadata and packets are left out.
   Where the packets' times do not tell (VC-1 has hardly any; a copied MPEG-2 disc repeats the first one's), it goes
   by which opening packets became a picture, by their place in the file (2026-12-30).
+- **A packet may hold no picture** (`probe.strays`, 2026-12-30: two of the 389 Dolby Vision films looked at, Back to the
+  Future and its third part, about once in ten seconds). Whoever joined them left a picture's metadata behind the
+  next picture's headers, in a packet of its own. The count is of pictures then, a copied stretch takes so many
+  packets more, and the metadata is put back behind its picture before dovi_tool sees it (`render.tidied`); it
+  threw it away, and the film was refused after its scan.
 - **dovi_tool opens a raw stream or an .mkv, nothing else.** An .mp4's Dolby Vision is read through a pipe
   (`render.extract_rpu`). Until 2026-12-30 such a film was scanned whole and then refused; the library has some.
 - **A film may misname its rate** (8 of the 790: 500/21, 42 whole milliseconds a frame, for one that runs

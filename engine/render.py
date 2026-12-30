@@ -948,8 +948,11 @@ def extract_rpu(source, out, mode=None, abort=None):
     (ok, why); why is cancel.REASON when `abort` ended it.
 
     dovi_tool opens a raw stream or an .mkv and nothing else. A film in another container (an .mp4)
-    is handed to it as its raw stream through a pipe: nothing of it lies on the disk twice."""
-    if source.lower().endswith(".mkv"):
+    is handed to it as its raw stream through a pipe: nothing of it lies on the disk twice. So is
+    one whose metadata does not lie behind its pictures (probe.strays), put in order on the way."""
+    import probe
+    stray = probe.strays(source, abort=abort)
+    if source.lower().endswith(".mkv") and not stray:
         r = procs.run_capture(build_rpu_extract_command(DOVI_TOOL, source, out, mode), abort=abort)
         if r.aborted:
             return False, cancel.REASON
@@ -958,16 +961,25 @@ def extract_rpu(source, out, mode=None, abort=None):
         with tempfile.TemporaryFile() as e1, tempfile.TemporaryFile() as e2:
             film = subprocess.Popen(build_es_command(FFMPEG, source), stdout=subprocess.PIPE, stderr=e1)
             try:
-                tool = subprocess.Popen(build_rpu_extract_command(DOVI_TOOL, "-", out, mode), stdin=film.stdout,
+                tool = subprocess.Popen(build_rpu_extract_command(DOVI_TOOL, "-", out, mode),
+                                        stdin=subprocess.PIPE if stray else film.stdout,
                                         stdout=subprocess.DEVNULL, stderr=e2)
             except OSError as e:
                 film.kill()
+                film.stdout.close()
                 film.wait()
                 return False, "dovi_tool could not be started: %s" % e
-            finally:
-                film.stdout.close()                # the tool's alone: ffmpeg must notice when it leaves
             stop = procs.watchdog([tool, film], abort, again=True)
             try:
+                try:
+                    for piece in tidied(iter(lambda: film.stdout.read(16 * 1024 * 1024), b"")) if stray else ():
+                        tool.stdin.write(piece)
+                    if stray:
+                        tool.stdin.close()
+                except OSError:
+                    pass                           # the tool has left; its own words say why
+                finally:
+                    film.stdout.close()            # the tool's alone: ffmpeg must notice when it leaves
                 tool.wait()
                 film.wait()
             finally:
@@ -983,6 +995,57 @@ def extract_rpu(source, out, mode=None, abort=None):
         if tool.returncode == 0 and film.returncode == 0 and os.path.exists(out):
             return True, ""
         return False, " ".join(x for x in said if x) or "dovi_tool ended with %s" % tool.returncode
+
+
+_METADATA = _START_CODE + b"\x7c"            # a Dolby Vision unit (type 62)
+
+
+def _tidy(data):
+    """PURE. `data` with each picture's metadata in front of the headers that stand before it."""
+    out, done, at = [], 0, data.find(_METADATA)
+    while at >= 0:
+        first = at
+        while True:
+            before = data.rfind(_START_CODE, done, first)
+            if before < 0 or data[before + 3] >> 1 & 63 not in (32, 33, 34):
+                break
+            first = before
+        if first < at:
+            end = data.find(_START_CODE, at + 3)
+            end = len(data) if end < 0 else end
+            out += [data[done:first], data[at:end], data[first:at]]
+            done = end
+        at = data.find(_METADATA, at + 4)
+    return b"".join(out) + data[done:] if out else data
+
+
+def tidied(pieces):
+    """An Annex B HEVC stream, a piece at a time, with every picture's Dolby Vision metadata right behind
+    that picture (probe.strays). Nothing is added and nothing left out."""
+    carry = b""
+    for piece in pieces:
+        data = carry + piece
+        cut = data.rfind(_START_CODE, 0, len(data) - 1)
+        while cut > 0 and data[cut + 3] >> 1 & 63 >= 32:       # up to a picture: headers and what follows them stay together
+            cut = data.rfind(_START_CODE, 0, cut)
+        if cut <= 0:
+            carry = data
+            continue
+        yield _tidy(data[:cut])
+        carry = data[cut:]
+    if carry:
+        yield _tidy(carry)
+
+
+def tidy_copy(path, abort=None, chunk=16 * 1024 * 1024):
+    """A copied stretch put in that order, in place. (its pictures, how many of them have metadata)."""
+    n, tidy = 0, path + ".tidy"
+    with open(path, "rb") as f, open(tidy, "wb") as g:
+        for piece in tidied(iter(lambda: b"" if abort is not None and abort.is_set() else f.read(chunk), b"")):
+            n += piece.count(_METADATA)
+            g.write(piece)
+    os.replace(tidy, path)
+    return hevc_frame_count(path, abort=abort), n
 
 
 def source_frame_count(path, ffmpeg=None, abort=None, chunk=16 * 1024 * 1024):
