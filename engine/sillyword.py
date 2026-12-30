@@ -52,7 +52,7 @@ _CALLS = re.compile(r"(?:\b(?:oh+|o|ooh|ah+|aw+|yeah|nah|hey|wow|ugh|uh|um|jeez)
 _JOINS = re.compile(r"\b(?:and|but|so|then|because|'cause|cause)\s$", re.I)
 _CUT_OFF = re.compile(r"\s*(?:$|[.!?,;:\u2026\u2014\"\u201d\u266a]|--?(?:\s|$)|almighty\b(?!\s+\w))", re.I)
 _SWEARING = re.compile(r"\b(?:(?:fuck|fudg|flapp|frizzl|flipp|freak|frigg)in[g'\u2019]?|bloody|(?:god)?damn(?:ed)?|dagnab|googly|doggone"
-                       r"|darn|jesus)\s$", re.I)
+                       r"|darn|jesus|arsing|blooming|blasted|ruddy|flaming)\s$", re.I)
 _WHO = r"(?:you|i|he|she|it|we|they|that|this|these|those|there|anyone|anybody)\b"
 # What somebody does. A question turned round ("... did you see that?") is not about him.
 _DOES = re.compile(
@@ -67,7 +67,9 @@ _DOES = re.compile(
     r"[a-z]+(?:[^s\W]s|ed)\b(?!['\u2019]))", re.I)
 # Behind these it is "Lord": "a ...", "no ...", "our almighty ...".
 _A_LORD = re.compile(r"\b(?:an?|the|no|one|any|every|another|your|our|his|her|their|my|whose|little|poor|almighty|living|loving|true|merciful"
-                     r"|vengeful|jealous|angry|cruel|heavenly|help me)\s$", re.I)
+                     r"|vengeful|jealous|angry|cruel|heavenly|help me)\s$"
+                     # "my dear sweet ...": a word between them that says what he is like.
+                     r"|\b(?:an?|the|no|one|any|every|another|your|our|his|her|their|my|whose)\s(?:(?:dear|old|sweet|great|big|good|kind|real|one|only|own|same|new|[a-z]+(?:ing|ful|less|ous|y))\s){1,2}$", re.I)
 _TOLD_HER = re.compile(r"\b(?:tell|tells|told|telling|ask|asked|remind|reminded|promise|promised|show|showed|taught) (?:her|his)\s$", re.I)
 # Spoken TO: "Thank you, ...", "Are you there, ...?", "Dear ..., please help my son."
 _SPOKEN_TO = re.compile(
@@ -194,6 +196,13 @@ def _balls(before, after):
     return ("knees",) if _OF_SOMEBODY.search(before) else ("nerve",)
 
 
+def _cursed(before, after):
+    """"... off", "... it", "... the lot of you": what is wished on somebody. () where it is a name for him."""
+    if re.match(r"\s+off\b", after, re.I):
+        return ("buzz",)
+    return ("bother",) if not re.search(r"[\w'\u2019]\s*$", before) and re.match(r"\s+(?:it|that|this|you|him|her|them|the|all)\b", after, re.I) else ()
+
+
 # WHAT VIDANGEL ALONE MUTES. It cuts by time, so any word can be under it, and our own list
 # (lexicon.py) knows none of these. The same plain word at every level, unless a list has its own.
 OTHERS = {
@@ -249,14 +258,26 @@ OTHERS = {
     else ("made a mess",),
     "pooping": ("going potty",), "buttocks": ("behind",), "clitoris": ("knee",),
     "cunnilingus": ("kissing",), "fellatio": ("kissing",),
-    "bugger": lambda b, a: ("buzz",) if re.match(r"\s+off\b", a, re.I) else ("rascal",),
-    "sod": lambda b, a: ("buzz",) if re.match(r"\s+off\b", a, re.I) else ("fella",),
+    "bugger": lambda b, a: _cursed(b, a) or ("rascal",),
+    "sod": lambda b, a: _cursed(b, a) or ("fella",),
     "tosser": ("twit",), "tossers": ("twits",),
+    "arsing": lambda b, a: ("goofing",) if re.match(r"\s+(?:about|around)\b", a, re.I) else ("awful",) if re.search(r"\ban $", b, re.I) else ("blooming",),
     "lord": lambda b, a: ("grief",) if re.search(r"\bgood $", b, re.I) else ("goodness",),
     "lords": ("goodness",), "lordy": ("goodness",),
 }
+
+
+def _nothing(before, after):
+    """"It means ... all": nothing at all. "... all of you!" is a curse, and its word stays the word's own."""
+    if re.search(r"(?:\b(?:is|was|be|been|there's|it's|that's|means?|meant|know|knows|knew|do|does|did|done|doing|get|gets|got|have|has|had|see|saw|say|says|said|hear|heard|for|with|about|to|worth|earn\w*|make|makes|made"
+                 r"|pay|pays|paid|give|gives|gave|left|than|or|absolutely|sweet|find|found|change[sd]?|eat|ate|sell|sold|tell|tells|told|learn\w*|remember\w*|understand\w*) )$", before, re.I):
+        return ("nothing at all",)
+    return ("nothing at all",) if re.search(r"\w[^.!?]*$", before) and _ENDS.match(after) else ()
+
+
 # The same of two words.
 OTHER_PHRASES = {
+    "sod all": _nothing, "bugger all": _nothing, "fuck all": _nothing, "damn all": _nothing,
     "jerk off": ("goof off",), "jerks off": ("goofs off",), "jerked off": ("goofed off",),
     "jerking off": ("goofing off",), "jack off": ("goof off",), "jacks off": ("goofs off",),
     "jacked off": ("goofed off",), "jacking off": ("goofing off",), "oral sex": ("kisses",),
@@ -578,6 +599,8 @@ def slots(text, uses=None, table=None, whole=False):
                    for w in _ONE_WORD.finditer(m.group(0))]
             left, right = bare(text[:m.start()]), bare(text[m.end():])
             some = choices(left, right) if callable(choices) else choices
+            if not some:
+                continue                    # not what is meant here
             new = table.mild(pick(key, some, text[:m.start()]), left, right).split(" ")
             i = j = 0
             while i < min(len(old), len(new)) and not old[i][0] and old[i][1] == new[i].lower():

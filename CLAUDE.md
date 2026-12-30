@@ -1248,6 +1248,10 @@ keeps its sound carries none, because the line is heard. They are burned into th
   takes there and the caption printed it; the word is on the list now. Do not read "what was muted" off the transcript's word times:
   they run up to 1.6 s a word and overlap.
 - **A scene's own mute hides nothing.** That is the case the rule was dictated for.
+- **What a subtitle of a level does not say is not said there either** (2026-12-30: "naked" was "undressed" to read and still
+  heard). `lineword.unsaid(words)` is the one table for both: the places of a line its rules word for the level although nothing
+  is muted there, each with the word list's severity. No second list of such words. In a muted word's own place `slots` says
+  what `fit` prints (`_laddered`).
 - **But each line is worded for the edition's level** (`engine/lineword.py`, the last thing
   `pass2.spoken_for` does, 2026-12-28), so what is printed and what a voice may speak are the
   same rows. Until then Pulp Fiction's sexual lines and the shouts of its assault were

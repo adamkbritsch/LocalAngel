@@ -48,11 +48,13 @@ looked at only in such a scene.
 
 Everything here is PURE. Never a gate: pass2 keeps the film's own lines out of the render, not
 the render out of the world, if this ever fails."""
+import difflib
 import re
 
 import captions
 import cleartalk
 import describe
+import pairs
 import plainword
 import sillyword
 import timing
@@ -344,7 +346,7 @@ _EXPLICIT = [(re.compile(p, re.I), to) for p, to in (
        (r"\bporn(?:os?|ography)?\b", _BELOW("bad movies")),
        (r"\bbrothel(s?)\b", _BELOW(r"roadhouse\1")),
        (r"\bpimp(s?)\b(?! my\b)", _BELOW(r"crook\1")),
-       (r"\bskank\b", _BELOW("floozy")), (r"\bskanks\b", _BELOW("floozies")), (r"\bskanky\b", _BELOW("trashy")),
+       (r"\bskank\b", _to(KEEP, "floozy", "hooligan")), (r"\bskanks\b", _to(KEEP, "floozies", "hooligans")), (r"\bskanky\b", _BELOW("trashy")),
        (r"\bperv(?:ert)?(s?)\b", _BELOW(r"creep\1")), (r"\bpervy\b", _BELOW("creepy")),
        (r"\b(?:child )?molester(s?)\b|\bp(?:a)?edophile(s?)\b", _BELOW(
            lambda m: "bad men" if m.group(0).lower().endswith("s") else "bad man")),
@@ -636,6 +638,24 @@ def _marked_word(word):
     return word if any(p.search(word) for p, _to_ in _EXPLICIT) else OPEN + word + CLOSE
 
 
+def _laddered(text, grade, table):
+    """PURE. The muted words that the ladder words (_EXPLICIT) and no pair has, each as the subtitle has it: the voice says
+    what is read. Where what stands for it depends on the line (sillyword's functions), or comes with an article, it is left
+    to the word lists."""
+    def put(m):
+        word = m.group(1).lower()
+        first = next(((p, to) for p, to in _EXPLICIT if p.fullmatch(word)), None)
+        if first is None or word in pairs.LISTED or callable(table.words.get(word)):
+            return m.group(0)
+        to = first[1][SOFT if grade == SOFT else PLAIN]
+        new = word if to is None else first[0].sub(to, word)
+        if new == word or re.match(r"(?:an?|the) ", new):
+            return m.group(0)
+        begins = m.group(1)[:1].isupper() and not re.search(r"\w", m.string[:m.start()])
+        return sillyword.BEGIN + (new[:1].upper() + new[1:] if begins else new) + sillyword.END
+    return re.sub("%s([^%s]*)%s" % (OPEN, CLOSE, CLOSE), put, text)
+
+
 def _act(sentence, kinds, grade, slot=False, silly=False):
     """PURE. The muted word that IS the act, worded for the level: by the scene it is said in.
     An insult ("... you!") is not one, and is left to the word list. `slot`: what stands for the
@@ -831,6 +851,7 @@ def word_sentence(sentence, kinds, grade, answers=False, silly=False):
             return None, "sexual"
         sentence = pattern.sub(new, sentence)
     if sentence != was:                 # "an erotic dance" is "a romantic dance"
+        sentence = cleartalk.one_article(sentence)
         sentence = re.sub(r"\b([Aa]) (?=[aeio][a-z])(?!one\b|once\b|eu)", r"\1n ", sentence)
         sentence = re.sub(r"\b([Aa])n (?=[b-df-hj-np-tv-z][a-z])(?!hour|honest|honou?r|heir)", r"\1 ", sentence)
     if "assault" in kinds or "said" in kinds:
@@ -848,8 +869,8 @@ def word_sentence(sentence, kinds, grade, answers=False, silly=False):
 
 
 def _capital(text):
-    m = re.search(r"[A-Za-z%s]" % MASK, text)
-    return text if not m or m.group(0) == MASK else text[:m.start()] + text[m.start()].upper() + text[m.start() + 1:]
+    m = re.search(r"[A-Za-z0-9%s]" % MASK, text)          # behind a number nothing begins
+    return text if not m or not m.group(0).isalpha() else text[:m.start()] + text[m.start()].upper() + text[m.start() + 1:]
 
 
 def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None, table=plainword.TABLE):
@@ -888,6 +909,37 @@ def seed(text, muted=None):
     return sillyword.seed(_mark(str(text or ""), muted))
 
 
+def unsaid(words):
+    """PURE. [(first, last, severity)]: the places in one line (its words, as they were written or heard) that no subtitle of it
+    says although nothing there is muted, because a rule above words them for the level: "naked" is "undressed" at PG. Such a
+    word is changed in the sound at that level too, so that both say the same (decided 2026-12-30). THIS IS THE ONE TABLE FOR
+    BOTH: no list of words beside it. `severity` is the word list's (lexicon.TIERS, "sexual"): 3 at every level, 2 at PG and
+    G, 1 at G alone. A word the word list mutes itself is in it like any other."""
+    words = [" ".join(str(w or "").replace("\u2019", "'").split()) or "-" for w in words or []]
+    found, at, begins = [0] * len(words), 0, set()
+    flat = lambda w: re.sub(r"[^a-z0-9']", "", w.lower()).strip("'")       # noqa: E731
+    for s in _SENTENCE.split(" ".join(w.replace(" ", "_") for w in words)):
+        old = [flat(w) for w in s.split(" ")]
+        begins.add(at)
+        for severity, grade in ((1, SOFT), (2, PLAIN), (3, LITERAL)):
+            said = word_sentence(s, frozenset(), grade)[0]
+            new = [flat(w) for w in (said or "").split()]
+            for what, a, b, _c, _d in difflib.SequenceMatcher(None, old, new, False).get_opcodes():
+                while what != "equal" and a < b and old[a] in ("", "a", "an", "the", "some"):
+                    a += 1
+                for i in range(a, b) if what in ("replace", "delete") else ():
+                    if old[i]:
+                        found[at + i] = severity
+        at += len(old)
+    out = []
+    for i, severity in enumerate(found):
+        if severity and i not in begins and out and out[-1][1:] == (i - 1, severity):
+            out[-1] = (out[-1][0], i, severity)
+        elif severity:
+            out.append((i, i, severity))
+    return out
+
+
 def _strength(moments, lo, hi):
     """PURE. How strong the film's list calls what is muted between two frames, for a word no list of ours has: one of
     everyday.default's kinds, or None where it says nothing or more than one thing."""
@@ -918,7 +970,7 @@ def slots(row, moments, tier, silly=None, wording=None, mutes=None):
     for turn in lines if len(lines) > 1 and all(_TURN.match(x) for x in lines) else [text]:
         for s in _SENTENCE.split(" ".join(_TURN.sub("", turn).split())):
             s = _BROKEN_OFF.sub("...", s)
-            out.append(sillyword.slots(_act(s, kinds, grade, slot=True, silly=table is sillyword.SILLY), uses, table))
+            out.append(sillyword.slots(_laddered(_act(s, kinds, grade, slot=True, silly=table is sillyword.SILLY), grade, table), uses, table))
     return " ".join(out)
 
 

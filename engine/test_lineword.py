@@ -735,5 +735,66 @@ class Rows(unittest.TestCase):
         self.assertEqual(lineword.fit(None, None, RATE, None)[0], [])
 
 
+class OneTableForBoth(unittest.TestCase):
+    """What a subtitle of a level does not say is not said there either."""
+
+    def said(self, line):
+        words = line.split()
+        return [(" ".join(words[a:b + 1]), severity) for a, b, severity in lineword.unsaid(words)]
+
+    def test_what_no_subtitle_says_has_its_place_and_how_strong_it_is(self):
+        for line, want in (("Mabel was naked in the garden.", [("naked", 2)]), ("It was sperm, not milk.", [("sperm,", 2)]), ("Late. He had an erection. So what?", [("erection.", 3)]),
+                           ("She is a virgin and proud.", [("virgin", 1)]), ("You turn me on, Mabel.", [("turn", 2), ("on,", 2)]), ("Nude? \u201cNaked!\u201d", [("Nude?", 2), ("\u201cNaked!\u201d", 2)])):
+            self.assertEqual(self.said(line), want, line)
+
+    def test_an_innocent_line_has_none(self):
+        for line in ("It's the naked truth.", "A sperm whale swam by.", "Mabel isn\u2019t here. Is she?", "", "5, 6, 7."):
+            self.assertEqual(self.said(line), [], line)
+        self.assertEqual(lineword.unsaid(None), [])
+
+    def test_it_agrees_with_what_the_subtitle_shows(self):
+        for tier, least in (("G", 1), ("PG", 2), ("PG-13", 3)):
+            for word in ("naked", "sperm", "erection", "virgins", "rapist", "stripper", "horny", "garden", "kiss"):
+                line = "We saw the %s there." % word
+                shown = texts([row(0, line)], [], tier, heard=True)
+                self.assertEqual(shown != [line], any(s >= least for _a, _b, s in lineword.unsaid(line.split())), (tier, word))
+
+    def test_the_voice_says_the_subtitles_word(self):
+        for tier in ("G", "PG"):
+            for word in ("naked", "sperm", "condoms", "molested", "nipples", "masturbating", "molester"):
+                r = dict(row(0, "Mabel said %s to them." % D), muted=[word])
+                self.assertEqual([lineword.sillyword.bare(lineword.slots(r, [], tier))], texts([r], [], tier, heard=True), (tier, word))
+
+
+class Clumsy(unittest.TestCase):
+    """Lines that came out crooked in a whole film (2026-12-30)."""
+
+    def shown(self, line, *muted, tier="G"):
+        return texts([dict(row(0, line), muted=list(muted))], [], tier, heard=True)
+
+    def test_all_of_nothing_is_nothing(self):
+        for word in ("sod", "bugger", "fuck"):
+            for tier in ("G", "PG", "PG-13"):
+                self.assertEqual(self.shown("It means %s all, Mabel." % D, word, tier=tier), ["It means nothing at all, Mabel."])
+                r = dict(row(0, "It means %s all." % D), muted=[word])
+                self.assertEqual(lineword.sillyword.bare(lineword.slots(r, [], tier)), "It means nothing at all.")
+        self.assertEqual(self.shown("%s all of you!" % D, "sod"), ["Bother all of you!"])
+        self.assertEqual(self.shown("%s it." % D, "sod"), ["Bother it."])
+        self.assertEqual(self.shown("You silly %s." % D, "sod"), ["You silly fella."])
+
+    def test_no_word_has_two_articles(self):
+        for line, want in (("No blow job, then.", "No kiss, then."), ("My orgasm was late.", "My good time was late."), ("Mabel's erection.", "Mabel's crush."), ("It's an orgasm.", "It's a good time."),
+                           ("Her orgasm.", "Her good time.")):
+            self.assertEqual(self.shown(line), [want])
+
+    def test_nothing_begins_behind_a_number(self):
+        self.assertEqual(self.shown("4, dinner. 5, blow job."), ["4, dinner. 5, a kiss."])
+
+    def test_he_is_sworn_by_with_a_word_before_him(self):
+        self.assertEqual(self.shown("My arsing %s in a box!" % D, "God"), ["My arsing Lord in a box!"])
+        self.assertEqual(self.shown("My %s %s in a box!" % (D, D), "arsing", "God"), ["My blooming Lord in a box!"])
+        self.assertEqual(self.shown("Stop %s about." % D, "arsing"), ["Stop goofing about."])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -264,7 +264,7 @@ _ANSWERS = re.compile(r"^(?:what|what's (?:that|this)|who|who's that|why|where|w
                       r"never mind|really|please)(?: (?:sir|man|ma'am|no|what|who))*$")
 
 # ---- the act: one harmless thing ------------------------------------------------------------------------
-_JOB = re.compile(r"\b(?P<a>an? |some |the |any |another |good )?(?P<w>(?:%s)?(?:blow|hand|rim|foot)(?:%s)?[ -]?jobs?|oral(?: sex| pleasure)?|sloppy (?:top|head)|"
+_JOB = re.compile(r"\b(?P<a>(?:an?|some|the|any|another|good|no|my|your|his|their|our|its|every|each|one|free|first|last|next|quick|little|great|best) )?(?P<w>(?:%s)?(?:blow|hand|rim|foot)(?:%s)?[ -]?jobs?|oral(?: sex| pleasure)?|sloppy (?:top|head)|"
                   r"deep throat|lap dances?)\b" % (OPEN, CLOSE), re.I)
 _HEAD = re.compile(r"\b(give|gives|giving|gave|given|get|gets|getting|got) (?:(me|you|him|her|us|them|\w+) )?(?:(?:some|good|great) )?head\b(?! (?:start|of|to|on)\b)", re.I)
 _FEET = re.compile(r"\b(?:foot|feet|toes?)\b", re.I)
@@ -279,18 +279,34 @@ def job(text, thing):
     """PURE. An act that has a name, as the harmless thing of this talk."""
     def named(m):
         many = m.group("w").lower().endswith("s")
-        a = (m.group("a") or "").lower()
+        a = m.group("a") or ""
         if thing == "kiss":
             new = "kisses" if many else "kiss"
         else:
             new = "foot rubs" if many else "foot rub"
         if many:
-            a = "" if a in ("a ", "an ") else a
-        elif not a or a == "some ":
-            a = "a "
+            a = "" if a.lower() in ("a ", "an ") else a
+        elif not a or a.lower() in ("some ", "an "):
+            a = "A " if a[:1].isupper() else "a "
         return a + new
     text = _HEAD.sub(lambda m: " ".join(x for x in (m.group(1), m.group(2), "a " + ("kiss" if thing == "kiss" else "foot rub")) if x), text)
-    return _JOB.sub(named, text)
+    return one_article(_JOB.sub(named, text))
+
+
+_TWO = re.compile(r"\b(no|my|your|his|their|our|its|every|each|another|some|any|the|an?|[\w']+['\u2019]s|her) an? (?=[a-z])", re.I)
+_IS = re.compile(r"(?:it|that|this|he|she|what|there|here|who|where|how|let|everything|nothing|something|everybody|somebody|one)['\u2019]s$", re.I)
+_GIVES_HER = re.compile(r"\b(?:giv\w*|gave|get\w*|got|buy\w*|bought|bring\w*|brought|offer\w*|ow\w+|promis\w*|show\w*|want\w*|ask\w*|wish\w*|sen[dt]\w*|call\w*|mak\w+|made|tell\w*|told|was|is|on|for|with|to|of|at) $", re.I)
+
+
+def one_article(text):
+    """PURE. "no a kiss", "my a good time" -> "no kiss", "my good time": what a rule put in brought its own article. "Give her a
+    kiss" and "it's a kiss" are right as they are."""
+    def put(m):
+        word = m.group(1)
+        if _IS.match(word) or word.lower() == "her" and _GIVES_HER.search(text[:m.start()]):
+            return m.group(0)
+        return word + " "
+    return _TWO.sub(put, text)
 
 
 def act(text, raw, thing):

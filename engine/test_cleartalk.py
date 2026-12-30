@@ -46,6 +46,14 @@ class TheAct(unittest.TestCase):
         self.assertNotIn("foot rub", " ".join(got[1:]))
 
 
+class OneArticle(unittest.TestCase):
+
+    def test_the_thing_fits_the_word_before_it(self):
+        for line, want in (("No oral sex.", "No foot rub."), ("Her blow job was late.", "Her foot rub was late."), ("Give her a blow job.", "Give her a foot rub."), ("Mabel's blow job.", "Mabel's foot rub."),
+                           ("It's oral sex.", "It's a foot rub."), ("5, blow job.", "5, a foot rub."), ("Some blow jobs.", "Some foot rubs.")):
+            self.assertEqual(cleartalk.job(line, "rub"), want)
+
+
 class WhatIsLeftOut(unittest.TestCase):
     def test_a_body_a_fluid_or_a_double_meaning(self):
         for line in ("He has a tight little bottom.", "It dripped down her chin.", "I'm almost there.", "You want me to swallow?",
