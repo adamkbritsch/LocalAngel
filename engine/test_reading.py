@@ -142,6 +142,39 @@ class ReadingTests(unittest.TestCase):
             self.assertIsNone(reading.kept(FILM, LX, self.d))
 
 
+class JudgeTests(unittest.TestCase):
+    """Another judge of single sentences moves the kinds a reading answers for, on Trust, and nothing else (2026-12-30)."""
+
+    def setUp(self):
+        self.clear()
+        self.addCleanup(self.clear)
+        judge = mock.Mock(grade=mock.Mock(return_value="G"), floor=mock.Mock(side_effect=lambda t: ("torture",) if "rope" in t["description"] else ()))
+        p = mock.patch.object(plan, "JUDGE", judge)
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def clear():
+        plan._graded.cache_clear()
+        plan._too_much.cache_clear()
+
+    def test_it_is_asked_about_those_kinds_on_trust_alone(self):
+        kiss, rope = _tag(9, "nudity", 13, "Kissing", "Two people kiss.", 400), _tag(8, "violence", 14, "Non-graphic Violence", "A man pulls a rope tight.", 500)
+        tags, on = FILM + [kiss, rope], {"set": {k: "trust" for k in plan.TRUSTED}, "rule": 3}
+        now = lambda p, l: [plan.action_for(p, t, LX, l) for t in tags]
+        got = {l: now(on, l) for l in LEVELS}
+        off = {l: (now({"set": {"trust": False}, "rule": 3}, l), now({"set": {"violence": True}, "rule": 3}, l)) for l in LEVELS}
+        with mock.patch.object(plan, "JUDGE", plan.levels):
+            self.clear()
+            for l in LEVELS:
+                self.assertEqual(off[l], (now({"set": {"trust": False}, "rule": 3}, l), now({"set": {"violence": True}, "rule": 3}, l)))
+                self.assertEqual([(t["tag_id"], a) for t, a, b in zip(tags, got[l], now(on, l)) if a != b], [(4, "keep"), (1, "keep")], "the two shots, and not the belt, the kiss or the word")
+        self.clear()
+        self.assertEqual(plan.hard(rope, plan.group_of(rope)), ("torture",), "its own hard rules hold too")
+        self.assertTrue(plan.hard(FILM[3], plan.group_of(FILM[3])), "and today's")
+        self.assertFalse(plan.unjudged(rope, plan.group_of(rope), LX, "PG-13"), "but only on Trust")
+
+
 class WeighsTests(unittest.TestCase):
     """Is a film read at all before it is decided?"""
 

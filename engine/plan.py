@@ -97,10 +97,28 @@ def section_of(group):
 RULE = 3
 
 
+# WHO JUDGES A SENTENCE ON TRUST for the kinds of READ (grade and floor, as levels has them). Its grade is what the page counts
+# by until the film is read, and the limit of the reading: one step milder at most. Everything else, and everything with
+# Trust off, asks `levels` itself, so another judge here moves nothing but those kinds on Trust (decided 2026-12-30).
+JUDGE = levels
+
+
+def _judge(root):
+    return JUDGE if _WEIGHED.get(root) in READ else levels
+
+
 @functools.lru_cache(maxsize=65536)
 def _graded(mapped_to, root, leaf, kind, assault, description):
-    return levels.grade({"mapped_to": mapped_to, "root": root, "leaf_id": leaf, "type": kind,
-                         "assault": assault, "description": description})
+    return _judge(root).grade({"mapped_to": mapped_to, "root": root, "leaf_id": leaf, "type": kind,
+                               "assault": assault, "description": description})
+
+
+@functools.lru_cache(maxsize=65536)
+def _too_much(mapped_to, root, leaf, kind, assault, description):
+    """PURE. The hard rules of a scene on Trust: the floor's, and those of whoever judges it there."""
+    held = _on_the_floor(mapped_to, root, leaf, kind, assault, description)
+    return held or JUDGE is not levels and _judge(root) is JUDGE and JUDGE.floor({
+        "mapped_to": mapped_to, "root": root, "leaf_id": leaf, "type": kind, "assault": assault, "description": description}) or ()
 
 
 def _seen(tag):
@@ -162,8 +180,8 @@ def read_for(group):
 
 
 def hard(tag, group):
-    """PURE. The kinds of levels.FLOOR an entry has. No word has one, and nothing that is only heard."""
-    return () if group["kind"] == "word" or group.get("root") in vidangel.HEARD.values() else _on_the_floor(*_seen(tag))
+    """PURE. The hard rules an entry stands under on Trust, () for none. No word has one, and nothing that is only heard."""
+    return () if group["kind"] == "word" or group.get("root") in vidangel.HEARD.values() else _too_much(*_seen(tag))
 
 
 def alone(tag, group, lx):

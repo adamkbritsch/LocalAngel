@@ -142,7 +142,8 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
     on Trust. One reading serves every level. It is kept beside the film's list (`~/.expurgate/vidangel/readings`, named by the list and by `MARK`,
     who read it) and lies on each entry as `read`.
   - `plan.judged` is the one place that asks: the entry's `read`, else its sentence (`plan.alone`: `levels.grade`; a word, and
-    what is only heard, goes by the level's own table). Without an answer it is filtered. A reading may be as strict as it
+    what is only heard, goes by the level's own table). Another judge of single sentences goes into `plan.JUDGE`: it is asked
+    for the kinds of `plan.READ` on Trust and nowhere else, so nothing moves with Trust off. Without an answer it is filtered. A reading may be as strict as it
     likes and one level milder than the sentence at most, never where a hard rule stands (`reading.limited`), and what is on
     the floor (`plan.hard`) is filtered whatever anybody says. `plan.unjudged` is what is done without Trust.
   - A film is read in the background once it is on the list (`server.read_soon`, one after the other); its page counts by
