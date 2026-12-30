@@ -38,8 +38,9 @@ LOOK_S = 0.5                    # a still every half second...
 FURTHEST_S = 6.0                # ...for a slot at most, whatever is there
 BLOOD_S = 12.0                  # ...and where it was there to the last of them, for blood alone as far as this
 ROUNDS = (2, 6, 12)             # as many of them have been asked for after each round: a round loads the model once
-BLOOD_ROUNDS = (2, 12)          # ...and of those for blood
-QUIET = 2                       # so many "no" in a row end the look on a side
+BLOOD_ROUNDS = (3, 12)          # ...and of those for blood
+QUIET = 2                       # so many "no" in a row end the look on a side...
+BLOOD_QUIET = 3                 # ...and so many the look for blood: one that flickers must not decide
 
 _BODY = "a naked or half naked person, or people having sex"
 _HURT = ("blood, an open wound, a dead or badly hurt person, or somebody being hit, choked, held down or threatened "
@@ -223,17 +224,22 @@ def _still_there(row, said):
 
 
 def _blood_until(row, said, never):
-    """PURE. (how many looks further out have blood without a break, is the look over). A frame nobody may look at is passed over as
-    if it had: the last look before it said yes, and in doubt it is black."""
-    n = 0
-    for f in row["further"]:
-        if not no_look(never, f):
-            if (f, BLOOD) not in said:
-                return n, False
-            if not _YES.match(said[(f, BLOOD)] or ""):
-                return n, True
-        n += 1
-    return n, True
+    """PURE. (how many looks further out there are up to the last with blood, is the look over). A frame nobody may look at counts
+    as one with blood where the look before it had it: in doubt it is black."""
+    last, quiet = 0, 0
+    for n, f in enumerate(row["further"], 1):
+        if no_look(never, f):
+            last = last if quiet else n
+            continue
+        if (f, BLOOD) not in said:
+            return last, False
+        text = said[(f, BLOOD)]
+        if text is None:
+            return last, True
+        last, quiet = (n, 0) if _YES.match(text) else (last, quiet + 1)
+        if quiet >= BLOOD_QUIET:
+            break
+    return last, True
 
 
 def _ask_for(wanted, rounds, said, ask, record):

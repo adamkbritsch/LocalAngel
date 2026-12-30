@@ -448,9 +448,9 @@ seconds of film between two slots of one fight. A written word is exact and is i
   still every half second, 6 s at most and never past a cut, the describing model says yes or no: is what the mark
   is for still there (blood, somebody hurt or threatened, a body, a needle; never a kiss or a neckline)? The black goes
   on to half a second after the last yes; two "no" end it. **Where the last of the six seconds still says yes it goes on
-  for blood alone**, 12 s from the mark at most, with a question of its own ("blood or an open wound"), and the first look
-  that says no ends it: a face with blood on it stood in a mirror for four seconds between two black screens of Pulp
-  Fiction, and a man who only holds a gun must not carry the black on. Never beside a mark for a body or a needle alone:
+  for blood alone**, 12 s from the mark at most, with a question of its own ("blood or an open wound"), and three
+  "no" in a row end it (one alone does not: that face got yes, yes, yes, no, yes): a face with blood on it stood in a
+  mirror for four seconds between two black screens of Pulp Fiction, and a man who only holds a gun must not carry the black on. Never beside a mark for a body or a needle alone:
   blood is not what those are for. No model, no card or no answer: the edge stays where it is
   and the scan says so. The answers are kept in the scan's folder (`beside/`). MEASURED on the Ally: Drive 82 stills in
   3 minutes, 8 s more black (blood on a vest, a dead man); Pulp Fiction 457 in 11 minutes, 44 s more, of it 2.5 s for

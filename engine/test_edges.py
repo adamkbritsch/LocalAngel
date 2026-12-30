@@ -350,9 +350,28 @@ class BloodGoesOnTests(unittest.TestCase):
         self.assertEqual([(r["edge"], r["blood"]) for r in self.said["rows"]], [("start", 4)])
         self.assertEqual(self.moments[0]["vidangel"]["marked"], [1000, 1200])
 
-    def test_one_look_without_it_is_enough(self):
-        """Not the two that end the first six seconds."""
-        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 4800), blood=(1344, 1368, 1380)), [(1000, 1356)])
+    def test_three_looks_without_it_in_a_row_end_it(self):
+        """One more than ends the first six seconds: a small face in the dark flickers in the model's eyes."""
+        for blood, end in (((1344,), 1356), ((1344, 1368, 1380), 1392), ((1344, 1380), 1392), ((1344, 1392, 1404), 1356), ((1380,), 1344)):
+            self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 4800), blood=blood), [(1000, end)], blood)
+        self.assertEqual(self.of_blood(), self.END[:3], "and nobody is asked about a fourth")
+
+    def test_the_face_in_the_mirror(self):
+        """The real answers about eight stills of Pulp Fiction (frame, second), 2026-12-30. The looks lie two frames beside them; what
+        no still tells of counts as a no. Six and a half seconds stayed open with the first no as the end, and the face in them."""
+        stills = ((168671, 7035.0, "No."), (168719, 7037.0, "No."), (168767, 7039.0, "No."), (168803, 7040.5, "Yes."),
+                  (168827, 7041.5, "No."), (168839, 7042.0, "Yes."), (168851, 7042.5, "Yes."), (168861, 7042.9, "Yes."))
+        rate, shots = "24000/1001", [[166000, 168671], [168671, 170275], [170275, 173000]]
+        before, after = scene("a", 166848, 168666), scene("b", 169006, 172638)
+
+        def ask(asks):
+            return dict(((f, q), next((says for at, _s, says in stills if abs(at - f) <= 3), "No.") if q == edges.BLOOD
+                         else "Yes." if 168700 < f < 169006 else "No.") for f, q in asks), ""
+        edges.beyond([before, after], shots, rate, ask)
+        edges.scraps([before, after], shots, rate)
+        self.assertEqual((before["end_frame"], after["start_frame"]), (168671, 168790))
+        self.assertLess((after["start_frame"] - before["end_frame"]) * 1001 / 24000.0, 6.0)
+        self.assertEqual([(c["start_frame"], c["end_frame"]) for c in edges.joined([before, after], rate)], [(168671, 168790)])
 
     def test_twelve_seconds_and_no_further(self):
         self.assertEqual(self.look(scene("a", 1000, 1200), blood=range(0, 7200)), [(712, 1488)])
@@ -411,6 +430,9 @@ class BloodGoesOnTests(unittest.TestCase):
         self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=range(1344, 1400), never=[(1392, 1500)]), [(1000, 1488)])
         self.assertEqual(self.of_blood(), [f for f in self.END if f < 1392])
         self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=(1344,), never=[(1392, 1500)]), [(1000, 1356)])
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=(1344, 1356), never=[(1380, 1500)]), [(1000, 1368)],
+                         "a no right before it: nothing speaks for blood there")
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 7200), blood=(1344, 1404), never=[(1368, 1392)]), [(1000, 1416)])
 
     def test_as_far_as_it_may_go_two_scenes_may_be_one_black_screen(self):
         """`unlooked` asks scenes together that `joined` could make one of: each may now go twelve seconds towards the other."""
