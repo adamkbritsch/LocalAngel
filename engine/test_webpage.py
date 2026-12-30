@@ -2,7 +2,9 @@
 what a film's line reads. Run in node where there is one; the pages themselves are looked at."""
 import json
 import os
+import re
 import shutil
+import struct
 import subprocess
 import unittest
 
@@ -263,6 +265,28 @@ class NameTests(unittest.TestCase):
             page = f.read()
         self.assertIn("<title>LocalAngel</title>", page)
         self.assertIn('<meta name="apple-mobile-web-app-title" content="LocalAngel">', page)
+
+
+class IconTests(unittest.TestCase):
+    def test_every_icon_is_there_and_asked_for_by_its_newest_address(self):
+        """Browsers and home screens keep an icon by its address, so a new drawing gets another word after the ?."""
+        named = []
+        for name in ("index.html", "app.js", "app.webmanifest"):
+            with open(os.path.join(WEB, name), encoding="utf-8") as f:
+                named += re.findall(r"/icon-(\d+)\.png([^\"]*)\"", f.read())
+        self.assertEqual(sorted(named), [("180", "?halo"), ("192", "?halo"), ("192", "?halo"), ("192", "?halo"), ("512", "?halo")])
+        for size in {int(n) for n, _word in named}:
+            with open(os.path.join(WEB, "icon-%d.png" % size), "rb") as f:
+                head = f.read(26)
+            self.assertEqual(struct.unpack(">II", head[16:24]), (size, size))
+            self.assertIn(head[25], (2, 3), "no see-through ground: an iPhone would fill it in")
+
+    def test_the_header_draws_no_rim_around_it(self):
+        with open(os.path.join(WEB, "app.css"), encoding="utf-8") as f:
+            rules = re.findall(r"\.brand img \{([^}]*)\}", f.read())
+        self.assertTrue(rules)
+        for word in ("outline", "border", "shadow", "background"):
+            self.assertNotIn(word, " ".join(rules))
 
 
 if __name__ == "__main__":

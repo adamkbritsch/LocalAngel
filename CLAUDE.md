@@ -2546,3 +2546,6 @@ each a list, and so is the one folder every finished film goes to instead of bes
   (user-dictated 2026-09-24). There is no accent hue: state is brightness only, and red `--bad`
   is the single exception. Flat: no gradients, no shadows, no glass. Resting surfaces are black
   with white on them; a LIT surface inverts.
+- **The icon is a gold halo on black** (decided 2026-12-30), traced as `engine/web/icon.svg`; the three PNGs are made from
+  it, and the file says how. In the page's header it is the halo alone,
+  with no rim and no tile around it. A new drawing needs another word after the `?` in its addresses.
