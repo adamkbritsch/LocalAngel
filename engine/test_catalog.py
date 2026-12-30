@@ -800,32 +800,59 @@ class LibraryTests(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
         self.path = os.path.join(self.d, "library.json")
-        self.lists = {"/Media/Movies": ["Drive (2011)"], "/MediaVolume2/Movies": ["Heat (1995)"], "/Media/TV-Shows": ["Lost (2004)"]}
+        self.lists = {"/A/Films": ["Drive (2011)"], "/B/Films": ["Heat (1995)"], "/A/Shows": ["Lost (2004)"]}
         self.calls = 0
 
-    def read(self, now, fail=()):
+    def read(self, now, fail=(), films=("/A/Films", "/B/Films")):
         def listing(roots):
             self.calls += 1
+            self.asked = list(roots)
             if fail == "all":
                 raise OSError("asleep")
             return {r: (None if r in fail else [(n, True) for n in self.lists[r]]) for r in roots}
-        return catalog.library(self.path, listing, ["/Media/Movies", "/MediaVolume2/Movies"], ["/Media/TV-Shows"], now=now)
+        return catalog.library(self.path, listing, list(films), ["/A/Shows"], now=now)
+
+    def test_a_folder_chosen_just_now_is_read_at_once_and_alone(self):
+        self.read(1000.0)
+        self.lists["/New"] = ["Alien (1979)", "Aliens (1986)"]
+        lib = self.read(1001.0, films=("/A/Films", "/New"))
+        self.assertEqual(self.asked, ["/New"])
+        self.assertEqual(sorted(e["name"] for e in lib["movies"]), ["Alien (1979)", "Aliens (1986)", "Drive (2011)"])
+        self.assertEqual(lib["folders"], {"/A/Films": {"titles": 1, "away": False}, "/New": {"titles": 2, "away": False}, "/A/Shows": {"titles": 1, "away": False}})
+        self.assertEqual(lib["at"], 1000.0, "the rest is as old as it was")
+        self.read(1000.0 + catalog.LIBRARY_S + 1, films=("/A/Films", "/New"))
+        self.assertEqual(len(self.asked), 3)
+
+    def test_a_folder_taken_off_the_list_is_forgotten(self):
+        self.read(1000.0)
+        lib = self.read(1001.0, films=("/A/Films",))
+        self.assertEqual([e["name"] for e in lib["movies"]], ["Drive (2011)"])
+        self.assertEqual(self.calls, 1, "nothing had to be read for it")
+        self.read(9000.0, films=("/A/Films",))
+        lib = self.read(9001.0, fail=("/B/Films",))
+        self.assertEqual((lib["folders"]["/B/Films"], lib["unsure"]), ({"titles": None, "away": True}, ["movie"]), "back later, it is new")
+
+    def test_each_folder_says_whether_it_answered(self):
+        self.read(1000.0)
+        lib = self.read(9000.0, fail=("/B/Films",))
+        self.assertEqual({r: f["away"] for r, f in lib["folders"].items()}, {"/A/Films": False, "/B/Films": True, "/A/Shows": False})
+        self.assertEqual(lib["folders"]["/B/Films"]["titles"], 1)
 
     def test_it_is_read_again_only_when_it_is_old(self):
         self.read(1000.0)
-        self.lists["/Media/Movies"].append("New (2026)")
+        self.lists["/A/Films"].append("New (2026)")
         self.assertEqual(len(self.read(1000.0 + catalog.LIBRARY_S - 1)["movies"]), 2)
         self.assertEqual(len(self.read(1000.0 + catalog.LIBRARY_S + 1)["movies"]), 3)
         self.assertEqual(self.calls, 2)
 
     def test_a_volume_that_did_not_answer_keeps_what_it_had(self):
         self.read(1000.0)
-        lib = self.read(9000.0, fail=("/MediaVolume2/Movies",))
+        lib = self.read(9000.0, fail=("/B/Films",))
         self.assertEqual(sorted(e["name"] for e in lib["movies"]), ["Drive (2011)", "Heat (1995)"])
 
     def test_a_volume_never_read_makes_the_rest_unsure(self):
         """A film may be on the volume that did not answer: not here is not known."""
-        lib = self.read(1000.0, fail=("/MediaVolume2/Movies",))
+        lib = self.read(1000.0, fail=("/B/Films",))
         self.assertEqual(catalog.mark(catalog.tidy(work("Drive", 2011)), lib, [])["status"], "here")
         self.assertIsNone(catalog.mark(catalog.tidy(work("Heat", 1995)), lib, [])["status"])
 

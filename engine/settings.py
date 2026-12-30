@@ -49,6 +49,11 @@ DEFAULT_SETTINGS = {
     # edition goes there instead. It exists so a run can be proven end to end without writing into
     # a Plex library — Adam's rule is that nothing lands in the library folders without his yes.
     "deliver_to": "",
+    # WHERE THE LIBRARY IS (2026-12-30): the NAS folders the films and the shows are in. Empty, the default: nobody
+    # has chosen any, and folders.chosen says what stands then. The page changes them through folders.change, which
+    # reads a folder before it is kept.
+    "movie_folders": [],
+    "show_folders": [],
     # TRIES BEFORE A FILM IS SET ASIDE (Visionary's "Retries before skipping", brought over
     # 2026-12-27 with whatever else of its settings is of use here): downloads that fail in a row before the film is parked and the run moves on.
     # Was runners.DOWNLOAD_ATTEMPTS. The only one of Visionary's numbers that means the same
@@ -130,6 +135,13 @@ def _deliver_to(v):
     return v.rstrip("/")
 
 
+def _folder_list(v):
+    """PURE. NAS folders, each by _deliver_to's rule and once. What is none is left out; nothing left is a list nobody
+    has touched, so a file edited badly never empties the library."""
+    kept = [_deliver_to(p) for p in v] if isinstance(v, list) else []
+    return list(dict.fromkeys(p for p in kept if p))
+
+
 def _whole(key):
     """PURE factory. A validator for the whole-number setting `key`: a number outside RANGES is
     pulled to the nearest end (a hand-edited 0 tries becomes one try, not none);
@@ -151,6 +163,8 @@ def _whole(key):
 VALIDATORS = {
     "download_attempts": _whole("download_attempts"),
     "deliver_to": _deliver_to,
+    "movie_folders": _folder_list,
+    "show_folders": _folder_list,
     "plex_throttle": _protective_bool,
     "yield_to_visionary": _protective_bool,
     "pause_for_ai_session": _protective_bool,

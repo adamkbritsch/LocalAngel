@@ -173,6 +173,16 @@ export async function browse(body) {
   try { return (await ask("/api/library", { body: { action: "browse", ...body }, wait: 60000 })).json; } catch { return null; }
 }
 
+/// Where the library is (Settings). With a body: look into a folder, or change one list. Always an answer, its
+/// `reason` where it is a no.
+export async function folders(body) {
+  try {
+    const { status, json } = await ask("/api/folders", { body, wait: 60000 });
+    if (json && (status === 200 || json.reason)) return json;
+    return { ok: false, reason: (json && json.error) || "The engine did not say why." };
+  } catch { return { ok: false, reason: "The engine could not be reached." }; }
+}
+
 const kept = new Map();
 let forgotten = 0;
 /// One of VidAngel's pages, always an answer: {ok: false, reason} says why there is none. Kept a

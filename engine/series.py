@@ -17,6 +17,7 @@ import ftplib
 import os
 import re
 
+import folders
 import transfer
 import worklist
 
@@ -43,20 +44,12 @@ _TITLE_YEAR = re.compile(r"^(.+?)\s*\((\d{4})\)\s*$")
 # test only screens the bare season folders out of parse_path's title search.
 _SEASON_DIR = re.compile(r"^(?:Season\s*(\d+)|S(\d{1,2}))\s*$", re.IGNORECASE)
 
-# Where the TV library lives, same three volumes as Visionary's transfer defaults. Expurgate's
-# repo ships NO addresses (transfer._config has no baked-in host either), so these are the
-# only defaults this module holds, and ~/.expurgate/config.json "tv_roots" replaces them.
-DEFAULT_TV_ROOTS = ["/Media/TV-Shows", "/MediaVolume2/TV-Shows", "/MediaVolume3/TV-Shows"]
+DEFAULT_TV_ROOTS = folders.DEFAULTS["shows"]
 
 
 def tv_roots():
-    """The configured TV roots, in volume order. A bad config value (non-list, empty, non-str
-    entries) falls back to the defaults rather than listing nothing silently."""
-    cfg = transfer._config()
-    roots = cfg.get("tv_roots") if isinstance(cfg, dict) else None
-    if isinstance(roots, list) and roots and all(isinstance(r, str) and r.strip() for r in roots):
-        return [r.strip().rstrip("/") for r in roots]
-    return list(DEFAULT_TV_ROOTS)
+    """The folders the shows are in, as chosen in Settings (folders.chosen)."""
+    return folders.chosen("shows")
 
 
 # ---- pure logic (unit-tested) ---------------------------------------------
@@ -228,17 +221,17 @@ def list_series(*, timeout=20):
         fresh, unread = {}, []
         for root in tv_roots():
             try:
-                for name, _size, is_dir in transfer.ftp_listdir_typed(ftp, root):
-                    if not name.startswith("."):
+                for name, _size, is_dir in folders.listed(ftp, root):
+                    if not folders.hidden(name):
                         fresh.setdefault(name, root)
             except ftplib.all_errors:
                 unread.append(root)      # keep what we knew for THAT volume
                 continue
         UNREAD = unread
         if fresh:
-            # A root that failed to list keeps its old entries only when SOME root answered;
-            # this pass always wins over stale data.
-            merged = dict(_SERIES_ROOTS) if unread else {}
+            # A root that failed to list keeps its old entries only when SOME root answered; this pass
+            # always wins over stale data, and one taken off the list in Settings leaves nothing here.
+            merged = {n: r for n, r in _SERIES_ROOTS.items() if r in unread}
             merged.update(fresh)
             _SERIES_ROOTS = merged
         return sorted(_SERIES_ROOTS)
@@ -252,10 +245,11 @@ def list_series(*, timeout=20):
 def series_root(series):
     """The TV root (volume) a show lives on — cached from list_series, re-listed if unknown,
     defaulting to the first configured root."""
-    if series in _SERIES_ROOTS:
+    roots = tv_roots()
+    if _SERIES_ROOTS.get(series) in roots:
         return _SERIES_ROOTS[series]
     list_series()
-    return _SERIES_ROOTS.get(series, tv_roots()[0])
+    return _SERIES_ROOTS.get(series, roots[0])
 
 
 def show_path(series):
@@ -307,8 +301,8 @@ def ftp_walk_files(ftp, base, depth=3, strict=False):
     return out
 
 
-def list_episode_files(series, *, timeout=40):
-    """All video basenames under a series dir, recursing into season folders.
+def _files_of(series, timeout):
+    """[(folder, basename)] of every file under a series dir, recursing into season folders.
 
     Returns None when the NAS could NOT BE READ, and [] only when the show genuinely has no
     files. That distinction is load-bearing (Visionary's, kept whole): an unreachable NAS used
@@ -323,8 +317,7 @@ def list_episode_files(series, *, timeout=40):
     except ftplib.all_errors:
         return None
     try:
-        pairs = ftp_walk_files(ftp, root.rstrip("/") + "/" + series, depth=3, strict=True)
-        return [name for _d, name in pairs]
+        return ftp_walk_files(ftp, root.rstrip("/") + "/" + series, depth=3, strict=True)
     except ftplib.all_errors:
         return None
     finally:
@@ -332,39 +325,26 @@ def list_episode_files(series, *, timeout=40):
             ftp.quit()
         except ftplib.all_errors:
             pass
+
+
+def list_episode_files(series, *, timeout=40):
+    """The basenames of _files_of, or None."""
+    pairs = _files_of(series, timeout)
+    return None if pairs is None else [name for _d, name in pairs]
 
 
 def list_episodes(series, *, timeout=40):
     """The browse rows for a show: [{"ep", "name", "path", "holds"}] with path the FULL remote file
     path (what the worklist queues) and `holds` every episode in it, episode-ordered. None when the NAS could not be read, [] when
     the show is genuinely empty."""
-    names = list_episode_files(series, timeout=timeout)
-    if names is None:
+    pairs = _files_of(series, timeout)      # one walk says the names and where each file really is (Visionary's)
+    if pairs is None:
         return None
-    root = series_root(series).rstrip("/") + "/" + series
-    rows = []
-    for e in parse_episodes(names):
-        rows.append({"ep": e["ep"], "name": e["name"], "holds": held_in(e["name"])})
-    # The path needs the file's REAL directory, which parse_episodes threw away: walk once more
-    # with dirs (cheap — the MLSD entries are already known to the server) and pair them back.
-    try:
-        ftp = transfer.connect(timeout=timeout)
-    except ftplib.all_errors:
-        return None
-    try:
-        pairs = ftp_walk_files(ftp, root, depth=3, strict=True)
-    except ftplib.all_errors:
-        return None
-    finally:
-        try:
-            ftp.quit()
-        except ftplib.all_errors:
-            pass
-    by_name = {n: d for d, n in pairs}
-    for r in rows:
-        d = by_name.get(r["name"])
-        r["path"] = (d.rstrip("/") + "/" if d else root + "/") + r["name"]
-    return rows
+    where = {}
+    for d, n in pairs:
+        where.setdefault(n, d)
+    return [{"ep": e["ep"], "name": e["name"], "holds": held_in(e["name"]), "path": where[e["name"]].rstrip("/") + "/" + e["name"]}
+            for e in parse_episodes([n for _d, n in pairs])]
 
 
 def episode_queue(series, *, timeout=40):

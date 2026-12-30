@@ -2428,6 +2428,23 @@ nobody says it, and the word itself stayed on the screen, at G too.
   (`~/discretion/worker/...`, `engine/worker.py`), so a half-synced `worker/` there is what
   the next scan runs.
 
+## Where the library is (engine/folders.py)
+
+Decided 2026-12-29: the movie folders and the TV show folders are chosen on the page (Settings, "Library folders"),
+each a list, and so is the one folder every finished film goes to instead of beside its original (`deliver_to`).
+- **`folders.chosen(kind)` is the only answer to "where"**: the page's choice in settings.json (`movie_folders`,
+  `show_folders`), then config.json's `tv_roots`, then the built-in layout. Nobody else names a library folder.
+- **They are changed one at a time through `POST /api/folders`** (`browse`, `add`, `remove`), never through
+  `/api/settings`: a folder is read before it is kept, and the last one of a list stays.
+- **The NAS lists a folder that is not there as an empty one**, without an error. `folders.listed` steps into a folder
+  that came back empty, which is refused when it is not there; list a library folder with that.
+- **A change counts at once**: a folder just chosen is read on its own (`catalog.library`), one taken off leaves no
+  title behind (`series.list_series`), and the page asks again for everything that says what is on the NAS. Films in
+  the list keep their paths.
+- **No address, user or password of the NAS reaches the page.** What a failed connection says starts with the address:
+  `webfront.plainly` takes it out of every sentence, `server._nas_said` the sign-in. A folder's own sentence never
+  passes on what the connection said.
+
 ## The page (engine/web)
 
 - **Written for a phone first**, widened at 900 px (the films stand beside the page) and for a

@@ -42,6 +42,14 @@ class UnnamedTests(unittest.TestCase):
         self.assertEqual((film["remote_path"], said["poster"], said["n"], said["none"]), ("/Media/Movies/VidAngel (2020)/a.mkv", "https://x.vidangel.com/a.jpg", 3, None),
                          "a path and an address are not sentences")
 
+    def test_no_sentence_says_where_the_nas_is(self):
+        """What a connection says when it fails starts with the address it went to."""
+        for said, plain in (("192.0.2.7:21: timed out", "the NAS: timed out"), ("no route to nas-box.local", "no route to the NAS"),
+                            ("login at box.tail0.ts.net:21 refused", "login at the NAS refused"),
+                            ("the engine is at 127.0.0.1:8766", "the engine is at 127.0.0.1:8766"), ("version 2.0.1 of 3", "version 2.0.1 of 3")):
+            self.assertEqual(webfront.plainly({"error": said})["error"], plain)
+        self.assertEqual(webfront.plainly({"path": "/A/192.0.2.7", "name": "/A/192.0.2.7"}), {"path": "/A/192.0.2.7", "name": "/A/192.0.2.7"})
+
 
 class WhoTests(unittest.TestCase):
     def test_a_relayed_request_is_never_this_machine(self):

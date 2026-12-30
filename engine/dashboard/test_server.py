@@ -1,4 +1,5 @@
 """Tests for the engine's HTTP surface. Pure logic only — no sockets."""
+import ftplib
 import json
 import os
 import shutil
@@ -168,6 +169,19 @@ class EditionsTests(_Maps):
         self._row()
         self._look()
         self.assertEqual(len(self.asked), 1, "not at every poll")
+
+    def test_the_folder_finished_films_go_to_is_looked_into_too(self):
+        server.settings_mod.set_settings({"deliver_to": "/Out"}, server.settings_path())
+        beside, there = [(self.G, False)], [(self.PG, False), ("Another (2012) {edition-Filtered PG-13}.mkv", False)]
+        with mock.patch.object(server, "_list_folders", lambda of: {f: there if f == "/Out" else beside for f in of}):
+            self._row()
+            self._look()
+        self.assertEqual(self._row(), ["G", "PG"])
+        server._BESIDE.clear()
+        with mock.patch.object(server, "_list_folders", lambda of: {f: None if f == "/Out" else beside + there for f in of}):
+            self._row()
+            self._look()
+        self.assertEqual(self._row(), ["G"], "one of the two did not answer: only the map's own is known")
 
     def test_an_edition_just_made_is_looked_for_at_once(self):
         self.names = [self.PG]
@@ -909,12 +923,53 @@ class TestTVLibraryBrowse(unittest.TestCase):
                          "a name reads as it is written")
         self.assertIn("/Media/Movies/WALL\xc2\xb7E (2008)", [r["path"] for r in body["rows"]], "the path stays as the NAS knows it")
 
-    def test_movies_mode_still_requires_a_path(self):
-        """The tv arm must not have made the movie arm's required path optional: a movie browse
-        without a path used to be a 400, and silently listing something else would be a new
-        surprise with no UI behind it."""
-        _, code = server._library_action({})
-        self.assertEqual(code, 400)
+    def test_a_browse_without_a_path_opens_the_first_film_folder(self):
+        with mock.patch.object(server.folders, "chosen", return_value=["/A/Films", "/B/Films"]), mock.patch("transfer.connect"), \
+                mock.patch("transfer.ftp_listdir_typed", return_value=[("Drive (2011)", 0, True), ("@eaDir", 0, True)]):
+            body, code = server._library_action({})
+        self.assertEqual((code, body["path"], [r["name"] for r in body["rows"]]), (200, "/A/Films", ["Drive (2011)"]))
+
+    def test_a_folder_that_is_not_there_is_said_and_no_sign_in_with_it(self):
+        gone = mock.Mock(**{"cwd.side_effect": ftplib.error_perm("550 no")})
+        with mock.patch("transfer.connect", return_value=gone), mock.patch("transfer.ftp_listdir_typed", return_value=[]):
+            body, _code = server._library_action({"path": "/A/Nothing"})
+        self.assertIn("could not be read", body["error"])
+        with mock.patch("transfer.ftp_settings", return_value={"user": "somebody", "passwd": "secret-word"}), \
+                mock.patch("transfer.connect", side_effect=OSError("530 somebody secret-word refused")):
+            body, _code = server._library_action({"path": "/A"})
+        self.assertNotIn("somebody", body["error"])
+        self.assertNotIn("secret-word", body["error"])
+
+
+class FolderTests(_Maps):
+    """GET and POST /api/folders. What a change does is in test_folders."""
+
+    def setUp(self):
+        super().setUp()
+        self.lib = {"folders": {"/A/Films": {"titles": 3, "away": False}}}
+        for p in (mock.patch.object(server, "_library", lambda: self.lib), mock.patch("transfer._config", lambda: {})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_answer_after_a_change_is_what_stands(self):
+        def change(kind, action, path, where):
+            self.assertEqual((kind, action, path, where), ("movies", "add", "/A/Films", server.settings_path()))
+            server.settings_mod.set_settings({"movie_folders": [path]}, where)
+        with mock.patch.object(server.folders, "change", change):
+            body, code = server.folders_action({"kind": "movies", "action": "add", "path": "/A/Films"})
+        self.assertEqual((code, body["ok"], body["movies"]), (200, True, [{"path": "/A/Films", "name": "/A/Films", "titles": 3, "away": False}]))
+
+    def test_a_refusal_comes_with_its_reason(self):
+        with mock.patch.object(server.folders, "change", return_value="The last folder stays. Add another one first."):
+            body, code = server.folders_action({"kind": "movies", "action": "remove", "path": "/A/Films"})
+        self.assertEqual((code, body), (400, {"ok": False, "reason": "The last folder stays. Add another one first."}))
+        self.assertEqual(server.folders_action({"kind": "movies", "action": "add"})[1], 400)
+
+    def test_the_lists_are_not_changed_past_the_check(self):
+        """POST /api/settings would keep a folder nobody has read."""
+        for key in ("movie_folders", "show_folders"):
+            self.assertEqual(server.apply_settings({key: ["/Nowhere"], "plex_throttle": False}, None)[0], 400)
+        self.assertFalse(os.path.exists(server.settings_path()))
 
 
 class CatalogTests(unittest.TestCase):

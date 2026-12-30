@@ -45,6 +45,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 import cast
+import folders
 import plan
 import posters
 import render
@@ -925,8 +926,10 @@ def _seasons(w, t, queue, episodes):
 # ---- what is on the NAS ------------------------------------------------------------------------------
 
 def library(path, listing, movie_roots, show_roots, now=None):
-    """{"at", "movies", "shows", "unsure", "error"}: the folders of the film and show volumes, read
-    again once they are LIBRARY_S old (RETRY_S after a failure), kept in the file `path`.
+    """{"at", "movies", "shows", "unsure", "error", "folders"}: the titles in the film and show folders, read
+    again once they are LIBRARY_S old (RETRY_S after a failure), kept in the file `path`. A folder that was not
+    among them the last time (chosen in Settings just now) is read at once, on its own. "folders" is
+    {folder: {"titles": how many or None, "away": it did not answer the last time}}.
 
     `listing(roots)` answers {root: [(name, is_dir)] or None for a volume that did not answer}, and
     raises when the NAS is not there at all. A volume that does not answer keeps what it had; one
@@ -940,14 +943,22 @@ def library(path, listing, movie_roots, show_roots, now=None):
     except (OSError, ValueError, AttributeError):
         held = {"at": None, "tried": None, "roots": {}, "error": None}
     roots = list(movie_roots) + list(show_roots)
-    tried = held.get("tried")
-    if tried is None or not 0 <= now - tried <= (RETRY_S if held.get("error") else LIBRARY_S):
-        held["tried"] = now
+    tried, asked = held.get("tried"), held.get("asked") or []
+    old = tried is None or not asked or not 0 <= now - tried <= (RETRY_S if held.get("error") else LIBRARY_S)
+    due = roots if old else [r for r in roots if r not in asked]
+    if due:
+        held["asked"] = roots
+        held["roots"] = {r: names for r, names in held["roots"].items() if r in roots}
+        if old:
+            held["tried"] = now
         try:
-            for root, rows in listing(roots).items():
-                if rows is not None:
-                    held["roots"][root] = sorted(n for n, _dir in rows if not n.startswith("."))
-            held.update(at=now, error=None)
+            away = [r for r in held.get("away") or [] if r in roots and r not in due]
+            for root, rows in listing(due).items():
+                if rows is None:
+                    away.append(root)
+                else:
+                    held["roots"][root] = sorted(n for n, _dir in rows if not folders.hidden(n))
+            held.update(at=now if old else held.get("at"), error=None, away=away)
         except Exception as exc:  # noqa: BLE001 — the last answer stands, and the page says why
             held["error"] = (str(exc) or type(exc).__name__)[:200]
         try:
@@ -962,4 +973,6 @@ def library(path, listing, movie_roots, show_roots, now=None):
         return [entry(r.rstrip("/") + "/" + n) for r in of for n in held["roots"].get(r) or []]
     unsure = [k for k, of in (("movie", movie_roots), ("show", show_roots)) if any(r not in held["roots"] for r in of)]
     return {"at": held.get("at"), "error": held.get("error"), "unsure": unsure,
-            "movies": entries(movie_roots), "shows": entries(show_roots)}
+            "movies": entries(movie_roots), "shows": entries(show_roots),
+            "folders": {r: {"titles": len(held["roots"][r]) if r in held["roots"] else None,
+                            "away": bool(held.get("error")) or r in (held.get("away") or [])} for r in roots}}

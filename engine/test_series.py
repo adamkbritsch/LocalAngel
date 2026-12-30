@@ -4,10 +4,13 @@ These are the rules ported from Visionary's series.py, and they carry the incide
 earned them: numeric sort, featurettes last, "1920x1080" never read as an episode, the
 volume map rebuilt per pass, and unreadable-vs-empty on listings."""
 
+import shutil
+import tempfile
 import unittest
 from unittest import mock
 
 import series
+import settings
 
 
 class ParseEpisodeTests(unittest.TestCase):
@@ -140,6 +143,18 @@ class SeveralEpisodesTests(unittest.TestCase):
 
 
 class TvRootsTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()                       # the choice made on the page lives in the state folder
+        self.addCleanup(shutil.rmtree, d)
+        p = mock.patch.object(settings, "STATE_DIR", d)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_folders_chosen_on_the_page_come_first(self):
+        settings.set_settings({"show_folders": ["/A/Shows"]})
+        with mock.patch.object(series.transfer, "_config", lambda: {"tv_roots": ["/TV"]}):
+            self.assertEqual(series.tv_roots(), ["/A/Shows"])
+
     def test_defaults_when_unconfigured(self):
         # Expurgate's repo ships no addresses; the defaults are the three NAS TV volumes.
         # Patched, not read live: Adam's own config.json must not decide a unit test.
@@ -184,6 +199,16 @@ class VolumeAwayTests(unittest.TestCase):
         self.away = {"/b"}
         self.assertEqual((series.list_series(), series.UNREAD), (["Heat (2016)", "Lost (2004)"], ["/b"]))
         self.assertEqual(series.series_root("Lost (2004)"), "/b")
+
+    def test_a_folder_taken_off_the_list_leaves_nothing_behind(self):
+        series.list_series()
+        self.away = {"/a"}
+        with mock.patch.object(series, "tv_roots", return_value=["/a"]):
+            self.assertEqual(series.list_series(), ["Heat (2016)", "Lost (2004)"], "nothing answered: what was known stands")
+        self.shows["/c"] = ["New (2020)"]
+        with mock.patch.object(series, "tv_roots", return_value=["/a", "/c"]):
+            self.assertEqual(series.list_series(), ["Heat (2016)", "New (2020)"])
+            self.assertEqual(series.series_root("New (2020)"), "/c")
 
     def test_a_show_nobody_could_place_is_unread_and_not_empty(self):
         self.away = {"/b"}

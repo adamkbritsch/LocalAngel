@@ -28,6 +28,7 @@ import cancel  # noqa: E402
 import catalog  # noqa: E402
 import concepts  # noqa: E402
 import diskroom  # noqa: E402
+import folders  # noqa: E402
 import lexicon  # noqa: E402
 import nudity_labels  # noqa: E402
 import plan as plan_mod  # noqa: E402
@@ -1077,6 +1078,8 @@ def apply_settings(body, sup):
     on takes it now — otherwise the switch would only bite at the next renewal, up to 450 s later."""
     if not isinstance(body, dict):
         return 400, {"ok": False, "reason": "expected a JSON object"}
+    if "movie_folders" in body or "show_folders" in body:
+        return 400, {"ok": False, "reason": "the library's folders are changed one at a time, through /api/folders"}
     before = settings_mod.get_settings(settings_path())
     new = settings_mod.set_settings(body, settings_path())
     if sup is not None and before["yield_to_visionary"] != new["yield_to_visionary"]:
@@ -1120,16 +1123,18 @@ _BESIDE_LOCK = threading.Lock()
 
 
 def _look_beside(due):
-    """{remote_path: where the file is today}: one listing of their folders. What did not answer keeps what it had."""
+    """{remote_path: where the file is today}: one listing of their folders, and of the one finished films go to when
+    one is chosen. What did not answer keeps what it had."""
+    also = folders.chosen("finished", settings_path())
     try:
-        got = _list_folders(sorted({os.path.dirname(p) for p in due.values()}))
+        got = _list_folders(sorted({os.path.dirname(p) for p in due.values()} | set(also)))
     except Exception:  # noqa: BLE001 — no NAS now; the next look is due as always
         return
     with _BESIDE_LOCK:
         for name, path in due.items():
-            rows = got.get(os.path.dirname(path))
-            if rows is not None and name in _BESIDE:
-                _BESIDE[name]["levels"] = catalog.editions([n for n, is_dir in rows if not is_dir], os.path.basename(path))
+            seen = [got.get(f) for f in dict.fromkeys([os.path.dirname(path)] + also)]
+            if None not in seen and name in _BESIDE:
+                _BESIDE[name]["levels"] = catalog.editions([n for rows in seen for n, is_dir in rows if not is_dir], os.path.basename(path))
 
 
 def _name_editions(rows, items):
@@ -1371,10 +1376,6 @@ def build_state():
     }
 
 
-# The NAS's media shares, as FTP sees them.
-_MOVIE_ROOTS = ("/Media", "/MediaVolume2", "/MediaVolume3")
-
-
 class Listener(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         # A phone that is put away drops its connection mid-question: not worth twenty lines in the log.
@@ -1497,6 +1498,8 @@ class Handler(BaseHTTPRequestHandler):
             from urllib.parse import parse_qs, urlparse
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             self._json(*catalog_get(q))
+        elif self.path.startswith("/api/folders"):
+            self._json(folders_view())
         elif self.path.startswith("/api/preflight"):
             self._json(preflight_view())
         elif self.path.startswith("/healthz"):
@@ -1607,6 +1610,8 @@ class Handler(BaseHTTPRequestHandler):
                             "reason": "stopping the work in progress; Activate continues it"})
         elif self.path.startswith("/api/library"):
             self._json(*_library_action(body))
+        elif self.path.startswith("/api/folders"):
+            self._json(*folders_action(body))
         else:
             self._json({"error": "not found"}, 404)
 
@@ -1636,19 +1641,43 @@ def _library_action(body):
                 "error": _LIBRARY["error"]}, 200
     if (body.get("mode") or "movies").strip() == "tv":
         return _library_tv(body)
-    path = (body.get("path") or "").strip()
-    if not path:
-        return {"error": "need a remote path to browse"}, 400
+    path = (body.get("path") or "").strip() or folders.chosen("movies", settings_path())[0]
     try:
         out = _folder_rows(path)
         if catalog.entry(path)["year"] is None:         # a title's own folder shows its files
             out = _told_mild(out, "movie")
     except Exception as e:
-        why = "That folder could not be read (%s). Try it again." % (str(e)[:240] or type(e).__name__)
+        why = "That folder could not be read (%s). Try it again." % _nas_said(e)
         _LIBRARY.update({"path": path, "rows": [], "error": why})
         return {"path": path, "rows": [], "error": why}, 200
     _LIBRARY.update({"path": path, "rows": out, "error": None})
     return {"path": path, "rows": out, "error": None}, 200
+
+
+def _nas_said(e):
+    """What went wrong with the NAS, without what one signs in to it with. (Its addresses: webfront.plainly.)"""
+    import transfer
+    said, login = str(e)[:240] or type(e).__name__, transfer.ftp_settings()
+    for secret in (login["passwd"], login["user"]):
+        said = said.replace(secret, "...") if secret else said
+    return said
+
+
+def folders_view():
+    """GET /api/folders: where the library is (engine/folders.py), each folder with what the last look at it said."""
+    return dict(folders.view(_library(), settings_path()), ok=True)
+
+
+def folders_action(body):
+    """(payload, status) for POST /api/folders. "browse" lists the folders in one; "add" and "remove" change one list,
+    and the answer is what stands afterwards, with a new folder read already."""
+    kind, action, path = body.get("kind"), body.get("action"), body.get("path")
+    if not isinstance(path, str) or not path.strip():
+        return {"ok": False, "reason": "No folder was named."}, 400
+    if action == "browse":
+        return folders.browse(path), 200
+    why = folders.change(kind, action, path, settings_path())
+    return ({"ok": False, "reason": why}, 400) if why else (folders_view(), 200)
 
 
 def _told_mild(rows, kind):
@@ -1669,7 +1698,7 @@ def _folder_rows(path):
     # refused at once with the reason, instead of holding this request for a three-minute login.
     ftp = transfer.connect(timeout=10)
     try:
-        rows = transfer.ftp_listdir_typed(ftp, path)
+        rows = folders.listed(ftp, path)
     finally:
         try:
             ftp.quit()
@@ -1677,8 +1706,8 @@ def _folder_rows(path):
             pass
     out = []
     for name, size, is_dir in rows:
-        if name.startswith("."):
-            continue                       # ._ resource forks and dotfiles are never media
+        if folders.hidden(name):
+            continue                       # ._ resource forks, dotfiles and the NAS's own are never media
         if is_dir and name == transfer.STAGE_DIR:
             continue                       # uploads in flight, never a library
         if not is_dir and (not name.lower().endswith(VIDEO_EXT) or worklist.made_here(name)):
@@ -1690,7 +1719,6 @@ def _folder_rows(path):
 
 
 # VIDANGEL'S PAGES (2026-12-28; engine/catalog.py says what they are for and what each mark means).
-_FILM_FOLDERS = tuple(r + "/Movies" for r in _MOVIE_ROOTS)
 _CATALOG_LOCK = threading.Lock()
 
 
@@ -1702,7 +1730,7 @@ def _list_folders(roots):
         out = {}
         for root in roots:
             try:
-                out[root] = [(name, is_dir) for name, _size, is_dir in transfer.ftp_listdir_typed(ftp, root)]
+                out[root] = [(name, is_dir) for name, _size, is_dir in folders.listed(ftp, root)]
             except Exception:  # noqa: BLE001 — one volume away; the others still answer
                 out[root] = None
         return out
@@ -1721,11 +1749,10 @@ def _files_in(folder):
 
 
 def _library():
-    """The names of his film and show folders (catalog.library)."""
-    import series
+    """What is in his film and show folders (catalog.library)."""
     with _CATALOG_LOCK:         # two at once must not list the NAS twice
         return catalog.library(os.path.join(STATE_DIR, "library.json"), _list_folders,
-                               _FILM_FOLDERS, series.tv_roots())
+                               *(folders.chosen(kind, settings_path()) for kind in ("movies", "shows")))
 
 
 def _owned():
@@ -1813,7 +1840,7 @@ def _library_tv(body):
                      "path": e["path"], "ep": e["ep"]} for e in eps]
             out_path = path
     except Exception as e:
-        why = "The shows could not be read (%s). Try it again." % (str(e)[:240] or type(e).__name__)
+        why = "The shows could not be read (%s). Try it again." % _nas_said(e)
         _LIBRARY.update({"path": path or None, "rows": [], "error": why})
         return {"path": path, "rows": [], "error": why}, 200
     _LIBRARY.update({"path": out_path, "rows": rows, "error": away})

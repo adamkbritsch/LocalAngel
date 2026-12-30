@@ -341,6 +341,17 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
 .check { display: flex; gap: 10px; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
 .check.bad > .i { color: var(--bad); }
 .check .fix { color: var(--dim); font-family: ui-monospace, monospace; font-size: 12px; user-select: text; }
+.places, .place { width: 100%; }
+.places { gap: 22px; }
+.place { display: grid; gap: 8px; justify-items: start; }
+.folders { width: 100%; }
+.folders li { display: flex; align-items: center; gap: 12px; min-height: 52px; border-top: 1px solid var(--line); font-size: 15px; }
+.folders li > .i { flex: none; color: var(--dim); }
+.folders li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.folders i { display: block; font-style: normal; font-size: 13px; color: var(--dim); }
+.folders i.bad, .places p.bad { color: var(--bad); }
+.pick { width: 100%; display: grid; gap: 10px; padding: 4px 12px 12px; background: var(--bg); border: 1px solid var(--line); }
+.pick .files { min-height: 0; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; }
 .path { flex-wrap: nowrap; }
 .path input { min-width: 0; }
 .add .bad { display: flex; gap: 10px; font-size: 14px; }

@@ -62,15 +62,19 @@ _SAID = [(re.compile(a), b) for a, b in (
     (r"VidAngel version check\b", "Version check"), (r"\blooking this title up on VidAngel\b", "looking this title up"), (r"\bon VidAngel\b", "in the filter list"),
     (r"\b(no|this|that|the) VidAngel\b", r"\1 filter"), (r"(?i)vidangel's\b", "the filter list's"), (r"(?i)vidangel\b", "the filter list"))]
 _NOT_TEXT = ("remote_path", "path", "source_name", "slug")
+# NOR DOES ANYTHING NAME WHERE THE NAS IS (2026-12-30): what a connection said when it failed starts with the address.
+_ADDRESS = re.compile(r"(?<![\w.])(?:(?!127\.)\d{1,3}(?:\.\d{1,3}){3}|[A-Za-z][\w-]*(?:\.[\w-]+)*\.(?:local|ts\.net))(?::\d+)?(?![\w]|\.\w)")
 
 
 def plainly(x):
-    """PURE. An answer of the engine's with that name out of every sentence in it. Addresses, paths and the names
-    of fields stay: a picture's address and a step's key are not read."""
+    """PURE. An answer of the engine's with that name, and the NAS's addresses, out of every sentence in it. A picture's
+    address, paths and the names of fields stay: they are not read."""
     if isinstance(x, dict):
         return {k: v if k in _NOT_TEXT else plainly(v) for k, v in x.items()}
     if isinstance(x, (list, tuple)):
         return [plainly(v) for v in x]
+    if isinstance(x, str) and not x.startswith("/"):
+        x = _ADDRESS.sub("the NAS", x)
     if not isinstance(x, str) or "vidangel" not in x.lower() or x == "vidangel" or x.startswith(("/", "https://")):
         return x
     for name, plain in _SAID:

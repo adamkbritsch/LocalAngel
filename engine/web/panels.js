@@ -2,7 +2,7 @@
 // one. A sheet from the bottom on a phone, a panel in the middle elsewhere. Every one has its X.
 
 import { h, icon, toggle, choice, button, spinner } from "./dom.js";
-import { store, draw, settings, save, press, addFilm, browse, check, since, visionaryHere, visionaryPaused, isRunning, auto } from "./store.js";
+import { store, draw, settings, save, press, addFilm, browse, folders, check, since, visionaryHere, visionaryPaused, isRunning, auto } from "./store.js";
 import { filmKey, shortTitle, duration, size, plural, timeOfDay, typed, LEVELS, LEVEL_SAYS } from "./words.js";
 import { go } from "./places.js";
 import { outOfDate } from "./titles.js";
@@ -26,8 +26,8 @@ export function settlePanel() {
 
 // ---- settings ----
 
-const local = { advanced: false, setup: null, tries: null };
-export function openSettings() { check(); open({ kind: "settings", name: "Settings", draw: settingsPanel }); }
+const local = { advanced: false, setup: null, tries: null, places: false, held: null, pick: null, no: null, going: null };
+export function openSettings() { local.pick = local.no = null; check(); placesNow(); open({ kind: "settings", name: "Settings", draw: settingsPanel }); }
 
 const row = (name, says, control, now) => h("div", { class: "setting" }, h("div", null, h("b", null, name), h("p", null, says), now && h("p", { class: "now" }, now)), control);
 const flip = (key, name, on, says, now) => row(name, says, toggle(on, name, (v) => save({ [key]: v })), now);
@@ -35,7 +35,7 @@ const flip = (key, name, on, says, now) => row(name, says, toggle(on, name, (v) 
 function settingsPanel() {
   const s = settings(), plex = store.state.plex || {};
   const link = s.nas_network || "ethernet", throttle = s.plex_throttle ?? true, yields = s.yield_to_visionary ?? true, sums = s.ai_summaries ?? true, fill = s.sound_fill ?? true;
-  return [setup(),
+  return [setup(), places(),
     flip("plex_throttle", "Plex throttle", throttle, throttle
       ? "While anyone is watching Plex, no film starts downloading or uploading, and a transfer already running slows to 25 MB/s, so the stream never stutters."
       : "Off: downloads and uploads run at full speed even while someone is watching Plex.",
@@ -79,6 +79,68 @@ function setup() {
       button(store.checking ? "Checking" : "Recheck everything", check, { busy: store.checking })));
 }
 
+// ---- where the library is ----
+
+const PLACES = [["movies", "Movie folders", "Add a movie folder"], ["shows", "TV show folders", "Add a TV show folder"], ["finished", "Finished films", "Choose a folder for finished films"]];
+
+async function placesNow() {
+  const got = await folders();
+  if (got.ok) local.held = got; else if (!local.held) local.no = got.reason;
+  draw();
+}
+/// One folder more or less. The answer is what stands then; every page that says what is on the NAS asks again.
+async function change(kind, action, path) {
+  if (local.going) return;
+  local.going = action + path; local.no = null; draw();
+  const got = await folders({ kind, action, path });
+  local.going = null;
+  if (got.ok) { local.held = got; local.pick = null; outOfDate(); }
+  else if (local.pick && action === "add") local.pick.error = got.reason;
+  else local.no = got.reason;
+  draw();
+}
+async function into(p, path) {
+  const mine = ++p.turn;
+  p.busy = true; p.error = null; p.typed = null; draw();
+  const got = await folders({ action: "browse", path });
+  if (mine !== p.turn) return;
+  p.busy = false;
+  p.error = got.error || got.reason || null;
+  if (!p.error) Object.assign(p, { path: got.path, name: got.name, rows: got.rows });
+  draw();
+}
+
+function places() {
+  const held = local.held, away = held && PLACES.some(([k]) => held[k].some((f) => f.away));
+  return h("div", { class: "group" }, fold("Library folders", local.places, away ? "one cannot be read" : null, () => { local.places = !local.places; draw(); }, away ? "bad" : ""),
+    local.places && h("div", { class: "inside places" },
+      local.no && h("p", { class: "bad", role: "alert" }, local.no),
+      !held && !local.no && h("p", { class: "wait" }, spinner(), "Reading the NAS."),
+      held && PLACES.map(([kind, name, add]) => h("div", { class: "place", key: kind }, h("h4", null, name),
+        kind === "finished" && h("p", null, held.finished.length ? "Plex shows them only if this folder is in one of its libraries." : "Beside the original film."),
+        h("ul", { class: "folders" }, held[kind].map((f) => h("li", { key: f.path }, icon("folder"), h("span", null, f.name,
+          f.away ? h("i", { class: "bad" }, "cannot be read") : f.titles != null && h("i", null, plural(f.titles, "title"))),
+          (kind === "finished" || held[kind].length > 1) && h("button", { type: "button", class: "x", "aria-label": `Take ${f.name} off the list`, "aria-busy": local.going === "remove" + f.path ? "true" : null, onclick: () => change(kind, "remove", f.path) },
+            local.going === "remove" + f.path ? spinner() : icon("close"))))),
+        local.pick && local.pick.kind === kind ? picker(local.pick, add)
+          : button(kind !== "finished" ? "Add a folder" : held.finished.length ? "Choose another folder" : "Choose a folder", () => { local.pick = { kind, turn: 0, path: "/", name: "/", rows: null }; into(local.pick, "/"); }, { glyph: kind === "finished" ? "folder" : "plus" }))),
+      held && h("p", { class: "foot" }, "Taking a folder off a list deletes nothing. Films that are in line already stay where they are.")));
+}
+
+function picker(p, name) {
+  const up = p.path !== "/" ? parent(p.path) : null, adding = local.going === "add" + p.path;
+  return h("div", { class: "pick" }, h("div", { class: "row spread" }, h("b", null, name), h("button", { type: "button", class: "x", "aria-label": "Close", onclick: () => { local.pick = null; draw(); } }, icon("close"))),
+    h("form", { class: "row path", onsubmit: (e) => { e.preventDefault(); into(p, p.typed ?? p.path); } },
+      h("input", { value: p.typed ?? p.name, "aria-label": "Folder on the NAS", autocapitalize: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "go", oninput: (e) => { p.typed = e.target.value; } }), h("button", { type: "submit", class: "btn" }, "Open")),
+    p.error && h("p", { class: "bad", role: "alert" }, p.error),
+    h("div", { class: "files" },
+      up != null && h("button", { type: "button", key: "..", onclick: () => into(p, up) }, icon("up"), h("span", null, "Up one folder")),
+      p.busy && h("p", { class: "wait", key: "wait" }, spinner(), "Reading the NAS."),
+      !p.busy && p.rows && !p.rows.length && h("p", { class: "dim", key: "none" }, "No folders in this one."),
+      !p.busy && (p.rows || []).map((r) => h("button", { type: "button", key: r.path, onclick: () => into(p, r.path) }, icon("folder"), h("span", null, r.name)))),
+    up != null && !p.busy && button("Use this folder", () => change(p.kind, "add", p.path), { lit: true, busy: adding }));
+}
+
 function advanced(s) {
   const tries = local.tries ?? s.download_attempts ?? 3;
   const issues = (store.state.events || []).filter((e) => /_failed$/.test(e.kind || "") || ["error", "map_unusable"].includes(e.kind)).slice(-6).reverse();
@@ -94,7 +156,7 @@ function advanced(s) {
 
 // ---- add a film ----
 
-const ROOT = "/Media/Movies";
+const ROOT = "";       // the engine opens the first of the movie folders
 export function openAdd() {
   const a = { tv: false, path: ROOT, rows: null, error: null, busy: false, find: "", tier: "PG", turn: 0, adding: null };
   open({ kind: "add", name: "Add from the NAS", draw: () => addPanel(a) });
