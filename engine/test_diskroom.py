@@ -10,12 +10,17 @@ GIB = 2 ** 30
 
 
 class NeedTests(unittest.TestCase):
-    def test_a_film_needs_room_for_every_copy_a_render_holds(self):
-        self.assertEqual(diskroom.need_gb(50 * GIB), 50 * diskroom.COPIES)
+    def test_a_film_needs_room_for_itself_and_its_picture_twice(self):
+        """The download, the pieces of the picture and the edition made of them, and the working files of the sound."""
+        self.assertEqual(diskroom.need_gb(50 * GIB, 40 * GIB), 50 + 2 * 40 + diskroom.WORKING_GB)
 
-    def test_what_was_measured_on_drive_fits_inside_what_is_asked_for(self):
-        """2026-12-27: a 44.1 GB file was 149 GB on disk when its edition was written."""
-        self.assertGreaterEqual(diskroom.need_gb(47400494055), 149)
+    def test_a_picture_nobody_could_measure_is_the_whole_file(self):
+        for junk in (None, 0, -5, True, "40", 51 * GIB):
+            self.assertEqual(diskroom.need_gb(50 * GIB, junk), 3 * 50 + diskroom.WORKING_GB, repr(junk))
+
+    def test_what_was_measured_fits_inside_what_is_asked_for(self):
+        """2026-12-29, Pulp Fiction: 43.0 GiB, its pieces 33.5, the edition 30.7 and 6.6 of working files."""
+        self.assertGreaterEqual(diskroom.need_gb(46171607292, 43846820354), 43.0 + 33.5 + 30.7 + 6.6)
 
     def test_a_size_that_is_not_known_has_no_need(self):
         for junk in (None, 0, -1, True, "47400494055", []):
@@ -24,18 +29,19 @@ class NeedTests(unittest.TestCase):
 
 class VerdictTests(unittest.TestCase):
     def test_a_film_that_fits_starts(self):
-        self.assertEqual(diskroom.verdict(196.0, 49 * GIB), (True, ""))
-        self.assertEqual(diskroom.verdict(200.0, 50 * GIB), (True, ""), "exactly enough is enough")
+        self.assertEqual(diskroom.verdict(159.0, 49 * GIB), (True, ""))
+        self.assertEqual(diskroom.verdict(160.0, 50 * GIB), (True, ""), "exactly enough is enough")
+        self.assertEqual(diskroom.verdict(140.0, 50 * GIB, picture=40 * GIB), (True, ""))
 
     def test_a_film_that_does_not_fit_is_told_both_numbers(self):
-        ok, why = diskroom.verdict(196.4, 50 * GIB)
+        ok, why = diskroom.verdict(76.4, 63 * GIB, picture=58 * GIB)
         self.assertFalse(ok)
-        self.assertEqual(why, "needs 4 GB more room on the Ally: this film is 50 GB and a render holds "
-                              "about 4 times that, with 196 GB free")
+        self.assertEqual(why, "needs 113 GB more room on the Ally: this film is 63 GB and takes 189 GB while it is made, "
+                              "with 76 GB free")
 
     def test_what_the_film_already_holds_counts_toward_it(self):
-        self.assertEqual(diskroom.verdict(80.0, 50 * GIB, held=130.0), (True, ""))
-        ok, why = diskroom.verdict(60.0, 50 * GIB, held=130.0)
+        self.assertEqual(diskroom.verdict(40.0, 50 * GIB, held=130.0), (True, ""))
+        ok, why = diskroom.verdict(20.0, 50 * GIB, held=130.0)
         self.assertFalse(ok)
         self.assertIn("needs 10 GB more room", why)
 

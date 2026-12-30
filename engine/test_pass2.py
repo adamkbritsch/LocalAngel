@@ -949,7 +949,7 @@ class SummarySwitchTests(unittest.TestCase):
 
     def test_the_row_moves_on_when_the_last_segment_is_done(self):
         """Live-caught 2026-12-28 on Drive: the count was reported as each segment BEGAN, so
-        the row read "38 of 39 segments, about 20s left" through the join, the sound and the
+        the row read "38 of 39 segments, about 20s left" through a join of the pieces, the sound and the
         mux, three and a half minutes on Drive and longer on a longer film. "Every long step
         says how far it is" (CLAUDE.md): the count is completed and each stage after it is
         named."""
@@ -957,14 +957,12 @@ class SummarySwitchTests(unittest.TestCase):
         src = _whole_run()
         tail = src[src.index('report["stages"]["encode"]'):src.index('progress.step("qc")')]
         self.assertIn('progress.progress("render", len(plan), len(plan), "segments")', tail)
-        join = tail.index("concat_segments(")
         sound = tail.index("# --- audio")
         mux = tail.index("# --- mux and gate")
         notes = [i for i in range(len(tail)) if tail.startswith("progress.note(", i)]
-        self.assertTrue(any(i < join for i in notes), "nothing said before the join")
         self.assertTrue(any(sound < i < mux for i in notes), "nothing said while the sound is made")
         self.assertTrue(any(mux < i for i in notes), "nothing said while the file is put together")
-        for word in (pass2.JOINING, pass2.SOUNDING, pass2.MUXING):
+        for word in (pass2.SOUNDING, pass2.MUXING):
             self.assertTrue(word and word[0].islower() and not word.endswith("."))
 
     def test_the_upload_step_says_what_went_up(self):
@@ -1433,13 +1431,13 @@ class CopyProofTests(unittest.TestCase):
 
 class CleanupOrderTests(unittest.TestCase):
     def test_intermediates_are_released_only_after_the_gate(self):
-        """The segments are the resumable work until the output is verified, and about twice the
-        source's size afterwards. Deleting them before the gate would mean a failed verify had
+        """The segments are the resumable work until the output is verified, and as big as
+        the film afterwards. Deleting them before the gate would mean a failed verify had
         nothing to resume from; keeping them after would fill the disk on film three of five."""
         import inspect
         src = _whole_run()
         gate = src.index("render.verify_output")
-        wipe = src.index("shutil.rmtree(segdir")
+        wipe = src.index("drop_pieces(segdir)")
         self.assertLess(gate, wipe, "cleanup must come after the ship gate")
         # And the rejection path unlinks the output rather than keeping a bad file.
         self.assertIn("os.unlink(out_path)", src)

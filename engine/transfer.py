@@ -22,6 +22,8 @@ import sys
 import threading
 import time
 
+import mkvhead
+
 CONFIG_FILE = os.path.expanduser("~/.expurgate/config.json")
 
 # What smbftpd yields automatically (user gid 10 + umask 007) — Plex-readable with no chown.
@@ -1003,6 +1005,11 @@ def size(remote_path, abort=None, on_wait=None):
         return _short(lambda ftp: _film_size(ftp, remote_path), abort, on_wait=on_wait)
     except Exception:  # noqa: BLE001 — every failure is the same answer here: unknown
         return None
+
+
+def picture(remote_path, nbytes, abort=None, on_wait=None):
+    """How many of the NAS file's `nbytes` are its picture (mkvhead), or None. Like `size`: None means "not known"."""
+    return mkvhead.picture_bytes(lambda off, n: _read_range(remote_path, off, n, abort, on_wait), nbytes or 0)
 
 
 def _retrying(fn, abort=None, waits=(5, 20)):

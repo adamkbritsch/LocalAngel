@@ -2442,7 +2442,7 @@ class AiPauseTests(Harness):
 
 class RoomForTheFilmTests(Harness):
     """A film does not start on a disk that cannot hold its render (diskroom.py, 2026-12-27). The
-    need is the film's own, diskroom.COPIES times its size on the NAS, and the disk is the one
+    need is the film's own (diskroom.need_gb, from its size on the NAS and its picture's), and the disk is the one
     THIS engine works on. It was one fixed number taken from the Mac, read only by Setup."""
 
     PATH = "/Media/Movies/a.mkv"
@@ -2458,11 +2458,11 @@ class RoomForTheFilmTests(Harness):
 
     def test_a_scan_does_not_start_without_room_and_the_film_is_set_aside(self):
         self._film()
-        s = self._room(196.0)                   # the Ally's disk that day; 50 GB needs 200
+        s = self._room(156.0)                   # 50 GB needs 160
         kind, detail = s.tick()
         self.assertIsNone(kind)
         self.assertIn("this film is 50 GB", detail)
-        self.assertIn("196 GB free", detail)
+        self.assertIn("156 GB free", detail)
         self.assertEqual(self.downloads, [], "not one byte was asked for")
         self.assertIn("more room on the Ally", s.parked()[self.PATH])
         self.assertIn("Activate to try again", s.pipeline_for(self.PATH)["error"]["message"])
@@ -2470,7 +2470,7 @@ class RoomForTheFilmTests(Harness):
 
     def test_the_same_disk_takes_a_smaller_film(self):
         self._film()
-        s = self._room(196.0, size_gb=49)
+        s = self._room(156.0, size_gb=48)
         self.assertEqual(s.tick()[0], "pass1")
         self.assertEqual(s.parked(), {})
 
@@ -2504,7 +2504,7 @@ class RoomForTheFilmTests(Harness):
         import diskroom
         from unittest import mock
         self._film()
-        s = self._room(80.0)                    # needs 200, holds 130: 70 more, and 80 is free
+        s = self._room(40.0)                    # needs 160, holds 130: 30 more, and 40 is free
         with mock.patch.object(diskroom, "held_gb", return_value=130.0) as held:
             self.assertEqual(s.tick()[0], "pass1")
         scratch = os.path.join(self.tmp, "scratch")
@@ -2534,7 +2534,7 @@ class RoomForTheFilmTests(Harness):
         Its filesystem counts a deleted file until the deletion is written down, up to 30 s,
         and a finished film is deleted the moment before the next one asks."""
         self._film()
-        readings, settled = [196.0, 233.0], []
+        readings, settled = [150.0, 187.0], []
         s = self._sup(disk_free=lambda folder: readings.pop(0),
                       remote_size=lambda nas, **_kw: 50 * self.GIB,
                       disk_settle=lambda: settled.append(1))
@@ -2552,12 +2552,12 @@ class RoomForTheFilmTests(Harness):
 
     def test_a_disk_still_short_once_settled_sets_the_film_aside_with_what_it_has_now(self):
         self._film()
-        readings = [150.0, 196.0]
+        readings = [110.0, 156.0]
         s = self._sup(disk_free=lambda folder: readings.pop(0),
                       remote_size=lambda nas, **_kw: 50 * self.GIB, disk_settle=lambda: None)
         kind, detail = s.tick()
         self.assertIsNone(kind)
-        self.assertIn("196 GB free", detail)
+        self.assertIn("156 GB free", detail)
         self.assertEqual(self.downloads, [])
 
     def test_a_disk_that_cannot_settle_is_judged_on_what_it_said(self):
@@ -2565,17 +2565,46 @@ class RoomForTheFilmTests(Harness):
 
         def broken():
             raise OSError("no")
-        s = self._sup(disk_free=lambda folder: 196.0, remote_size=lambda nas, **_kw: 50 * self.GIB,
+        s = self._sup(disk_free=lambda folder: 156.0, remote_size=lambda nas, **_kw: 50 * self.GIB,
                       disk_settle=broken)
         kind, detail = s.tick()
         self.assertIsNone(kind)
-        self.assertIn("196 GB free", detail)
+        self.assertIn("156 GB free", detail)
+
+    def test_the_picture_is_asked_for_and_counts_for_what_it_is(self):
+        """A film with much sound is not refused for a picture it does not have."""
+        self._film()
+        asked = []
+
+        def picture(nas, size, abort=None, on_wait=None):
+            asked.append((nas, size))
+            return 30 * self.GIB
+        s = self._sup(disk_free=lambda folder: 125.0, remote_size=lambda nas, **_kw: 50 * self.GIB, remote_picture=picture)
+        self.assertEqual(s.tick()[0], "pass1")                 # 50 and twice 30 and 10: 120
+        self.assertEqual(asked, [(self.PATH, 50 * self.GIB)])
+
+    def test_the_page_is_handed_the_same_numbers(self):
+        self._film()
+        s = self._sup(disk_free=lambda folder: 20.0, remote_size=lambda nas, **_kw: 50 * self.GIB,
+                      remote_picture=lambda nas, size, **_kw: 30 * self.GIB)
+        self.assertIsNone(s.tick()[0])
+        self.assertEqual(s.load_list()["items"][0]["lacks"]["room"], {"size": 50 * self.GIB, "picture": 30 * self.GIB, "held": 0.0})
+
+    def test_a_picture_that_cannot_be_read_is_no_refusal(self):
+        self._film()
+
+        def broken(nas, size, **_kw):
+            raise OSError("no")
+        s = self._sup(disk_free=lambda folder: 161.0, remote_size=lambda nas, **_kw: 50 * self.GIB, remote_picture=broken)
+        self.assertEqual(s.tick()[0], "pass1")
 
     def test_the_real_engine_hands_the_runner_the_disks_settle(self):
         import io as _io
         here = os.path.dirname(os.path.abspath(__file__))
         with _io.open(os.path.join(here, "dashboard", "server.py"), encoding="utf-8") as f:
-            self.assertIn("disk_settle=diskroom.settle", f.read())
+            src = f.read()
+        for handed in ("disk_settle=diskroom.settle", "remote_picture=transfer.picture"):
+            self.assertIn(handed, src)
 
     def test_a_runner_not_handed_both_readers_asks_nothing(self):
         """Every other test in this file: none of them depends on this machine's free space."""

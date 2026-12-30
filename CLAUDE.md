@@ -576,12 +576,19 @@ gap is NAS contention (Visionary's own transfers), not block size.
 
 ## Room for a film (engine/diskroom.py)
 
-**Room is asked per film, on the disk the engine is working on.** A render holds a film about
-four times over: MEASURED 2026-12-27 on Drive (2011), a 44 GB file was 149 GB at the mux (the
-download, the picture's segments, the joined stream, the edition). Before a film's first byte
-the runner compares four times its size on the NAS with the free space under THIS engine's
-scratch folder, counts what the film already holds there, and sets the film aside with both
-numbers when it will not fit. A size or a disk that cannot be read is never a refusal.
+**Room is asked per film, on the disk the engine is working on.** While a film is made the disk holds the download,
+the pieces of its picture and, as mkvmerge writes it, the edition: its size and twice its picture, and 10 GB of
+working files (`diskroom.need_gb`). How much of it is picture stands in the tags at the file's end and is read from
+the NAS in two short reads (`mkvhead.py`, 0.1 s; a file that does not say counts as all picture). Before a film's
+first byte the runner compares that with the free space under THIS engine's scratch folder, counts what the film
+already holds there, and sets the film aside with both numbers when it will not fit. The page says the same
+number, from the same function. A size or a disk that cannot be read is never a refusal.
+- **The pieces are never joined on the disk** (2026-12-30). They were, for mkvmerge alone, and a film was there four
+  times: MEASURED 2026-12-27 on Drive, 149 GB for a 44 GB file, and The Odyssey (83 GB) was asked for 332. mkvmerge
+  reads `( a b c )` as the one file they would be, and the edition is the same to the byte. No piece goes before the
+  edition is proven. It has all of them open at once, and a process on a Mac may have 256 (`procs.allow_files`).
+- **Killed at any of 13 steps** (in a piece, in the sound, in the mux, in each check, while the pieces are thrown
+  away) the next run ends with the very same file (`test_carryon.LostPowerTests`).
 The setup check holds the disk to no number of its own: it says how big a film fits
 (`preflight.check_disk`, a warning at most). Its fixed "need 120 GB", one MacBook's number,
 failed HARD on the Ally at 101 GB free (live-caught 2026-12-27), so Setup read "broken" on the

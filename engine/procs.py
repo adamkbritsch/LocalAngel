@@ -29,6 +29,21 @@ POLL_SECONDS = 0.25
 # How long a child gets between SIGTERM and SIGKILL.
 GRACE_SECONDS = 5.0
 
+
+def allow_files(n):
+    """True when this process, and so every child it starts from here on, may have `n` files open at once. The limit
+    is only ever raised. A process on a Mac begins with 256, and mkvmerge has every piece of a picture open."""
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft == resource.RLIM_INFINITY or soft >= n:
+        return True
+    top = n if hard == resource.RLIM_INFINITY else min(n, hard)
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (top, hard))
+    except (OSError, ValueError):
+        return False
+    return top >= n
+
 # THE LIVE-CHILD REGISTRY (2026-12-26, the Ally move: pause an AI session on the same GPU). Every
 # child this module starts is parked here while it works, so freeze() can SIGSTOP all of them at
 # once and unfreeze() SIGCONT them back. Because run_capture and watchdog are the ONLY two doors

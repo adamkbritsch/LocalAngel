@@ -357,7 +357,7 @@ class DiskRoomTests(unittest.TestCase):
         return got[0]
 
     def test_a_readable_disk_is_never_a_failure_and_says_what_fits(self):
-        for free, fits in ((101.4, 25), (742.0, 185), (15.9, 3)):
+        for free, fits in ((101.4, 30), (742.0, 244), (15.9, 1)):
             got = self.check(free)
             self.assertTrue(got["ok"], free)
             self.assertIn("%d GB free" % int(free), got["detail"])
@@ -365,6 +365,7 @@ class DiskRoomTests(unittest.TestCase):
         self.assertNotIn("120", self.check(101.4)["detail"])
 
     def test_no_room_for_any_film_is_a_warning_never_a_hard_failure(self):
+        self.assertIn("up to 0 GB", self.check(12.0)["detail"])
         got = self.check(2.0)
         self.assertFalse(got["ok"])
         self.assertEqual(got["severity"], "warn")

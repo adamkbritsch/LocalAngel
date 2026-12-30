@@ -572,7 +572,8 @@ def mux_error(text):
 
 def build_mux_command(mkvmerge, hevc, audio, out, texts=None, fps=None, seed=None,
                       audio_language=None):
-    """PURE. Mux the injected elementary stream with the filtered audio.
+    """PURE. Mux the injected elementary stream with the filtered audio. `hevc`: its path, or the paths of its
+    pieces in order, which "( a b )" has mkvmerge read as the one file they would be laid end to end.
 
     mkvmerge, not ffmpeg's mp4 muxer: measured 2026-09-23, the mov/mp4 muxer STRIPS the Dolby
     Vision configuration record on a plain stream copy while matroska preserves it. The library is
@@ -591,7 +592,7 @@ def build_mux_command(mkvmerge, hevc, audio, out, texts=None, fps=None, seed=Non
     cmd += whole
     if fps:
         cmd += ["--default-duration", "0:%sfps" % fps]
-    cmd += [hevc]
+    cmd += [hevc] if isinstance(hevc, str) else ["("] + list(hevc) + [")"]
     # A source with no audio track at all is rare but real (silent-era, some extras), and it must
     # mux rather than putting a literal None on the command line.
     if audio:

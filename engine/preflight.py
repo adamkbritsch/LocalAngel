@@ -245,9 +245,9 @@ def check_disk():
                        "the free space on the disk LocalAngel works on could not be read",
                        "each film is still checked against its own size as it starts",
                        severity="warn")]
-    fits = int(free / diskroom.COPIES)
-    detail = ("%d GB free: room for a film of up to %d GB (a render holds a film about %d "
-              "times over)" % (int(free), fits, diskroom.COPIES))
+    fits = diskroom.fits_gb(free)
+    detail = ("%d GB free: room for a film of up to %d GB (while it is made, a film takes %d GB and %d times "
+              "its size)" % (int(free), fits, diskroom.WORKING_GB, 1 + diskroom.PICTURES))
     return [_check("disk:scratch", fits >= 1, detail,
                    "free space on the disk LocalAngel works on: no film fits", severity="warn")]
 

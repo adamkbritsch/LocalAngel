@@ -146,7 +146,7 @@ def supervisor():
                                                     disk_free=diskroom.free_gb,
                                                     disk_settle=diskroom.settle,
                                                     outdated=scanmade.older,
-                                                    remote_size=transfer.size)
+                                                    remote_size=transfer.size, remote_picture=transfer.picture)
         return _SUP["supervisor"]
 
 
@@ -1193,7 +1193,8 @@ def _cannot_start(items, now=None, free=None):
             name, lacks = i.get("remote_path"), i.get("lacks") or {}
             if lacks.get("room"):
                 free = diskroom.free_gb(getattr(_SUP["supervisor"], "scratch", runners.SCRATCH)) if free is None else free
-                ok, why = diskroom.verdict(free, lacks["room"].get("size"), lacks["room"].get("held") or 0.0)
+                ok, why = diskroom.verdict(free, lacks["room"].get("size"), lacks["room"].get("held") or 0.0,
+                                            lacks["room"].get("picture"))
                 if not ok:
                     out[name] = why
             if not lacks.get("file"):

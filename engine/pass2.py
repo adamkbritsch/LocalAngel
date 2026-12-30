@@ -8,7 +8,7 @@ fine right up until the moment it didn't.
 
 The shape of a run:
 
-    approved moments -> tracks -> per-segment frame swap (framepipe) -> native-DV x265 -> concat
+    approved moments -> tracks -> per-segment frame swap (framepipe) -> native-DV x265
                                 -> E-AC3 audio with the approved mutes -> mkvmerge -> verify
 
 Three things do the load-bearing work:
@@ -625,11 +625,18 @@ def keep_pieces(path, plan):
     """The pieces' folder, with nothing in it but pieces of a stretch of this `plan`: how many. The rest is no
     use to it, and as big as the film."""
     os.makedirs(path, exist_ok=True)
-    heads, names = tuple(piece_name(*p) for p in plan), os.listdir(path)
+    heads, names = tuple(piece_name(*p) for p in plan), [n for n in os.listdir(path) if not n.startswith(WHOLE_NAME)]
     for name in names:
         if not name.startswith(heads):
             os.unlink(os.path.join(path, name))
     return len([n for n in names if n.startswith(heads) and n.endswith(".hevc")])
+
+
+def drop_pieces(path):
+    """The edition made of them is proven: the pieces' folder goes. How many bytes that frees."""
+    freed = sum(_size(os.path.join(path, name)) or 0 for name in os.listdir(path)) if os.path.isdir(path) else 0
+    shutil.rmtree(path, ignore_errors=True)
+    return freed
 
 
 def drop_other_pieces(path, piece, wanted):
@@ -1062,33 +1069,6 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None, one_layer=False):
     return True, "%d frames copied" % (b - a)
 
 
-def concat_segments(paths, out_path, abort=None):
-    """Byte-concatenate the segments. None, with nothing written, when stopped (`abort`), and nothing
-    left either when it cannot be written: it is as big as the film, on the disk that filled up.
-
-    Valid ONLY because `--repeat-headers` puts in-band VPS/SPS/PPS and an IDR at the start of every
-    segment, so each one is independently decodable and a plain append is a conforming stream."""
-    tmp = out_path + ".part"
-    try:
-        with open(tmp, "wb") as dst:
-            for p in paths:
-                with open(p, "rb") as src:
-                    while not cancel.stopped(abort):
-                        piece = src.read(8 * 1024 * 1024)
-                        if not piece:
-                            break
-                        dst.write(piece)
-    except OSError:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
-    if cancel.stopped(abort):
-        os.unlink(tmp)
-        return None
-    os.replace(tmp, out_path)
-    return out_path
-
-
 # ---- the driver ---------------------------------------------------------------------------
 
 def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
@@ -1244,6 +1224,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         _say("reusing the gated edition from an earlier run: %s" % _rec.get("verify"))
         progress.reused("render", "the gated edition from an earlier run")
         progress.reused("qc", _rec.get("verify") or "passed on an earlier run")
+        drop_pieces(os.path.join(out_dir, "segments"))      # a run that ended between the proof and this left them
         if upload_to:
             failed = _ship(_done_path, upload_to, abort, report, sm, stages_file)
             if failed:
@@ -1600,19 +1581,19 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
               max_cll or "none"))
 
     t0, _load0 = time.time(), batch.load_average()
-    seg_paths = []
     progress.step("render", total=len(plan), unit="segments")
-    # The whole picture, joined and counted by a pass that was stopped after it (keep_made):
-    # its pieces are not read again.
-    bl = os.path.join(out_dir, JOINED_NAME)
-    joined = None if is_cut else made(bl, made_of(manifest))
-    if joined:
-        _say("picture: joined by an earlier run")
+    drop_joined(out_dir)
+    # Every piece of it, made and counted by a pass that was stopped after that (keep_picture):
+    # they are not read again.
+    whole = None if is_cut else kept_picture(segdir, made_of(manifest))
+    seg_paths = whole or []
+    if whole:
+        _say("picture: made by an earlier run")
     # The time left, by the work left and not by the number of pieces: a copied one takes seconds and an
     # encoded one minutes, and Pulp Fiction's row said 43% of the truth, at the median (2026-12-29).
     done_work, spent, left = 0.0, 0.0, sum(piece_work(*piece) for piece in plan)
-    metadata = [rpu_mode, rpu_frames, None if joined else checksum_of(rpu)]
-    for i, (kind, a, b) in enumerate([] if joined else plan):
+    metadata = [rpu_mode, rpu_frames, None if whole else checksum_of(rpu)]
+    for i, (kind, a, b) in enumerate([] if whole else plan):
         if cancel.stopped(abort):
             return None, {"error": cancel.REASON, "cancelled": True}
         progress.progress("render", i, len(plan), "segments", work=(done_work, spent, left))
@@ -1678,21 +1659,15 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # through the join, the sound and the mux: three and a half minutes there, and they grow
     # with the film.
     progress.progress("render", len(plan), len(plan), "segments")
-    progress.note(JOINING)
-    if not joined:
-        forget_made(bl)
-        if concat_segments(seg_paths, bl, abort=abort) is None:
-            return None, {"error": cancel.REASON, "cancelled": True}
-        n = render.hevc_frame_count(bl, abort=abort)
-        if cancel.stopped(abort):
-            return None, {"error": cancel.REASON, "cancelled": True}
+    if not whole:
+        # Each piece was counted when it was made or found, and the edition is counted once more in the
+        # checks. out_frames == total_frames when nothing is decided to cut: a cut render is
+        # expected to be SHORTER than its source.
+        n = sum(b - a for _kind, a, b in plan)
         if n != out_frames:
-            # out_frames == total_frames when nothing is decided to cut, so this gate is
-            # unconditional — a cut render is expected to be SHORTER than its source.
-            return None, {"error": "concatenated stream is %d frames, expected %d"
-                                   % (n, out_frames)}
-        if not is_cut:
-            keep_made(bl, made_of(manifest))
+            return None, {"error": "the pieces are %d frames, expected %d" % (n, out_frames)}
+        if keep_picture(segdir, None if is_cut else made_of(manifest), seg_paths, abort=abort) is None:
+            return None, {"error": cancel.REASON, "cancelled": True}
 
     # --- audio -------------------------------------------------------------------------------
     t0, _load0 = time.time(), batch.load_average()
@@ -1862,7 +1837,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # stretch of a spliced stream from that stretch's own timing headers, and the source's
     # packets and x265's need not agree (render.picture_length_verdict; it was None until
     # 2026-12-27, and nothing downstream timed the picture).
-    cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, texts=worded, fps=rate,
+    if not procs.allow_files(len(seg_paths) + SPARE_FILES):
+        return None, {"error": "the picture is %d pieces, more files than this machine lets LocalAngel open at once"
+                               % len(seg_paths)}
+    cmd = render.build_mux_command(versions.MKVMERGE, seg_paths, audio_path, out_path, texts=worded, fps=rate,
                                    seed=render_digest(sm, described, filled_by, voiced_by, worded_by)[:16],
                                    audio_language=(probe.audio_language(probe.audio_streams(j), aidx)
                                                    if aidx is not None else None))
@@ -1917,7 +1895,7 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
     these bytes, and the next run begins at the one that was stopped. A check that says NO
     leaves neither the file nor what it was put together from: only the encoded pieces."""
     out_dir = os.path.dirname(out_path)
-    bl, segdir = os.path.join(out_dir, JOINED_NAME), os.path.join(out_dir, "segments")
+    segdir = os.path.join(out_dir, "segments")
     passed = dict(note.get("passed") or {})
 
     def passes(check, verdict):
@@ -1929,7 +1907,7 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
         if cancel.stopped(abort) or (said or {}).get("cancelled"):
             return None, {"error": cancel.REASON, "cancelled": True}
         os.unlink(out_path)
-        forget_made(out_path, bl)
+        forget_made(out_path, os.path.join(segdir, WHOLE_NAME))
         no = {"error": "output rejected: %s (shipped nothing)" % why}
         if of_a_box:                     # the sound has no part in it, and there is a way back (run)
             no["uncovered"] = said.get("refused") or []
@@ -1946,7 +1924,7 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
     # The gates compare the SHIPPED file: in cut mode that is the KEPT frames, so the expectation
     # is out_frames on both sides, not the source length (out_frames == total_frames when not
     # cut — kept_ranges([], total) is the whole film). rpu_frames from the source no longer
-    # describes the output; the concat gate above already proved the segment arithmetic.
+    # describes the output; every piece of it was counted as it was made.
     if "counts" not in passed:
         ok, why = render.verify_output(out_path, out_frames, out_frames, expect_dv=note["has_dv"],
                                        expect_mastering=note["mastering"], rate=rate,
@@ -2032,7 +2010,7 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
     report["output"] = out_path
     report["verify"] = why
     mark_verified(out_path, sm["fingerprint"], note["identity"], why)
-    forget_made(out_path, bl, os.path.join(out_dir, SOUND_NAME))
+    forget_made(out_path, os.path.join(out_dir, SOUND_NAME))
     _say("verified: %s" % why)
     # The step keeps what it found. It used to be closed only by the upload beginning, which
     # keeps no line: a finished film's page read "Quality check 6m 39s" and nothing else,
@@ -2041,20 +2019,9 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
 
     # --- reclaim the intermediates -------------------------------------------------------------
     # Only AFTER the gate. Until the output is verified these are the resumable work; once it is,
-    # they are two more copies of a 30 GB film on the engine's disk. The
-    # segments plus the concatenated elementary stream are about twice the source's size, so a
+    # they are one more copy of a 30 GB film on the engine's disk, and a
     # five-film batch that kept them would fill the disk on film three.
-    freed = 0
-    for junk in (bl,):
-        if os.path.exists(junk):
-            freed += os.path.getsize(junk)
-            os.unlink(junk)
-    if os.path.isdir(segdir):
-        for name in os.listdir(segdir):
-            f = os.path.join(segdir, name)
-            if os.path.isfile(f):
-                freed += os.path.getsize(f)
-        shutil.rmtree(segdir, ignore_errors=True)
+    freed = drop_pieces(segdir)
     report["stages"]["cleanup"] = {"freed_bytes": freed}
     _say("cleanup: %.1f GB of intermediates released" % (freed / 1e9))
 
@@ -2619,11 +2586,20 @@ def verified_output(out_path, fingerprint, digest):
 
 # WHAT A STOPPED RENDER HAS FINISHED (user-dictated 2026-10-07: "it should continue where it
 # left off when re-activated, not at the beginning of the step"). The encoded pieces were always
-# kept; the joined picture, the sound and the file put together of them were made again, and a
+# kept; the sound and the file put together of them were made again, and a
 # stop during the checks deleted that file (found 2026-12-28). Each has a note beside it now,
 # written once it is whole, naming what it was made from.
+#
+# THE PIECES ARE THE PICTURE (2026-12-30). They were joined into one stream first, as big as the film, for mkvmerge
+# alone, and with it a film was on the disk four times: The Odyssey (83 GB) had no room anywhere. mkvmerge reads the
+# pieces as that one stream (render.build_mux_command) and writes the same edition to the byte (test_carryon.py),
+# and no piece goes before the edition of it is proven, so a kill at any moment costs what it always did.
+# Valid ONLY because `--repeat-headers` puts in-band VPS/SPS/PPS and an IDR at the start of every piece: each one is
+# decodable by itself, and one after the other they are a conforming stream.
 MADE_SUFFIX = ".made.json"
-JOINED_NAME, SOUND_NAME = "masked.hevc", "audio.eac3"
+WHOLE_NAME, SOUND_NAME = "picture", "audio.eac3"
+JOINED_NAME = "masked.hevc"                     # what a render before that has left behind
+SPARE_FILES = 200                               # open at once beside the pieces: the sound, the subtitles, this engine's own
 
 
 def made_of(what):
@@ -2649,6 +2625,39 @@ def made(path, identity):
     if not isinstance(note, dict) or note.pop("size", None) != _size(path) or _size(path) is None:
         return None
     return note if note.get("identity") == identity else None
+
+
+def keep_picture(folder, identity, paths, abort=None):
+    """`paths`, every piece of the picture in `folder` and in order, are made and counted: noted by name and size, unless
+    `identity` is None. None, and nothing noted, when stopped."""
+    if cancel.stopped(abort):
+        return None
+    if identity is not None:
+        note = os.path.join(folder, WHOLE_NAME + MADE_SUFFIX)
+        with open(note + ".part", "w") as f:
+            json.dump({"identity": identity, "pieces": [[os.path.basename(p), os.path.getsize(p)] for p in paths]}, f)
+        os.replace(note + ".part", note)
+    return paths
+
+
+def kept_picture(folder, identity):
+    """The pieces a run before this one noted, when they are all still the size they had, else None."""
+    try:
+        with open(os.path.join(folder, WHOLE_NAME + MADE_SUFFIX)) as f:
+            note = json.load(f)
+        pieces = [(os.path.join(folder, name), size) for name, size in note["pieces"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if note.get("identity") != identity or not pieces or any(_size(p) != size for p, size in pieces):
+        return None
+    return [p for p, _size_then in pieces]
+
+
+def drop_joined(folder):
+    """The stream an engine before 2026-12-30 joined the pieces into: nobody reads it, and it is as big as the film."""
+    for name in os.listdir(folder):
+        if name.startswith(JOINED_NAME):
+            os.unlink(os.path.join(folder, name))
 
 
 def forget_made(*paths):
@@ -2697,8 +2706,7 @@ def _size(path):
         return None
 
 
-# What the Render row says once every segment is made (run): the three stages that follow.
-JOINING = "joining the picture"
+# What the Render row says once every segment is made (run): the stages that follow.
 SOUNDING = "making the sound"
 SAYING = "saying the lines behind the black screens"
 MUXING = "putting the picture and the sound together"

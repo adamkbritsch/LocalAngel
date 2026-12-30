@@ -900,5 +900,27 @@ class EveryStepGivesWayTests(unittest.TestCase):
             self.assertEqual(os.path.getsize(log), 2, name)
 
 
+class ManyFilesTests(unittest.TestCase):
+    """mkvmerge has every piece of a picture open at once: Pulp Fiction has 293, and a process on a Mac may have 256
+    (2026-12-30: "The file could not be opened for reading: open file error", and no film)."""
+
+    def ask(self, soft, hard, wanted):
+        """(what allow_files says, how many are allowed then), in a process that may have `soft` open."""
+        code = ("import resource, procs; h = resource.getrlimit(resource.RLIMIT_NOFILE)[1]; "
+                "resource.setrlimit(resource.RLIMIT_NOFILE, (%d, %s)); ok = procs.allow_files(%d); "
+                "print(ok, resource.getrlimit(resource.RLIMIT_NOFILE)[0])" % (soft, hard or "h", wanted))
+        return subprocess.run([sys.executable, "-c", code], stdout=subprocess.PIPE, universal_newlines=True,
+                              cwd=os.path.dirname(os.path.abspath(procs.__file__))).stdout.split()
+
+    def test_as_many_as_are_needed_are_allowed_and_never_fewer_than_before(self):
+        said, now = self.ask(64, None, 400)
+        self.assertEqual(said, "True")
+        self.assertGreaterEqual(int(now), 400)
+        self.assertEqual(self.ask(512, None, 400), ["True", "512"])
+
+    def test_a_limit_nobody_may_raise_is_said(self):
+        self.assertEqual(self.ask(64, 128, 400), ["False", "128"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -508,7 +508,7 @@ class Supervisor(object):
                  on_event=None, sleep=None, yield_to_visionary=True,
                  lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None, auto_stop=True,
                  ai_probe=None, ai_sleep=None, ai_enabled=None, refresh=None,
-                 disk_free=None, remote_size=None, disk_settle=None, outdated=None):
+                 disk_free=None, remote_size=None, disk_settle=None, outdated=None, remote_picture=None):
         self.state_dir = state_dir
         self.scratch = scratch
         # `refresh(queued path) -> bool`: read Magnet's rename record now and say whether this
@@ -519,6 +519,8 @@ class Supervisor(object):
         # Either one None: nothing is asked, which is every test that does not hand both in.
         self._disk_free = disk_free
         self._remote_size = remote_size
+        # `remote_picture(nas path, bytes)`: how many of them are its picture. None: nobody says, all of them.
+        self._remote_picture = remote_picture
         # `disk_settle()`: have the disk write down what it has been told (diskroom.settle),
         # called before a "no room" is believed. None: the first reading is the answer.
         self._disk_settle = disk_settle
@@ -1017,11 +1019,17 @@ class Supervisor(object):
             free = self._disk_free(self.scratch)
         except Exception:  # noqa: BLE001 — what cannot be asked is not a refusal
             return None
+        picture = None
+        try:
+            if self._remote_picture and size:
+                picture = self._remote_picture(self._nas(item), size, abort=abort, on_wait=progress.waiting)
+        except Exception:  # noqa: BLE001 — then the whole file is taken for picture
+            pass
         mine = [os.path.join(self.scratch, "in", os.path.basename(path))]
         if item.get("fingerprint"):
             mine.append(os.path.join(self.scratch, "pass2", item["fingerprint"]))
         held = diskroom.held_gb(mine)
-        ok, why = diskroom.verdict(free, size, held)
+        ok, why = diskroom.verdict(free, size, held, picture)
         if not ok and self._disk_settle:
             # A "NO" IS ASKED TWICE (live-caught 2026-12-27 on the Ally): the film before this
             # one was deleted a moment ago, and its room is not free until the disk has
@@ -1032,9 +1040,9 @@ class Supervisor(object):
                 free = self._disk_free(self.scratch)
             except Exception:  # noqa: BLE001 — the first reading stands
                 return why
-            ok, why = diskroom.verdict(free, size, held)
+            ok, why = diskroom.verdict(free, size, held, picture)
         if not ok:
-            self._short[path] = {"size": size, "held": held}
+            self._short[path] = {"size": size, "picture": picture, "held": held}
         return None if ok else why
 
     def _in_words(self, why):

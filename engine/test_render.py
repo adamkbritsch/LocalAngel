@@ -302,6 +302,9 @@ class TestMux(unittest.TestCase):
     def test_uses_mkvmerge_not_the_mp4_muxer(self):
         """MEASURED: ffmpeg's mov/mp4 muxer STRIPS the Dolby Vision configuration record on a plain
         stream copy; matroska preserves it. The library is 96.7% MKV anyway."""
+        self.assertEqual(render.build_mux_command("mkvmerge", ["/1.hevc", "/2.hevc"], "/a.eac3", "/out.mkv", fps="25/1"),
+                         ["mkvmerge", "-o", "/out.mkv", "--default-duration", "0:25/1fps", "(", "/1.hevc", "/2.hevc", ")", "/a.eac3"],
+                         "its pieces, read as the one stream they are")
         cmd = render.build_mux_command("mkvmerge", "/v.hevc", "/a.eac3", "/out.mkv")
         self.assertEqual(cmd[0], "mkvmerge")
         self.assertEqual(cmd[cmd.index("-o") + 1], "/out.mkv")

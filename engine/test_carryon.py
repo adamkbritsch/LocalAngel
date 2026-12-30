@@ -7,10 +7,13 @@ reading, 2026-12-28): Deactivate during the checks deleted the finished edition,
 the sound, the mux or a check had the picture joined, the sound made (about five seconds a
 muted word with the fill, and Pulp Fiction has 421 mutes) and the file put together again."""
 
+import concurrent.futures
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -31,7 +34,7 @@ import versions
 W, H, RATE = 320, 180, "24000/1001"
 X265 = ("keyint=24:min-keyint=24:open-gop=0:log-level=error:colorprim=bt2020:transfer=smpte2084:"
         "colormatrix=bt2020nc")
-STAGES = ("encode_segment", "copy_segment", "concat_segments", "sound_track")
+STAGES = ("encode_segment", "copy_segment", "keep_picture", "sound_track")
 
 
 def setUpModule():
@@ -46,10 +49,8 @@ def have(*tools):
     return all(shutil.which(t) or os.path.exists(t) for t in tools)
 
 
-@unittest.skipUnless(have(versions.FFMPEG, versions.FFPROBE, versions.X265, versions.MKVMERGE),
-                     "needs the real tools")
-class StoppedLateTests(unittest.TestCase):
-    """A film a few seconds long through pass2.run, stopped, and run again."""
+class SmallFilm(object):
+    """A film a few seconds long, and its map."""
 
     @classmethod
     def setUpClass(cls):
@@ -83,6 +84,21 @@ class StoppedLateTests(unittest.TestCase):
         self.map = os.path.join(self.d, "map.json")
         segmap.save(sm, self.map, "2026-12-28T00:00:00Z")
         self.out, self.proxy = os.path.join(self.d, "out"), None
+
+    def two_screens(self, out=None, end=290, label="Violence", folder="out"):
+        """The film with a second black screen, 250 to `end`, saying `label`; rendered into `folder`."""
+        sm, _why = segmap.load(self.map)
+        one = [m for m in sm["moments"] if m["id"] != "m0002"]
+        sm["moments"] = one + [dict(one[0], id="m0002", start_frame=250, end_frame=end, peak_frame=250, label=label,
+                                    vidangel={"heading": label, "tags": [2]})]
+        segmap.save(sm, self.map, "2026-12-29T00:00:00Z")
+        self.out = os.path.join(self.d, folder)
+
+
+@unittest.skipUnless(have(versions.FFMPEG, versions.FFPROBE, versions.X265, versions.MKVMERGE),
+                     "needs the real tools")
+class StoppedLateTests(SmallFilm, unittest.TestCase):
+    """That film through pass2.run, stopped, and run again."""
 
     def go(self, abort=None, **patched):
         """One render: (out, report, how often each stage ran). `patched` replaces a stage, or a
@@ -128,8 +144,8 @@ class StoppedLateTests(unittest.TestCase):
                 return {"error": "cancelled", "cancelled": True}, None, {}
             if stage == "mux":
                 return ["/bin/sleep", "20"]
-            return self.real_concat(*a, **kw)
-        self.real_concat = pass2.concat_segments
+            return self.real_keep(*a, **kw)
+        self.real_keep = pass2.keep_picture
         return {stage: stopped}
 
     def test_the_time_left_is_told_by_the_work_left_and_by_this_runs_speed(self):
@@ -147,7 +163,7 @@ class StoppedLateTests(unittest.TestCase):
                   mock.patch.object(pass2.procs, "held_seconds", lambda: held[0])):
             p.start()
             self.addCleanup(p.stop)
-        self.stopped(encode_segment=paused, **self.stop_in("concat_segments"))
+        self.stopped(encode_segment=paused, **self.stop_in("keep_picture"))
         first = [w for _d, _t, w in told if w]
         self.assertEqual(len(first), told[0][1])
         self.assertEqual(first[0][:2], (0.0, 0.0))
@@ -227,7 +243,7 @@ class StoppedLateTests(unittest.TestCase):
         self.heard([("shit", 1100, 1140)], [])
         out, report, ran = self.go()
         self.assertIsNotNone(out, report.get("error"))
-        self.assertEqual((ran["encode_segment"], ran["concat_segments"], ran["sound_track"], ran["mux"]),
+        self.assertEqual((ran["encode_segment"], ran["keep_picture"], ran["sound_track"], ran["mux"]),
                          (1, 1, 2, 1))
         self.assertEqual(self.hearings, 2)
         self.assertIn("1 more word(s) muted", report["last_listen"])
@@ -385,15 +401,73 @@ class StoppedLateTests(unittest.TestCase):
         self.assertIsNotNone(out, report.get("error"))
         self.finished(ran, "sound_track", "mux", "maskqc", "edgeqc", "muteqc")
 
-    def test_a_stop_while_the_picture_is_joined_keeps_its_pieces(self):
-        self.stopped(**self.stop_in("concat_segments"))
-        self.assertFalse(os.path.exists(os.path.join(self.out, "masked.hevc")))
+    def test_a_stop_after_the_last_piece_keeps_them_all(self):
+        self.stopped(**self.stop_in("keep_picture"))
         out, report, ran = self.go()
         self.assertIsNotNone(out, report.get("error"))
-        self.finished(ran, "concat_segments", "sound_track", "mux", "maskqc", "edgeqc", "muteqc")
+        self.finished(ran, "keep_picture", "sound_track", "mux", "maskqc", "edgeqc", "muteqc")
+
+    def test_the_picture_is_not_on_the_disk_a_second_time(self):
+        """Until 2026-12-30 the pieces were joined into one stream first, as big as the film, for the one tool that read
+        it; with the download and the edition that was four times the file, and The Odyssey (83 GB) had no room."""
+        there = []
+
+        def mux(*a, **kw):
+            there.append(sorted(n for d, _s, names in os.walk(self.out) for n in names
+                                if n.endswith(".hevc") and os.path.basename(d) != "segments"))
+            return self.real_mux(*a, **kw)
+        self.real_mux = render.build_mux_command
+        self.two_screens()
+        out, report, ran = self.go(mux=mux)
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertGreater(ran["encode_segment"] + ran["copy_segment"], 3)
+        self.assertEqual(there, [[]])
+
+    def test_the_edition_is_to_the_byte_the_one_a_joined_picture_gives(self):
+        beside = os.path.join(self.d, "joined.mkv")
+
+        def mux(tool, pieces, audio, out, **kw):
+            whole = os.path.join(self.d, "joined.hevc")
+            with open(whole, "wb") as dst:
+                for piece in pieces:
+                    with open(piece, "rb") as src:
+                        shutil.copyfileobj(src, dst)
+            subprocess.run(self.real_mux(tool, whole, audio, beside, **kw), check=True, stdout=subprocess.DEVNULL)
+            return self.real_mux(tool, pieces, audio, out, **kw)
+        self.real_mux = render.build_mux_command
+        self.two_screens()
+        out, report, _ran = self.go(mux=mux)
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual(pass2.checksum_of(out), pass2.checksum_of(beside))
+
+    def test_a_stream_joined_by_an_older_engine_goes_before_its_room_is_needed(self):
+        self.stopped(**self.stop_in("sound_track"))
+        old = os.path.join(self.out, "masked.hevc")
+        for name in (old, old + pass2.MADE_SUFFIX, old + ".part"):
+            with open(name, "w") as f:
+                f.write("as big as the film")
+        there = []
+
+        def sound(*a, **kw):
+            there.extend(n for n in os.listdir(self.out) if n.startswith("masked"))
+            return self.real_sound(*a, **kw)
+        self.real_sound = pass2.sound_track
+        self.assertTrue(self.go(sound_track=sound)[0])
+        self.assertEqual(there, [])
+
+    def test_a_piece_that_is_gone_or_cut_short_is_made_again_whatever_the_note_says(self):
+        self.two_screens()
+        self.stopped(**self.stop_in("sound_track"))
+        segs = os.path.join(self.out, "segments")
+        one, two = [os.path.join(segs, n) for n in sorted(os.listdir(segs)) if n.startswith("encode") and n.endswith(".hevc")]
+        os.unlink(one)
+        os.truncate(two, os.path.getsize(two) // 2)
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual((ran["encode_segment"], ran["copy_segment"]), (2, 0))
 
     def test_a_stop_while_finished_pieces_are_counted_throws_none_away(self):
-        self.stopped(**self.stop_in("concat_segments"))
+        self.stopped(**self.stop_in("keep_picture"))
         segs = os.path.join(self.out, "segments")
         before = dict((n, os.stat(os.path.join(segs, n)).st_mtime_ns) for n in os.listdir(segs))
         self.abort = threading.Event()
@@ -407,15 +481,6 @@ class StoppedLateTests(unittest.TestCase):
         self.assertEqual(before, dict((n, os.stat(os.path.join(segs, n)).st_mtime_ns)
                                       for n in os.listdir(segs)))
 
-    def two_screens(self, out=None, end=290, label="Violence", folder="out"):
-        """The film with a second black screen, 250 to `end`, saying `label`; rendered into `folder`."""
-        sm, _why = segmap.load(self.map)
-        one = [m for m in sm["moments"] if m["id"] != "m0002"]
-        sm["moments"] = one + [dict(one[0], id="m0002", start_frame=250, end_frame=end, peak_frame=250, label=label,
-                                    vidangel={"heading": label, "tags": [2]})]
-        segmap.save(sm, self.map, "2026-12-29T00:00:00Z")
-        self.out = os.path.join(self.d, folder)
-
     def pictures(self, path):
         """The checksum of every decoded frame of a film."""
         r = subprocess.run([versions.FFMPEG, "-v", "error", "-i", path, "-map", "0:v:0", "-f", "framemd5", "-"],
@@ -425,7 +490,7 @@ class StoppedLateTests(unittest.TestCase):
     def made_after(self, **changed):
         """How many pieces the changed film made again, its edition held to one made whole."""
         self.two_screens()
-        first = self.stopped(**self.stop_in("concat_segments"))
+        first = self.stopped(**self.stop_in("keep_picture"))
         self.assertEqual(first["encode_segment"], 2)
         self.two_screens(**changed)
         out, report, ran = self.go()
@@ -447,10 +512,10 @@ class StoppedLateTests(unittest.TestCase):
     def test_a_box_somewhere_else_makes_only_its_own_piece_again(self):
         """A box is painted into the pictures, and the command that makes them says nothing of it."""
         self.boxed()
-        first = self.stopped(**self.stop_in("concat_segments"))
+        first = self.stopped(**self.stop_in("keep_picture"))
         self.assertGreater(first["encode_segment"] + first["copy_segment"], 2)
         self.boxed(down=9)
-        again = self.stopped(**self.stop_in("concat_segments"))
+        again = self.stopped(**self.stop_in("keep_picture"))
         self.assertEqual((again["encode_segment"], again["copy_segment"]), (1, 0))
 
     def test_a_piece_that_reaches_further_takes_its_neighbour_with_it(self):
@@ -458,22 +523,22 @@ class StoppedLateTests(unittest.TestCase):
 
     def test_a_piece_made_by_other_code_is_made_again(self):
         self.two_screens()
-        first = self.stopped(**self.stop_in("concat_segments"))
+        first = self.stopped(**self.stop_in("keep_picture"))
         with mock.patch.object(pass2, "PICTURE_REV", pass2.PICTURE_REV + 1):
-            again = self.stopped(**self.stop_in("concat_segments"))
+            again = self.stopped(**self.stop_in("keep_picture"))
         self.assertEqual((again["encode_segment"], again["copy_segment"]),
                          (first["encode_segment"], first["copy_segment"]))
 
     def test_pieces_that_are_no_longer_wanted_go(self):
         """They are as big as the film, and nothing else would ever throw them away."""
         self.two_screens()
-        self.stopped(**self.stop_in("concat_segments"))
+        self.stopped(**self.stop_in("keep_picture"))
         segs = os.path.join(self.out, "segments")
         with open(os.path.join(segs, "seg0003.hevc"), "w") as f:
             f.write("a piece nobody can name")
         before = set(n for n in os.listdir(segs) if n.endswith(".hevc"))
         self.two_screens(end=300)
-        self.stopped(**self.stop_in("concat_segments"))
+        self.stopped(**self.stop_in("keep_picture"))
         after = set(n for n in os.listdir(segs) if n.endswith(".hevc"))
         self.assertEqual((len(after), len(before - after), len(after - before)), (len(before) - 1, 2, 1))
 
@@ -494,7 +559,7 @@ class StoppedLateTests(unittest.TestCase):
                                   n.endswith(pass2.MADE_SUFFIX)], [], left)
         out, report, ran = self.go()
         self.assertIsNotNone(out, report.get("error"))
-        self.finished(ran, "concat_segments", "sound_track", "mux", "maskqc", "edgeqc", "muteqc")
+        self.finished(ran, "keep_picture", "sound_track", "mux", "maskqc", "edgeqc", "muteqc")
 
     def test_a_proven_edition_of_other_choices_is_not_kept_beside_the_new_one(self):
         """Its upload failed, and the film was started again at another level: another name, so
@@ -646,24 +711,6 @@ class HeardWhileReadingTests(unittest.TestCase):
         self.abort.set()
         self.assertEqual(render.hevc_frame_count(path, abort=self.abort), 0)
 
-    def test_a_join_that_is_stopped_leaves_nothing(self):
-        part = os.path.join(self.d, "seg.hevc")
-        with open(part, "wb") as f:
-            f.write(b"x" * 1000)
-        out = os.path.join(self.d, "masked.hevc")
-        self.abort.set()
-        self.assertIsNone(pass2.concat_segments([part], out, abort=self.abort))
-        self.assertEqual(sorted(os.listdir(self.d)), ["ffprobe", "seg.hevc"])
-
-    def test_a_join_the_disk_has_no_room_for_leaves_nothing(self):
-        """What it has written by then can be as big as the film, on the very disk that is full."""
-        part, out = os.path.join(self.d, "seg.hevc"), os.path.join(self.d, "masked.hevc")
-        with open(part, "wb") as f:
-            f.write(b"x" * 1000)
-        with self.assertRaises(OSError):
-            pass2.concat_segments([part, os.path.join(self.d, "gone.hevc")], out, abort=self.abort)
-        self.assertEqual(sorted(os.listdir(self.d)), ["ffprobe", "seg.hevc"])
-
     def test_the_mask_gate(self):
         read = []
 
@@ -676,6 +723,99 @@ class HeardWhileReadingTests(unittest.TestCase):
         with mock.patch.object(maskqc, "_read_frame", side_effect=frame):
             maskqc.read_probes(self.slow, probes, (W, H, 0, 0), W, H, abort=self.abort)
         self.assertEqual(len(read), 1)
+
+
+# One render in a process of its own, which ends itself and every tool it started as a lost power does, at the step
+# named: no handler runs, nothing is tidied.
+ENDS = """
+import os, signal, sys
+from unittest import mock
+import edgeqc, maskqc, muteqc, pass2, render, settings
+at, where, film, out, settings.STATE_DIR = sys.argv[1:6]
+
+
+def end(*_a, **_k):
+    os.killpg(0, signal.SIGKILL)
+
+
+def half(path):
+    with open(path, "wb") as f:
+        f.write(os.urandom(30000))
+    end()
+
+
+def then(mod, name, nth=1, after=False, first=None):
+    real, left = getattr(mod, name), [nth]
+
+    def f(*a, **kw):
+        left[0] -= 1
+        if left[0] == 0 and not after:
+            (first or end)(*a, **kw)
+        got = real(*a, **kw)
+        return end() if left[0] == 0 else got
+    mock.patch.object(mod, name, f).start()
+
+
+mock.patch.object(pass2.voices, "model_ready", return_value=(False, "no voices in a test")).start()
+steps = {
+    "in the first piece": lambda: then(pass2, "encode_segment", first=lambda s, a, b, r, o, **k: half(o + ".part")),
+    "after the first piece": lambda: then(pass2, "encode_segment", after=True),
+    "in a copied piece": lambda: then(pass2, "copy_segment", nth=2, first=lambda s, a, b, o, *r, **k: half(o + ".part")),
+    "after the last piece": lambda: then(pass2, "keep_picture"),
+    "with the picture noted": lambda: then(pass2, "keep_picture", after=True),
+    "in the sound": lambda: then(pass2, "sound_track", first=lambda *a, **k: half(os.path.join(out, "audio.eac3"))),
+    "after the sound": lambda: then(pass2, "sound_track", after=True),
+    "in the mux": lambda: then(render, "build_mux_command", first=lambda t, p, a, o, **k: half(o)),
+    "in the mask check": lambda: then(maskqc, "check"),
+    "in the edge check": lambda: then(edgeqc, "check"),
+    "in the mute check": lambda: then(muteqc, "check"),
+    "before it is called proven": lambda: then(pass2, "mark_verified"),
+    "with the pieces half thrown away": lambda: then(pass2.shutil, "rmtree", first=lambda d, **k: (
+        [os.unlink(os.path.join(d, n)) for n in sorted(os.listdir(d))[:2]], end())),
+}
+if at == "?":
+    print("\\n".join(steps))
+    sys.exit(0)
+if at:
+    steps[at]()
+got, report = pass2.run(where, film, out_dir=out, summaries=False, sound_fill=False)
+print(got or report.get("error"))
+sys.exit(0 if got else 3)
+"""
+
+
+@unittest.skipUnless(have(versions.FFMPEG, versions.FFPROBE, versions.X265, versions.MKVMERGE),
+                     "needs the real tools")
+class LostPowerTests(SmallFilm, unittest.TestCase):
+    """The engine is killed at a step, and started again: the edition is to the byte the one nobody interrupted."""
+
+    def one(self, at, name):
+        """(how it ended, what it said, the edition's checksum) of a run in `name` that ends at `at`."""
+        r = subprocess.run([sys.executable, "-W", "ignore", "-c", ENDS, at, self.map, self.film, os.path.join(self.d, name),
+                            settings.STATE_DIR], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                           cwd=os.path.dirname(os.path.abspath(pass2.__file__)), start_new_session=True)
+        said = r.stdout.strip().split("\n")[-1]
+        return r.returncode, said + r.stderr[-300:] * (r.returncode == 3), pass2.checksum_of(said) if r.returncode == 0 and at != "?" else None
+
+    def test_killed_at_every_step_it_ends_with_the_very_same_file(self):
+        self.two_screens()
+        steps = subprocess.run([sys.executable, "-W", "ignore", "-c", ENDS, "?", "-", "-", "-", "-"], stdout=subprocess.PIPE,
+                               cwd=os.path.dirname(os.path.abspath(pass2.__file__)), universal_newlines=True).stdout.split("\n")[:-1]
+        self.assertGreater(len(steps), 10)
+        code, said, whole = self.one("", "whole")
+        self.assertEqual(code, 0, said)
+
+        def killed(n):
+            name = "out%d" % n
+            first = self.one(steps[n], name)[0]
+            code, said, got = self.one("", name)
+            left = [x for _d, _s, names in os.walk(os.path.join(self.d, name)) for x in names if x.endswith((".hevc", ".part"))]
+            return steps[n], first, code, got == whole or said, left
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            for at, first, code, same, left in pool.map(killed, range(len(steps))):
+                with self.subTest(at=at):
+                    self.assertEqual(first, -signal.SIGKILL, "it was to be killed there")
+                    self.assertEqual((code, same, left), (0, True, []))
 
 
 if __name__ == "__main__":

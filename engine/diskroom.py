@@ -1,10 +1,11 @@
 """Room for one film on the disk the engine works on, asked before the film's first byte.
 
-A FILM IS ON DISK SEVERAL TIMES OVER WHILE IT RENDERS. MEASURED 2026-12-27 on Drive (2011), a
-44.1 GB file whose picture is 34.6 GB: the render folder held every segment of the picture
-(35 GB), the joined stream (34.6 GB) and then the edition (another 35), beside the download:
-149 GB, 3.4 times the file. A film whose sound is small comes to four times. Nothing asked
-whether that would fit. The Setup check compared the disk with one fixed 120 GB, a number taken
+A FILM IS ON DISK SEVERAL TIMES OVER WHILE IT RENDERS: the download, every piece of its picture, and the edition
+made of them, which has the pieces' bytes once more. Until 2026-12-30 the pieces were joined into one stream first,
+a fourth copy nobody needed (pass2.WHOLE_NAME), and The Odyssey (83 GB) was asked for 332 GB. MEASURED 2026-12-29 on
+Pulp Fiction, a file of 43.0 GiB with 40.8 of picture: pieces 33.5 (a black stretch is next to nothing), edition
+30.7, and 6.6 of working files, most of it the sound behind 38 minutes of black.
+Before 2026-12-27 nothing asked whether that would fit. The Setup check compared the disk with one fixed 120 GB, a number taken
 from this Mac, and the engine is as often the Ally, where the same number says nothing about
 whether a given film fits (2026-12-27: 196 GB free there, enough for a 49 GB film and not for a
 50 GB one). So the need is worked out from the film itself and checked wherever the engine is.
@@ -16,9 +17,13 @@ import os
 
 GIB = 1024.0 ** 3
 
-# The download, the picture's segments, the joined stream and the edition, each at most the
-# size of the file. The upper end of what was measured, so a film that is let in fits.
-COPIES = 4
+# The picture is there as its pieces and in the edition, each time at most the size it has in the film: what is copied
+# is the film's own, and what is made anew stands round black screens and came to 0.0 to 0.5 of it, in a disc and in a
+# web episode (2026-12-30). A film whose stretches cannot be copied at all is encoded whole, and one from the web may
+# grow by that; then the disk says so in the middle (`full`).
+PICTURES = 2
+# The scan's small copy, the sound's working files and the edition's one sound track: 6.6 GB for two and a half hours.
+WORKING_GB = 10
 
 # Under this a failure on the disk the engine works on is a failure for lack of room, whatever the
 # tool said. A piece that failed has taken its own half file away again, so it is not nothing.
@@ -77,28 +82,38 @@ def held_gb(paths, walk=None, getsize=None):
     return total / GIB
 
 
-def need_gb(size_bytes):
-    """PURE. GB a film of `size_bytes` occupies at the most crowded moment of its render, or
-    None when its size is not known."""
-    if (isinstance(size_bytes, bool) or not isinstance(size_bytes, (int, float))
-            or size_bytes <= 0):
+def _known(n):
+    return not isinstance(n, bool) and isinstance(n, (int, float)) and n > 0
+
+
+def need_gb(size_bytes, picture=None):
+    """PURE. GB a film of `size_bytes`, `picture` of them its picture (mkvhead), occupies at the most crowded moment of
+    its render, or None when its size is not known. A picture that is not known is taken for the whole file."""
+    if not _known(size_bytes):
         return None
-    return COPIES * size_bytes / GIB
+    if not _known(picture) or picture > size_bytes:
+        picture = size_bytes
+    return (size_bytes + PICTURES * picture) / GIB + WORKING_GB
 
 
-def verdict(free, size_bytes, held=0.0):
+def fits_gb(free):
+    """PURE. The largest film, in whole GB, that `free` GB are enough for whatever is in it."""
+    return max(0, int((free - WORKING_GB) / (1 + PICTURES)))
+
+
+def verdict(free, size_bytes, held=0.0, picture=None):
     """PURE. (ok, why). Room when the `free` GB plus what the film already `held` reach what it
     needs. A disk or a size that could not be read is not a refusal: the run's own failure would
     say more than a guess."""
-    need = need_gb(size_bytes)
+    need = need_gb(size_bytes, picture)
     if free is None or need is None:
         return True, ""
     more = need - max(0.0, held or 0.0)
     if free >= more:
         return True, ""
     # What is missing comes first: a phone shows only the start of the line.
-    return False, ("needs %d GB more room on the Ally: this film is %d GB and a render holds about %d times "
-                   "that, with %d GB free" % (math.ceil(more - free), round(size_bytes / GIB), COPIES, int(free)))
+    return False, ("needs %d GB more room on the Ally: this film is %d GB and takes %d GB while it is made, "
+                   "with %d GB free" % (math.ceil(more - free), round(size_bytes / GIB), math.ceil(need), int(free)))
 
 
 def full(why, free):
