@@ -1200,7 +1200,7 @@ def arm_pipeline(why, get=None):
     return sup.armed()
 
 
-# AT WHICH LEVELS A FINISHED FILM WAS MADE (2026-12-29). Its map knows the last edition alone, and one can come
+# AT WHICH LEVELS A FILM WAS MADE (2026-12-29). Its map knows the last edition alone, and one can come
 # from beside the queue or be taken away by hand, so the film's own folder on the NAS says it. A poll never waits
 # for that: it is told what is held, and a look that is due starts behind it.
 _BESIDE = {}                    # {remote_path: {"made": the map's note then, "tried": when, "levels": [...]}}
@@ -1223,13 +1223,15 @@ def _look_beside(due):
 
 
 def _name_editions(rows, items):
-    """Mutates: "editions" on every finished film's row, the levels it was made at, mildest first."""
+    """Mutates: "editions" on every film's row that is not being made, the levels it was made at, mildest first. One that
+    waits to be made has them too: it was put up again, or its map is a new one (2026-12-30)."""
     now, due, where = time.time(), {}, {i.get("remote_path"): worklist.nas_path(i) for i in items}
     with _BESIDE_LOCK:
         for r in rows:
-            if r.get("state") != "done":
+            done = r.get("state") == "done"
+            if not done and (r.get("active") or str(r.get("state")).endswith("_running")):
                 continue
-            made, path = r.get("state_detail") or "", where.get(r.get("remote_path"))
+            made, path = (r.get("state_detail") or "") if done else "", where.get(r.get("remote_path"))
             held = _BESIDE.get(r.get("remote_path"))
             if path and DECIDE_LOOKUPS["on"]:
                 if held is None or held["made"] != made:         # another edition since: what was seen is older

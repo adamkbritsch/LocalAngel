@@ -27,7 +27,7 @@ export function lineOf(f) {
     case "failed": return f.cannot ? sentence(f.cannot) : failedSay(f);
     case "checking": return f.unreached ? "The filter list could not be reached; asking again" : "Looking this title up";
     case "unavailable": return f.refused ? "More than one episode in this file" : "There are no filters for this title";
-    case "ready": return begun(f) ? "Stopped; it carries on from there" : `Not active. ${!pick.equal(mine && moved(mine) ? mine.picks : pick.fromPlan(f.plan), pick.fromPlan(null)) ? "Filters as you set them" : `Filters as ${f.tier || "PG"} sets them`}`;
+    case "ready": return begun(f) ? "Stopped; it carries on from there" : (f.editions || []).length ? `${madeAt(f.editions)}. Not active` : `Not active. ${!pick.equal(mine && moved(mine) ? mine.picks : pick.fromPlan(f.plan), pick.fromPlan(null)) ? "Filters as you set them" : `Filters as ${f.tier || "PG"} sets them`}`;
     case "queued": return afterSay(f);
     default: return madeAt(f.editions);
   }

@@ -210,8 +210,23 @@ class EditionsTests(_Maps):
             self._look()
             self.assertEqual(self._row(), ["G", "PG"])
 
-    def test_a_film_that_is_not_finished_has_none_and_nothing_is_asked(self):
+    def test_a_film_that_waits_to_be_made_again_says_what_there_is_of_it(self):
+        """Live 2026-12-30: made at two levels, then put up for another edition, and its line knew of none."""
+        self.names = ["A Film (2011) [2160p].mkv", self.G, self.PG]
+        self.assertEqual(self._row(), ["G"])
+        self._look()
+        self.assertEqual(self._row("unscanned", ""), [], "its map says nothing, and the folder is looked into anew")
+        self._look()
+        self.assertEqual(self._row("unscanned", ""), ["G", "PG"])
+        self.names = ["A Film (2011) [2160p].mkv"]
+        server._BESIDE.clear()
+        self._row("unscanned", "")
+        self._look()
+        self.assertEqual(self._row("unscanned", ""), [], "never made")
+
+    def test_a_film_that_is_being_made_has_none_and_nothing_is_asked(self):
         self.assertIsNone(self._row("pass2_running", ""))
+        self.assertEqual(self.waiting, [])
         server.DECIDE_LOOKUPS["on"] = False
         self.assertEqual((self._row(), self.waiting), (["G"], []), "a test or a tool never reaches the NAS")
 
