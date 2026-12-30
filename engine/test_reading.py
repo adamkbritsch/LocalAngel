@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import cancel
+import judge
 import lexicon
 import plan
 import reading
@@ -49,7 +50,10 @@ class ReadingTests(unittest.TestCase):
         parts = self.film()[2].call_args[0][0]
         self.assertEqual([p["id"] for p in parts], ["1", "2", "3", "4"], "and not what no filter is for")
         self.assertEqual([p["kind"] for p in parts], ["scene", "word", "scene", "scene"])
-        self.assertEqual(parts[0], {"id": "1", "start": 100, "end": 105, "heading": "Non-graphic Violence", "kind": "scene", "asked": True, "said": SHOT, "hard": [], "alone": "PG"})
+        self.assertEqual(parts[0], {"id": "1", "start": 100, "end": 105, "heading": "Non-graphic Violence", "kind": "scene", "asked": True, "said": SHOT, "hard": [], "alone": "PG", "because": judge.stays(FILM[1])[1]})
+        self.assertTrue(parts[0]["because"].startswith("Shot"), "one sentence why, for a person")
+        self.assertEqual(parts[1]["because"], "", "a word goes by the level's own table")
+        self.assertTrue(parts[2]["because"].startswith("Never left in"), "and what a hard rule holds says which")
         self.assertEqual([p["asked"] for p in parts], [True, False, True, True], "a word tells what is going on")
         self.assertTrue(parts[1]["said"], "a word says which one it is")
         self.assertTrue(parts[2]["hard"])

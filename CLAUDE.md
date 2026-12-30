@@ -141,8 +141,16 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
     at, or None, and one sentence why. Words, love scenes and sounds tell it what is going on and go by their own sentence
     on Trust. One reading serves every level. It is kept beside the film's list (`~/.expurgate/vidangel/readings`, named by the list and by `MARK`,
     who read it) and lies on each entry as `read`.
-  - `plan.judged` is the one place that asks: the entry's `read`, else its sentence (`plan.alone`: `levels.grade`; a word, and
-    what is only heard, goes by the level's own table). Another judge of single sentences goes into `plan.JUDGE`: it is asked
+  - **THE JUDGE OF SINGLE SENTENCES** (`judge.py`, 2026-12-30) answers for violence, gore, drugs and what is medical: rules
+    that read who does what to whom (`acts.py`) and weights of single words and pairs learned from 5,200 graded sentences
+    (`judge.json`), the stricter of the two. Left in that belongs out / filtered that may stay, on 720 it never learned
+    from: PG-13 1.8 and 13 in 100, PG 2.0 and 31. The points of doubt are in the file; moving one, or a change to
+    `acts.py` or `judge._signs`, needs the measure again and new weights. NO SENTENCE of a list goes into it. Off, nobody asks it.
+  - **THE HARD RULES ARE TWO** (2026-12-30). `levels.floor` holds under every switch and stays as it is, to the letter: a film
+    without Trust comes out as it did. `harder.py` knows more words for the same kinds (a whip, a needle, blood that runs, a
+    child held by the throat), and only Trust asks it, for what a reading answers for (`judge.floor`): either is enough.
+  - `plan.judged` is the one place that asks: the entry's `read`, else its sentence (`plan.alone`: `judge.grade`; a word, and
+    what is only heard, goes by the level's own table). The judge of single sentences is `plan.JUDGE`: it is asked
     for the kinds of `plan.READ` on Trust and nowhere else, so nothing moves with Trust off. Without an answer it is filtered. A reading may be as strict as it
     likes and one level milder than the sentence at most, never where a hard rule stands (`reading.limited`), and what is on
     the floor (`plan.hard`) is filtered whatever anybody says. `plan.unjudged` is what is done without Trust.

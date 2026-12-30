@@ -20,6 +20,7 @@ Everything here is PURE and total: garbage in gives an empty answer, never a rai
 import functools
 import re
 
+import judge
 import levels
 import lexicon
 import slotfit
@@ -100,7 +101,7 @@ RULE = 3
 # WHO JUDGES A SENTENCE ON TRUST for the kinds of READ (grade and floor, as levels has them). Its grade is what the page counts
 # by until the film is read, and the limit of the reading: one step milder at most. Everything else, and everything with
 # Trust off, asks `levels` itself, so another judge here moves nothing but those kinds on Trust (decided 2026-12-30).
-JUDGE = levels
+JUDGE = judge
 
 
 def _judge(root):
@@ -191,6 +192,14 @@ def alone(tag, group, lx):
         return next((l for l in _THREE if starts(tag, group, lx or _word_list(), l, False) == "keep"), None)
     said = None if hard(tag, group) else _graded(*_seen(tag))
     return said if said in _THREE else None
+
+
+def because(tag, group):
+    """PURE. One sentence why `alone` says so, "" for what the judge is not asked about."""
+    kinds = hard(tag, group)
+    if kinds:
+        return "Never left in: %s." % kinds[0]
+    return judge.stays(dict(zip(("mapped_to", "root", "leaf_id", "type", "assault", "description"), _seen(tag))))[1] if read_for(group) else ""
 
 
 def judged(tag, group, lx, tier):

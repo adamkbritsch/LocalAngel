@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """What Trust goes by: a film's whole list, read in the order it is on the screen (decided 2026-12-30).
 
-A sentence by itself (levels.grade) gets the same answer in every film. Trust asks how bad a thing is AT THAT PLACE: what stands before and after it, who can defend himself, how it builds
+A sentence by itself (judge.py) gets the same answer in every film. Trust asks how bad a thing is AT THAT PLACE: what stands before and after it, who can defend himself, how it builds
 up, how often, what it leads to, whether it is a game. "A man shoots another man" may stay in an exchange of fire and not
 in an execution.
 
@@ -36,13 +36,13 @@ def read(parts, abort=None, on_progress=None):
 
     It may take minutes and waits for the machine itself (card.take: a session of the local AI goes first). `abort` stops it
     (cancel.stopped), `on_progress(done, of)` is told how far it is."""
-    return {p["id"]: {"stays": p["alone"], "why": "Its sentence by itself."} for p in parts if p["asked"]}, ""
+    return {p["id"]: {"stays": p["alone"], "why": p["because"]} for p in parts if p["asked"]}, ""
 
 
 def parts_of(tags, lx=None):
     """PURE. What `read` is given of a list, first to last: {id, start, end (seconds), heading, kind ("scene", "sound", "word"),
     asked: is an answer wanted, said: the sentence or the word as it was written, hard: the kinds of levels.FLOOR it has, alone: what its sentence by
-    itself says}. Words and talk are in it: they tell what is going on."""
+    itself says (judge.py), because: why it says so}. Words and talk are in it: they tell what is going on."""
     out = []
     for t in tags or []:
         g = plan.group_of(t)
@@ -50,7 +50,7 @@ def parts_of(tags, lx=None):
             continue
         out.append({"id": str(t["tag_id"]), "start": t.get("start"), "end": t.get("end"), "heading": g.get("root") or "", "kind": g["kind"], "asked": plan.read_for(g),
                     "said": str(t.get("description") or "").strip() or ("" if g["kind"] == "scene" else str(g.get("title") or "")),
-                    "hard": list(plan.hard(t, g)), "alone": plan.alone(t, g, lx)})
+                    "hard": list(plan.hard(t, g)), "alone": plan.alone(t, g, lx), "because": plan.because(t, g)})
     return sorted(out, key=lambda p: (p["start"] or 0, p["end"] or 0, p["id"]))
 
 
@@ -77,9 +77,9 @@ def attached(tags, answers, lx=None):
 
 
 def _path(parts, folder):
-    """Named by what was read and who read it: another list, or another reader, is another reading. Not by `alone`, which is
-    the limit and is asked again each time."""
-    what = json.dumps([MARK, [{k: v for k, v in p.items() if k != "alone"} for p in parts]], sort_keys=True)
+    """Named by what was read and who read it: another list, or another reader, is another reading. Not by `alone` and
+    `because`: the limit, which is asked again each time."""
+    what = json.dumps([MARK, [{k: v for k, v in p.items() if k not in ("alone", "because")} for p in parts]], sort_keys=True)
     return os.path.join(folder or os.path.join(vidangel.DEFAULT_CACHE, "readings"), hashlib.sha256(what.encode()).hexdigest()[:24] + ".json")
 
 
