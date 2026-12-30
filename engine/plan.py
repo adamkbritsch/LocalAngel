@@ -116,10 +116,10 @@ def _graded(mapped_to, root, leaf, kind, assault, description):
 
 @functools.lru_cache(maxsize=65536)
 def _too_much(mapped_to, root, leaf, kind, assault, description):
-    """PURE. The hard rules of a scene on Trust: the floor's, and those of whoever judges it there."""
-    held = _on_the_floor(mapped_to, root, leaf, kind, assault, description)
-    return held or JUDGE is not levels and _judge(root) is JUDGE and JUDGE.floor({
-        "mapped_to": mapped_to, "root": root, "leaf_id": leaf, "type": kind, "assault": assault, "description": description}) or ()
+    """PURE. The hard rules of a scene on Trust: those of whoever judges it there, else the floor's."""
+    if JUDGE is levels or _judge(root) is not JUDGE:
+        return _on_the_floor(mapped_to, root, leaf, kind, assault, description)
+    return JUDGE.hard({"mapped_to": mapped_to, "root": root, "leaf_id": leaf, "type": kind, "assault": assault, "description": description})
 
 
 def _seen(tag):

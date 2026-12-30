@@ -142,13 +142,15 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
     on Trust. One reading serves every level. It is kept beside the film's list (`~/.expurgate/vidangel/readings`, named by the list and by `MARK`,
     who read it) and lies on each entry as `read`.
   - **THE JUDGE OF SINGLE SENTENCES** (`judge.py`, 2026-12-30) answers for violence, gore, drugs and what is medical: rules
-    that read who does what to whom (`acts.py`) and weights of single words and pairs learned from 5,200 graded sentences
-    (`judge.json`), the stricter of the two. Left in that belongs out / filtered that may stay, on 720 it never learned
-    from: PG-13 1.8 and 13 in 100, PG 2.0 and 31. The points of doubt are in the file; moving one, or a change to
-    `acts.py` or `judge._signs`, needs the measure again and new weights. NO SENTENCE of a list goes into it. Off, nobody asks it.
+    that read who does what to whom (`acts.py`) and weights of single words and pairs (`judge.json`) with two teachers: 5,200
+    graded sentences and the ratings of 2,400 films. The weights may be one step milder than the rules, never for the kinds in
+    `judge._FIXED`. IT HAS TO FIT THE RATING: hidden at PG-13 45 in 100 of the graphic violence of PG-13 films and 62 of R films, at PG
+    17 of the milder violence of PG films and 50 of PG-13 films. The points of doubt are in the file, by heading; moving one, or a
+    change to `acts.py`, `judge._mildest` or `judge._signs`, needs the measure again and new weights. NO SENTENCE of a list goes into it. Off, nobody asks it.
   - **THE HARD RULES ARE TWO** (2026-12-30). `levels.floor` holds under every switch and stays as it is, to the letter: a film
-    without Trust comes out as it did. `harder.py` knows more words for the same kinds (a whip, a needle, blood that runs, a
-    child held by the throat), and only Trust asks it, for what a reading answers for (`judge.floor`): either is enough.
+    without Trust comes out as it did. On Trust `harder.on_trust` holds for what a reading answers for (`judge.hard`): the floor and more
+    words for the same kinds (a whip, a needle, a child held by the throat), less what films rated PG-13 are full of: a bloody nose, a wound
+    that bleeds, somebody on fire go to the judge. A body opened, torn or cut up, blood that sprays, pools or covers somebody, torture stay out.
   - **GUNSHOTS ON TRUST** (`shotlevel.py`, 2026-12-30): the film's own shot, a soft one or another sound, one answer for PG-13 and
     one for PG, each by itself. Rules, no learning: what counts as ultra violent is a short list. `of(moment)` answers for a
     scene; nothing asks it yet (shotsound does, when Trust reaches the sound). G never asks.

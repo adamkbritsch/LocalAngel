@@ -10,6 +10,7 @@ import levels
 import plan
 
 MILD, GRAPHIC, ILLEGAL, OPERATED = 14, 15, 12, 31
+AREAS = ("mild", "graphic", "gore", "drugs", "medical", "other")
 
 
 def tag(text, leaf=MILD, **more):
@@ -29,13 +30,24 @@ class JudgeTests(unittest.TestCase):
             self.assertRegex(why, r"^[A-Z][^.]*\.$", text)
             self.assertIn(stays or "every level", why)
 
-    def test_the_weights_only_ever_make_it_stricter(self):
-        rules = {t: judge.rule(tag(t))[0] for t in ("A baker shoves a miller.", "A sailor shoots a cook.", "A clerk waters a plant.", "A miller's hand is cut off.")}
-        mild = {"base": [-99.0] * 3, "points": {k: [0.0] * 3 for k in ("violence", "drugs", "medical")}, "left_out": [], "weights": {}}
-        for base, want in ((-99.0, None), (99.0, "R")):
+    def test_the_weights_go_one_step_under_the_rules_at_most(self):
+        cases = (("A baker shoves a miller.", MILD, "PG"), ("A man shoots a man.", MILD, "PG-13"), ("A man kills a woman.", MILD, "PG-13"), ("A clerk is hit by a burning beam.", MILD, "PG"),
+                 ("A man shoots a man in the arm. Blood is seen.", GRAPHIC, "PG-13"), ("A miller has a bloody wound on the arm.", GRAPHIC, "PG-13"), ("A boy has a bloody wound on the arm.", GRAPHIC, None),
+                 ("A man shoots a man in the chest.", GRAPHIC, None), ("A man stabs a man in the leg.", GRAPHIC, "PG-13"), ("A guard whips a boy.", MILD, None), ("A teenage boy holds a bag of cocaine.", 10, None), ("A sailor injects heroin.", ILLEGAL, None))
+        mild = {"base": [-99.0] * 3, "points": {k: [0.0] * 3 for k in AREAS}, "left_out": [], "weights": {}}
+        for base in (-99.0, 99.0):
             with mock.patch.object(judge, "_LEARNED", [dict(mild, base=[base] * 3)]):
-                for text, by_rule in rules.items():
-                    self.assertEqual(judge.stays(tag(text))[0] or "R", want or by_rule, text)
+                for text, leaf, want in cases:
+                    self.assertEqual(judge.stays(tag(text, leaf))[0], want if base < 0 else None, text)
+
+    def test_trust_has_its_own_hard_rules(self):
+        """A bloody nose and somebody on fire are for the weights to say; a body that is opened or torn is out whatever they say."""
+        for text, leaf, want in (("A miller has a bloody wound on the arm.", GRAPHIC, ()), ("Blood runs down a baker's face.", GRAPHIC, ()), ("A sailor on fire runs across the deck.", GRAPHIC, ()), ("A man tied to a post is on fire.", GRAPHIC, (levels.TORTURE,)),
+                                 ("A cook's hand is cut off.", GRAPHIC, (levels.GORE,)), ("Blood sprays across the wall as a man is shot.", GRAPHIC, (levels.GORE,)), ("A dead man lies in a pool of blood.", GRAPHIC, (levels.GORE,)),
+                                 ("A man's bloody leg stump is bandaged.", GRAPHIC, (levels.GORE,)), ("A guard tortures a sailor.", MILD, (levels.TORTURE,)), ("A miller rapes a cook.", MILD, (levels.ASSAULT,))):
+            t = tag(text, leaf)
+            self.assertEqual(plan.hard(t, plan.group_of(t)), want, text)
+        self.assertIn(levels.GORE, levels.floor(tag("A miller has a bloody wound on the arm.", GRAPHIC)), "without Trust the floor stands to the letter")
 
     def test_what_is_sexual_or_done_to_a_child_is_out_before_anything_is_weighed(self):
         with mock.patch.object(judge, "weighed", return_value=0):
@@ -63,7 +75,7 @@ class JudgeTests(unittest.TestCase):
         for sign, w in m["weights"].items():
             self.assertRegex(sign, r"^(?:%s|(?:[GM]\|)?[a-z']+|[a-z']+(?: _)? [a-z']+)$" % kinds)
             self.assertEqual(len(w), 3)
-        self.assertEqual([len(m["points"][k]) for k in ("violence", "drugs", "medical")], [3, 3, 3])
+        self.assertEqual([len(m["points"][k]) for k in AREAS], [3] * len(AREAS))
 
     def test_the_plan_asks_it_on_trust_and_nowhere_else(self):
         t = tag("A baker shoves a miller.")

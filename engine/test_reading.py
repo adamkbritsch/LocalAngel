@@ -152,7 +152,7 @@ class JudgeTests(unittest.TestCase):
     def setUp(self):
         self.clear()
         self.addCleanup(self.clear)
-        judge = mock.Mock(grade=mock.Mock(return_value="G"), floor=mock.Mock(side_effect=lambda t: ("torture",) if "rope" in t["description"] else ()))
+        judge = mock.Mock(grade=mock.Mock(return_value="G"), hard=mock.Mock(side_effect=lambda t: ("torture",) if "rope" in t["description"] else plan.levels.floor(t)))
         p = mock.patch.object(plan, "JUDGE", judge)
         p.start()
         self.addCleanup(p.stop)

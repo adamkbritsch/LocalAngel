@@ -2,8 +2,9 @@
 """What Trust never leaves in, beyond the floor (levels.floor): cruelty, blood, needles and a child that is hurt, in the words the floor misses.
 
 Decided 2026-12-30: THE FLOOR IS THE FLOOR OF EVERY SWITCH, and it stays as it is, to the letter. A film without Trust comes out
-as it did. Where Trust decides (judge.floor, asked by plan.hard, for violence, gore, drugs and what is medical) the stricter of the two holds: what
-either of them names is filtered at every level, whatever a judge or a reading of the film says of it. This only ever adds.
+as it did. Where Trust decides (judge.hard, asked by plan.hard, for violence, gore, drugs and what is medical) `on_trust` holds: what the floor or `floor`
+here names is filtered at every level, whatever a judge or a reading of the film says of it, less what films rated PG-13 are full of (a bloody
+nose, a wound that bleeds, somebody on fire): how bad that is, the judge says.
 
 A scene by its heading of nudity, a kiss or sex is not asked here: those go by the floor alone, in every position.
 
@@ -112,4 +113,60 @@ def floor(tag):
             found.add(CHILD)
         if levels._YOUNG_ONE.search(seen) and (_CLOTHES.search(seen) or _GIRL.search(seen) and not _GIRL_HIT.search(seen)):
             found.add(YOUNG)
+    return tuple(k for k in FLOOR if k in found)
+
+# ---- what of the floor holds on Trust ----
+# Decided 2026-12-30: films rated PG-13 are full of a bloody nose, a wound that bleeds and somebody on fire, so those are for the judge to say. What
+# stays out whatever it says: a body that is opened, torn or cut up, blood that sprays, lies in pools or covers somebody, torture, and all the floor
+# has on sex, on hard drugs and on anybody who may be under 18.
+_JUDGED = re.compile(
+    r"^(?:gash(?:es)?|autops\w+|decompos\w+|decay\w*|rotting|rotted|maggots?|charred|burn(?:ed|t) (?:corpse|body|bodies|flesh)|corpse is cut|impal\w+|flesh|(?:drink|vomit|lick)\w*\b[^.;]*\bblood\w*"
+    r"|blood\w* (?:\w+ )?(?:splash\w*|flow\w*|shoots?|bursts?)|(?:covered|soaked|drenched|bathed|caked|smeared) (?:\w+ )?(?:in|with) (?:\w+ )?blood|blood-?(?:soaked|drenched|covered|splattered|spattered)"
+    r"|blood\w*\b[^.;]*\b(?:dead|corpses?|cadavers?|lifeless)|(?:dead|corpses?|cadavers?|lifeless)\b[^.;]*\bblood\w*|blood\w* (?:bod(?:y|ies)|limbs?|remains|bones?|organs?)|blood and [^.;]*|blood wounds?|clouds? of blood"
+    r"|blood (?:clouds?|fills?|erupts?|sprinkles?|rains?|floods?)|(?:tooth|teeth)\b[^.;]*)$")
+_SOMEBODY = r"(?:m[ae]n|wom[ae]n|person|people|soldiers?|somebody|bod(?:y|ies)|corpses?|he|she|they|him|her)"
+_ALL_OVER = re.compile(r"\b%s (?:(?:is|are|lies|lie|lying|sits|sitting|stands|standing|seen|shown|visible|completely|entirely|heavily|almost|who|that|can|be|on|the|ground|floor) )*(?:covered|soaked|drenched|bathed) (?:\w+ )?(?:in|with) (?:\w+ )?blood\b"
+                       r"|\bblood-?(?:soaked|drenched|covered) (?:\w+ )?%s\b|\b%s(?:'s)? (?:\w+ ){0,3}?(?:in|by) (?:a |his |her |their )?(?:own |large |growing )?(?:pools?|puddles?)" % ((_SOMEBODY,) * 3))
+_ORGANS = re.compile(r"\b(?:organs?|kidneys?|livers?|lungs?|brains?|intestin\w+|entrails|guts)\b")
+_BEAST = re.compile(r"\b(?:animals?|creatures?|monsters?|aliens?|insects?|fish|sharks?|dinosaurs?|zombies?|robots?|cyborgs?)\b")
+_HUMAN = re.compile(r"\b(?:m[ae]n|wom[ae]n|person|people|soldiers?|humans?|boys?|girls?|teen\w*|child\w*)\b")
+_FIRE = re.compile(r"\b(?:on fire|ablaze|flames|in fire)\b")
+_OPEN = re.compile(r"\b(?:open|gaping|gruesome|infected) (?:\w+ )?(?:wounds?|lacerations?|cuts?)\b")
+_IN_PARTS = re.compile(r"\b(?:body parts|headless|brains?|mangled|flesh (?:flies|flying|wounds?)|blood (?:\w+ )?spray\w*|(?:lies?|lying|lays?) in (?:\w+ )?blood|(?:heads?|arms?|legs?|hands?) of (?:\w+ ){1,4}off"
+                       r"|(?:part|piece)s? of (?:his |her |a |the )?(?:\w+ )?skull)\b(?! (?:scan|surgeon|tumor|damage|waves|activity|cancer))")
+# What the floor has no word for: a stump, somebody eaten, an arm through a body.
+_ALSO = re.compile(r"\b(?:(?:bloody|leg|arm|wrist|neck) stumps?|(?:portion|side|half) of (?:his |her |its |a |the )?(?:[\w']+ ){0,2}skull|half of (?:his|her|its) (?:face|head)|(?<!not )eats? (?:a |another |the )(?:man|woman|person)(?:'s (?:face|head|body|flesh|hand|arm|leg))?(?! \w)"
+                   r"|(?:arm|hand|fist|tentacle|claws?|horns?) through (?:a |the )?(?:his|her|(?:man|woman|person)'s) (?:chest|torso|stomach|body|back|head))\b")
+# Somebody who is tied up and burns: that is torture, not an accident.
+_TIED = re.compile(r"\b(?:tied|bound|chained|restrained|handcuffed|strapped|held down|at the stake|on a stake)\b")
+_BURNS = re.compile(r"\b(?:on fire|ablaze|flames|burn(?:s|ed|t|ing)?)\b")
+_BLOODY_MOUTH = re.compile(r"^mouths?\b")
+
+
+def _opened(seen):
+    """PURE. Is a body opened, torn or cut up in this sentence, or is there blood that sprays, pools or covers somebody?"""
+    if _ALL_OVER.search(seen) or _OPEN.search(seen) or _IN_PARTS.search(seen) and _HUMAN.search(seen + " people" * ("body parts" in seen)):
+        return True
+    found = [m.group(0) for rx in (levels._GORE, _GORE) for m in rx.finditer(seen)]
+    # An animal, a creature or a machine that bleeds, with no person in the sentence, is for the judge.
+    return any(not _JUDGED.search(x) or _ORGANS.search(x) for x in found) and not (_BEAST.search(seen) and not _HUMAN.search(seen))
+
+
+def on_trust(tag):
+    """PURE. The hard rules a moment stands under where Trust decides, in FLOOR's order: levels.floor and `floor` in what they are for, and the
+    judge's for the rest. levels.floor itself is what Off and On go by, to the letter."""
+    found = set(levels.floor(tag)) | set(floor(tag))
+    said = [levels.parts(s)[0] for s in levels.sentences(tag.get("description") if isinstance(tag, dict) else "")]
+    if any(_ALSO.search(s) and not levels._ART.search(s) for s in said):
+        found.add(GORE)
+    elif GORE in found:
+        medical = str(tag.get("root") or "").startswith("Medical")
+        if not any(not levels._ART.search(s) and not levels._MACHINE.search(s) and (_opened(s) or medical and _OPERATED.search(s)) for s in said):
+            found.discard(GORE)
+    if any(_TIED.search(s) and _BURNS.search(s) and _HUMAN.search(s) and not levels._ART.search(s) for s in said):
+        found.add(TORTURE)
+    elif TORTURE in found:
+        cruel = [m.group(0) for s in said for m in _CRUEL.finditer(s)]
+        if not any(levels._TORTURE.search(s) for s in said) and all(_FIRE.search(x) or _BLOODY_MOUTH.search(x) for x in cruel):
+            found.discard(TORTURE)
     return tuple(k for k in FLOOR if k in found)

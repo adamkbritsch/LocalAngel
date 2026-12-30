@@ -5,17 +5,20 @@ Decided 2026-12-30. With Trust off nobody asks this: a heading's own rule and th
 
     stays(tag) -> (the mildest level it may stay at, "G", "PG" or "PG-13"; None: at none, or nobody can say;  one sentence why)
 
-TWO ANSWERS, AND THE STRICTER ONE COUNTS. The rules (acts.py) read who does what to whom. The weights (judge.json) are sums
-over single words and pairs of words, over the heading and over what the rules said; 5,200 sentences graded by hand taught
-them. They look for what the rules do not know a word for, so they only ever make an answer stricter. What is sexual, and
-what is done to a child, is out before either is asked.
+TWO ANSWERS MAKE IT. The rules (acts.py) read who does what to whom. The weights (judge.json) are sums over single words and
+pairs of words, over the heading and over what the rules said. They make an answer as strict as they like and one step milder
+than the rules at most, and never for the kinds in _FIXED (`_mildest`). What is sexual, and what is done to a child, is out before
+either is asked, and so is what stands under a hard rule (`hard`).
 
-HOW GOOD IT IS, on 2,800 of those sentences, each judged by weights that had seen none of its film: at PG-13 1.7 in 100 of
-what belongs out stay in and 13 in 100 of what may stay are filtered; at PG 0.8 and 33. On 720 that never taught anything:
-1.8 and 13, 2.0 and 31. None was two levels too mild. Two careful people differ on 6 to 8 of 100, nearly always by one level.
+TWO TEACHERS made the weights: 5,200 sentences graded by hand, and the ratings of 2,400 films (what R films show more often than
+PG-13 films, and those more often than PG films). The grades alone hid 84 in 100 of the graphic scenes of films that ARE rated PG-13.
 
-THE POINTS OF DOUBT (judge.json, "points") say how sure it has to be that a moment may stay, for each kind of heading and each
-level. They were set so that what is wrongly left in stays under 2 in 100; whoever moves one has to measure again.
+HOW GOOD IT IS, each film judged by weights that had seen nothing of it. Hidden at PG-13: 45 in 100 of the graphic violence of
+PG-13 films, 62 of R films; at PG: 17 of the milder violence of PG films, 50 of PG-13 films. Of the graded sentences that belong
+out 4 in 100 are left in at PG-13 and 3 at PG; of those that may stay 12 and 26 are hidden. Two careful people differ on 6 to 8.
+
+THE POINTS OF DOUBT (judge.json, "points") say how sure it has to be that a moment may stay, for each kind of heading (_AREA) and
+each level: set by what films of that rating show. Whoever moves one has to measure again.
 
 judge.json HOLDS NO SENTENCE of any list, only words and pairs that stand in three graded ones or more, and no name of a
 person. A sentence nobody has read gets an answer like any other. Without the file every such moment is filtered.
@@ -30,7 +33,7 @@ import levels
 
 PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge.json")
 _STAY = levels.LEVELS[:3]
-_AREA = dict([(leaf, "drugs") for leaf in acts.DRUGS] + [(leaf, "medical") for leaf in acts.MEDICAL])
+_AREA = dict([(leaf, "drugs") for leaf in acts.DRUGS] + [(leaf, "medical") for leaf in acts.MEDICAL] + [(13, "mild"), (14, "mild"), (15, "graphic"), (16, "gore")])      # the rest: "other"
 _LEARNED = []                   # what is in the file, once it was read
 
 # WHAT IS SEEN AND IS NOT SEXUAL HAS ITS LEVEL FROM ITS SENTENCE, the heading is only a hint. Of the floor (levels.floor) these stay above it.
@@ -38,6 +41,15 @@ _OUT = (levels.NUDITY, levels.SEX, levels.TOUCH, levels.ASSAULT, levels.CHILD, l
 _SEXUAL = re.compile(r"\b(?:sex\w*|erotic\w*|orgasm\w*|porn\w*|prostitut\w*|brothels?|hookers?|strippers?|masturbat\w*|ejaculat\w*|semen|condoms?|suggestive\w*|seduc\w*|rap(?:e|es|ed|ing|ists?)"
                      r"|molest\w*|incest\w*|penis\w*|vagina\w*|erections?|lingerie|making out|makes? out|intercourse|pedophil\w*)\b")
 _IN_A_FIGHT = re.compile(r"\b(?:straddl\w*|thrust\w*|mount\w*|grinds?|grinding)\b(?! (?:[\w']+ ){0,4}?(?:hips?|pelvis|groin))")
+
+# WHAT THE WEIGHTS MAY NOT MAKE MILDER than the rules have it: anything not violence or medical, and these kinds of acts. The first line may
+# still stay at PG-13 where the rules said nowhere: a shot into a leg is no execution.
+_ONE_STEP = ("shot", "stabbed", "dead")
+_FIXED = _OUT + _ONE_STEP + ("sexual", "killed", "suicide", "eaten by a beast", "a throat cut", "a part cut off", "a drug taken")
+_INTO = re.compile(r"\b(?:sho[ot]\w*|stab\w*|bullets?|kni(?:fe|ves)|swords?|arrows?)\b[^.;]*?\b(?:in|into|through|to) (?:[\w']+ ){0,3}?(?:heads?|faces?|foreheads?|skulls?|necks?|throats?|chests?|torsos?|stomachs?|abdomens?|bell(?:y|ies)|backs?|sides?|bod(?:y|ies)|ribs?|hearts?|eyes?|mouths?)\b")
+_HURT = re.compile(r"\b(?:whip\w*|blood\w*|bleed\w*|wound\w*|gash\w*|stab\w*|shot|shoots?|shooting|impal\w*|corpses?|burn(?:ed|t|s|ing)|on fire|strangl\w*|chok(?:es?|ed|ing))\b")
+
+_DRUG = re.compile(r"\b(?:illegal (?:drugs?|substances?)|hashish|cocaine|heroin|meth|opioids?|opium|ecstasy|lsd)\b")
 
 
 def rule(tag):
@@ -80,12 +92,30 @@ def _signs(text, leaf, level, kind, left_out):
             | {a + " _ " + b for a, b in zip(w, w[2:])} | {h + "|" + x for x in w})
 
 
+def _mildest(text, leaf, level, kind):
+    """PURE. The mildest level's number the weights may give: the rules' own (`level`), or one step under it. Somebody who may be under 18 and
+    in the same sentence is whipped, has to do with a drug or, where the heading says it is graphic, is hurt, is out at every level."""
+    young = [s for s in levels.sentences(text) if levels._YOUNG_ONE.search(s.lower())]
+    hurt = _AREA.get(leaf) in ("graphic", "gore") and any(_HURT.search(s.lower()) for s in young) or any("whip" in s.lower() for s in young)
+    if hurt or young and _AREA.get(leaf) == "drugs" and any(_DRUG.search(s.lower()) for s in young):
+        return 3
+    act, low = kind.split(",")[0], text.lower()
+    beast = harder._BEAST.search(low)
+    # A shot or a stab into an arm or a leg may stay at PG-13 under a graphic heading; into the head, the neck or the body it may not, whoever it is.
+    if _AREA.get(leaf) in ("graphic", "gore") and _INTO.search(low) and not beast:
+        return 3
+    if young or level < 2 or _AREA.get(leaf) == "drugs":
+        return level
+    free = act not in _FIXED or "not a person" in kind and beast
+    return level - bool(free or level == 3 and act in _ONE_STEP and not _INTO.search(low))
+
+
 def weighed(text, leaf, level, kind):
-    """The level's number once the weights had their say: never milder than the rules' (`level`)."""
+    """The level's number once the weights had their say."""
     m = _learned()
     got = [m["weights"][x] for x in _signs(text, leaf, level, kind, m["left_out"]) if x in m["weights"]]
-    points = m["points"][_AREA.get(leaf, "violence")]
-    return max([level] + [3 - k for k in range(3) if m["base"][k] + sum(v[k] for v in got) > points[k]])      # k: out at PG-13, at PG, at G
+    points = m["points"][_AREA.get(leaf, "other")]
+    return max([_mildest(text, leaf, level, kind)] + [3 - k for k in range(3) if m["base"][k] + sum(v[k] for v in got) > points[k]])      # k: out at PG-13, at PG, at G
 
 
 def _because(kind, by_rule, got):
@@ -115,6 +145,6 @@ def grade(tag):
     return stays(tag)[0]
 
 
-def floor(tag):
-    """The hard rules that hold on Trust beside levels.floor (harder.py), as levels.floor gives them."""
-    return harder.floor(tag)
+def hard(tag):
+    """The hard rules that hold on Trust (harder.on_trust), as levels.floor gives those that hold without it."""
+    return harder.on_trust(tag)
