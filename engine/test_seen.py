@@ -423,6 +423,20 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(v["black"], [(100, 148)])
 
 
+    def test_a_frame_nobody_may_look_at_is_never_decoded(self):
+        """Not for this, and not from an answer that was kept: it counts as a look that failed, and stops no other look."""
+        took = []
+
+        def stills(source, frames, *more, **kw):
+            took.extend(frames)
+            return dict((f, "x") for f in frames)
+        reader = seen._Reader("film", "24/1", False, tempfile.mkdtemp(), "x", {"ready": lambda: (True, "")}, None, None, None, never=[(100, 200)])
+        with mock.patch.object(seen, "stills", stills), mock.patch.object(reader, "_ask", side_effect=lambda todo: reader._shown(todo) and ""):
+            reader.said[seen._key((150, "q"))] = "[]"
+            self.assertIsNone(reader.read([(99, "q"), (150, "q"), (199, "q"), (200, "q")])[(150, "q")])
+        self.assertEqual((sorted(took), reader.why), ([99, 200], ""))
+
+
 class CardTests(unittest.TestCase):
     def test_a_card_of_the_map_that_says_nothing_of_the_word(self):
         got = seen.cards([{"tags": [7], "black": [(101, 112)]}, {"tags": [8], "black": [(110, 130)]},

@@ -822,12 +822,13 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # In the same shot, outside the slots of the list (edges.py). Here, because the look needs the shots and what is said
     # in a scene hangs on where it begins and ends.
     beside = None
+    never = edges.unlooked(seeds, (sm.get("vidangel") or {}).get("timeline"), rate) if planned else []
     if planned and seeds:
         t0, _load0 = time.time(), batch.load_average()
         beside = edges.beyond(seeds, shot_list, rate, lambda asks: seen.answers(
             asks, source, rate, hdr, os.path.join(out_dir, "beside"), fp, abort=abort,
-            on_progress=lambda d, t: progress.progress("structure", d, t, "picture(s) beside a black screen looked at")),
-            sm.get("cuts"))
+            on_progress=lambda d, t: progress.progress("structure", d, t, "picture(s) beside a black screen looked at"), never=never),
+            sm.get("cuts"), never)
         if cancel.stopped(abort):
             return _cancelled()
         report["stages"]["beside"] = {"load_start": _load0, "load_end": batch.load_average(),
@@ -856,7 +857,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         t0, _load0 = time.time(), batch.load_average()
         written_cards, looked = seen.ensure(
             seed_join, seed_join["tags"], source, rate, total_frames, shot_list, cues, hdr, os.path.join(out_dir, "seen"), lx,
-            words=language["words"], ident=fp, abort=abort, foreign=foreign_lines, size=(width, height),
+            words=language["words"], ident=fp, abort=abort, foreign=foreign_lines, size=(width, height), never=never,
             place=(lambda *found, **kw: wordbox.place(*found, size=(width, height), **kw)) if wordbox.SWITCHED_ON else None,
             on_progress=lambda d, t: progress.progress("structure", d, t, "picture(s) read for a written word"))
         if cancel.stopped(abort):

@@ -5,7 +5,7 @@ end, and still what was marked could be seen right beside it: a scrap of its sho
 film between two slots of one fight. So:
 
   beyond   in the same shot the describing model looks at what is still there right outside each edge, yes or no.
-           While it is there the black goes on. Without the model the rest holds alone.
+           While it is there the black goes on. Without the model the rest holds alone. Nobody looks where `unlooked` says so.
   scraps   less than SCRAP_S of a shot is not shown beside a black screen. It begins at the cut where the
            shot had just begun and ends at the cut where the shot is nearly over; of several cuts that
            near, at the furthest, and a flash behind that goes too. At the scan, before anybody asks what
@@ -17,6 +17,7 @@ A written word (category "seen") is exact and is in neither. Nothing here takes 
 heard, except where it is off on both sides.
 """
 
+import math
 import re
 
 import dialogue
@@ -24,6 +25,7 @@ import segmap
 import shots as shots_mod
 import slotfit
 import timing
+import told
 import vidangel
 
 SCENES = ("nudity", "violence", "sexual")
@@ -93,6 +95,61 @@ def _ends(b, shots, fps, scores):
     return _new_picture(to, shots, scores)
 
 
+def no_look(never, frame):
+    """PURE. Is this one of the frames of `unlooked`?"""
+    return any(a <= frame < b for a, b in never or ())
+
+
+def _between(m, moments):
+    """PURE. Is it a piece of `joined` whose two scenes are both among these? They are asked, and it has no entry to be asked by."""
+    two = (m.get("vidangel") or {}).get("between") or []
+    return len(two) == 2 and None not in two and set(two) <= set(x.get("id") for x in moments)
+
+
+def _somebody_young(moments, rows):
+    """PURE. Is somebody young in these scenes, which are one black screen? Where that cannot be said, a scene of a body counts."""
+    try:
+        return told.child_hurt(moments, rows) or told.young(moments, rows) \
+            or any(told._of_a_body(m) and not told._told_of(m, rows) and not _between(m, moments) for m in moments)
+    except Exception:                           # noqa: BLE001 - never a reason to look
+        try:
+            return any(told._of_a_body(m) for m in moments)
+        except Exception:                       # noqa: BLE001
+            return True
+
+
+def unlooked(moments, rows, rate):
+    """PURE. [(first frame, one after the last)] of which no still is taken, written down or shown to a model, by anybody: a scene
+    of a body with somebody young in it, the abuse of a child, whatever is one black screen with it (`joined`), and as far on
+    either side as `beyond` would look. `rows`: the map's timeline. All of its entries are asked, for a scene that is switched off is
+    no black screen and is still not looked at. (Decided 2026-12-30.)"""
+    # beyond and scraps move two edges towards each other before `joined` asks how far they are apart.
+    fps, spans = _fps(rate), []
+    near = (slotfit.SLOT_S + 2 * (FURTHEST_S + FLASHES_S + FLASH_S)) * fps
+    scenes = sorted((_span(m), n, m) for n, m in enumerate(moments or []) if isinstance(m, dict) and m.get("category") in SCENES and _span(m))
+    one = []
+    for span, _n, m in scenes:
+        if one and span[0] - one[-1][1] < near:
+            one[-1][1] = max(one[-1][1], span[1])
+            one[-1][2].append(m)
+        else:
+            one.append([span[0], span[1], [m]])
+    rows = rows if isinstance(rows, list) else None
+    for r in rows or []:
+        if r.get("category") in SCENES and r.get("local_start") is not None and r.get("local_end") is not None:
+            one.append([int(r["local_start"] * fps), int(math.ceil(r["local_end"] * fps)),
+                        [{"category": r["category"], "label": r.get("leaf"), "vidangel": {"tags": [r.get("tag_id")]}}]])
+    far = int(math.ceil(FURTHEST_S * fps))
+    for a, b, some in sorted(one, key=lambda row: row[:2]):
+        if _somebody_young(some, rows):
+            a, b = max(0, a - far), b + far
+            if spans and a <= spans[-1][1]:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], b))
+            else:
+                spans.append((a, b))
+    return spans
+
+
 def looked_for(m):
     """PURE. What the model is asked about this scene, by what it is marked for, or None. A kiss, a gesture and a
     written word are not looked for: what is right beside one of them is no worse than the rest of the film."""
@@ -112,13 +169,13 @@ def looked_for(m):
     return _QUESTION % what
 
 
-def _sides(moments, shots, fps):
+def _sides(moments, shots, fps, never=()):
     """PURE. One row an edge that lies inside a shot: which frames of that shot are looked at, nearest first. Where only
-    a scrap of it is left nobody has to look: `scraps` takes it."""
+    a scrap of it is left nobody has to look: `scraps` takes it. "unlooked": one of them is in `never`, so none is looked at."""
     step, scrap, out = LOOK_S * fps, SCRAP_S * fps, []
     for m in moments:
         question, span = looked_for(m), _span(m)
-        if question is None or span is None:
+        if span is None or m.get("category") not in SCENES or question is None and not never:
             continue
         a, b = span
         before, after = shots_mod.shot_index_for_frame(shots, a), shots_mod.shot_index_for_frame(shots, b)
@@ -131,7 +188,9 @@ def _sides(moments, shots, fps):
             cut = shots[after][1]
             out.append({"m": m, "edge": "end", "cut": cut, "question": question,
                         "frames": [f for f in (b + int(round(k * step)) for k in far) if f < cut]})
-    return out
+    for r in out:
+        r["unlooked"] = any(no_look(never, f) for f in r["frames"])
+    return [r for r in out if r["unlooked"] or r["question"] is not None]
 
 
 def _seen_until(row, said):
@@ -149,20 +208,21 @@ def _seen_until(row, said):
     return last, True
 
 
-def beyond(moments, shots, rate, ask, scores=None):
+def beyond(moments, shots, rate, ask, scores=None, never=()):
     """Mutates the scenes whose mark is still seen right outside them, in the same shot. `ask([(frame, question)])`
     gives ({(frame, question): what the model says, or None}, what stood in the way). Returns {"rows": [a row an
     edge that moved: "edge", "was", "now", "label", "still": it was there to the last look], "looks", "why"}.
-    `scores`: the map's "cuts".
+    `scores`: the map's "cuts". `never` (unlooked): a side that would look at one of these frames is asked nothing, and the black goes
+    on to the cut, six seconds at most ("unlooked"), with the model or without it.
     Never raises: a look that fails leaves the edge where it is."""
     fps, record = _fps(rate), {"rows": [], "looks": 0, "why": ""}
     if not shots or fps <= 0:
         return record
-    said = {}
+    said, rows = {}, []
     try:
-        rows = _sides([m for m in moments or [] if isinstance(m, dict)], shots, fps)
+        rows = _sides([m for m in moments or [] if isinstance(m, dict)], shots, fps, never)
         for many in ROUNDS:
-            asks = sorted(set((f, r["question"]) for r in rows if not _seen_until(r, said)[1] for f in r["frames"][:many]) - set(said))
+            asks = sorted(set((f, r["question"]) for r in rows if not r["unlooked"] and not _seen_until(r, said)[1] for f in r["frames"][:many]) - set(said))
             if not asks:                        # nobody answered: every side is over
                 break
             got, why = ask(asks)
@@ -171,10 +231,10 @@ def beyond(moments, shots, rate, ask, scores=None):
             record["looks"] += sum(1 for a in asks if got.get(a) is not None)
     except Exception as e:                      # noqa: BLE001 - never what stops a film
         record["why"] = "it could not be looked at: %s" % e
-        return record
+        rows = [r for r in rows if r["unlooked"]]
     half, scores = int(round(LOOK_S * fps)), _by_frame(scores)
     for r in rows:
-        last, _over = _seen_until(r, said)
+        last = len(r["frames"]) if r["unlooked"] else _seen_until(r, said)[0]
         if not last:
             continue
         m, at, at_end = r["m"], r["frames"][last - 1], r["edge"] == "end"
@@ -182,8 +242,8 @@ def beyond(moments, shots, rate, ask, scores=None):
         to = _new_picture(min(r["cut"], at + half), shots, scores) if at_end else max(r["cut"], at + 1 - half)
         if isinstance(m.get("vidangel"), dict):
             m["vidangel"].setdefault("marked", list(was))
-        record["rows"].append({"edge": r["edge"], "was": m[key], "now": to, "label": m.get("label"),
-                               "still": last * LOOK_S >= FURTHEST_S and abs(r["cut"] - to) >= SCRAP_S * fps})
+        record["rows"].append({"edge": r["edge"], "was": m[key], "now": to, "label": m.get("label"), "unlooked": r["unlooked"],
+                               "still": not r["unlooked"] and last * LOOK_S >= FURTHEST_S and abs(r["cut"] - to) >= SCRAP_S * fps})
         m[key] = to
     return record
 
@@ -275,10 +335,14 @@ def line(moved, holes, rate, beside=None):
         said.append("%d edge(s) of a black screen put on a cut (%.1f s)"
                     % (len(moved), sum(abs(r["now"] - r["was"]) for r in moved) / fps))
     if beside and beside["looks"]:
-        on, still = beside["rows"], sum(1 for r in beside["rows"] if r["still"])
+        on = [r for r in beside["rows"] if not r.get("unlooked")]
+        still = sum(1 for r in on if r["still"])
         said.append("%d still(s) beside them looked at: %d went on" % (beside["looks"], len(on))
                     + (" (%.1f s)" % (sum(abs(r["now"] - r["was"]) for r in on) / fps) if on else "")
                     + (", %d of them still after %d s" % (still, FURTHEST_S) if still else ""))
+    alone = [r for r in beside["rows"] if r.get("unlooked")] if beside else []
+    if alone:
+        said.append("%d edge(s) went on without a look (%.1f s)" % (len(alone), sum(abs(r["now"] - r["was"]) for r in alone) / fps))
     if beside and beside["why"]:
         said.append("not looked at beside them: %s" % beside["why"])
     if holes:

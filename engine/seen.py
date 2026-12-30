@@ -523,9 +523,10 @@ def _key(ask):
 class _Reader(object):
     """What the model reads in frames of one film. An answer is kept (seen.json) and never asked for twice."""
 
-    def __init__(self, source, rate, hdr, work_dir, ident, seam, ffmpeg, abort, on_progress, follow=None):
+    def __init__(self, source, rate, hdr, work_dir, ident, seam, ffmpeg, abort, on_progress, follow=None, never=()):
         self.source, self.rate, self.hdr, self.dir, self.ffmpeg = source, rate, hdr, work_dir, ffmpeg
         self.follow, self.stills = follow or worker.run_follow, {}
+        self.never = list(never or ())          # edges.unlooked: no picture of these frames, and no answer
         self.seam, self.abort, self.on_progress, self.why, self.said, self.asked = seam, abort, on_progress, "", {}, set()
         self.ident = "%s/%s/%d/%d" % (ident, describe.model_name(describe.manifest()), WIDTH, MAX_NEW_TOKENS)
         try:
@@ -538,12 +539,19 @@ class _Reader(object):
     def read(self, asks):
         """{ask: rows()} for these, as far as it got; `self.why` is what stood in the way. An ask is (frame, question), or
         (frame, question, (part, boxes)): that part of the picture, or all of it for None, with these boxes painted black
-        (parts of the picture, 0 to 1)."""
-        todo = [a for a in asks if _key(a) not in self.said]
-        self.asked.update(_key(a) for a in asks)
+        (parts of the picture, 0 to 1). One of a frame nobody may look at has no answer, and that stands in nobody's way."""
+        may = [a for a in asks if not self.shut(a[0], a[0] + 1)]
+        todo = [a for a in may if _key(a) not in self.said]
+        self.asked.update(_key(a) for a in may)
         if todo and not self.why:
             self.why = self._ask(todo)
-        return dict((a, rows(self.said.get(_key(a)))) for a in asks)
+        got = dict.fromkeys(asks)
+        got.update((a, rows(self.said.get(_key(a)))) for a in may)
+        return got
+
+    def shut(self, first, last):
+        """Is one of the frames [first, last) one that nobody may look at?"""
+        return any(a < last and first < b for a, b in self.never)
 
     def _ask(self, todo):
         ok, why = self.seam["ready"]()
@@ -645,29 +653,29 @@ def _model(abort=None):
             "take": lambda: card.take(describe.card_need(describe.manifest()) + CARD_ROOM_MIB, abort=abort)}
 
 
-def answers(asks, source, rate, hdr, work_dir, ident, abort=None, on_progress=None, ask=None, ffmpeg=None):
+def answers(asks, source, rate, hdr, work_dir, ident, abort=None, on_progress=None, ask=None, ffmpeg=None, never=()):
     """({(frame, question): the model's own words, or None}, what stood in the way): single pictures of a film, for whoever has a
     question of his own (edges.py). Kept in `work_dir`, a folder for nothing else, and never asked for twice."""
-    reader = _Reader(source, rate, hdr, work_dir, ident, ask or _model(abort), ffmpeg, abort, on_progress)
+    reader = _Reader(source, rate, hdr, work_dir, ident, ask or _model(abort), ffmpeg, abort, on_progress, never=never)
     try:
-        reader.read(asks)
+        read = reader.read(asks)
     finally:
         reader.forget_pictures()
-    return dict((a, reader.said.get(_key(a))) for a in asks), reader.why
+    return dict((a, None if read[a] is None and reader.shut(a[0], a[0] + 1) else reader.said.get(_key(a))) for a in asks), reader.why
 
 
 def ensure(join, tags, source, rate, total, shots, cues, hdr, work_dir, lx, words=None, ident="", abort=None,
-           on_progress=None, ask=None, ffmpeg=None, foreign=None, place=None, size=(1920, 1080)):
+           on_progress=None, ask=None, ffmpeg=None, foreign=None, place=None, size=(1920, 1080), never=()):
     """([raw moment], record or None). Every mark of `tags` that is seen is looked for in the film, and what comes of it is a
     black screen, or nothing where the word is only in the subtitles. It never raises for the model's sake and never
     says "nothing there" for want of one. ([], None) for a film without such a mark, and for one that was stopped.
     `foreign()` gives the lines for what is said in another language; it is only asked for a word that `cues` do not explain.
     `place` (wordbox.place) puts a box that goes with the word where there would be black; without it all of that is black.
-    `size` is the film's picture."""
+    `size` is the film's picture. `never` (edges.unlooked): frames nobody looks at; what is marked there is black."""
     todo = wants(join, tags, rate, total)
     if not todo:
         return [], None
-    reader = _Reader(source, rate, hdr, work_dir, ident, ask or _model(abort), ffmpeg, abort, on_progress)
+    reader = _Reader(source, rate, hdr, work_dir, ident, ask or _model(abort), ffmpeg, abort, on_progress, never=never)
     around, near = _frames_in(AROUND_S, rate), _frames_in(MARGIN_S, rate)
     reach = [[max(0, w["first"] - around), min(total, w["last"] + around)] for w in todo]
     out = _frames_in(FURTHER_S, rate)
@@ -712,6 +720,8 @@ def ensure(join, tags, source, rate, total, shots, cues, hdr, work_dir, lx, word
         if cancel.stopped(abort):
             return [], None
     reader.forget_pictures()
+    for m in marks if never else []:            # a word found elsewhere in its time frees nothing there
+        m["black"] = _merged(list(m["black"]) + [(max(a, m["first"]), min(b, m["last"])) for a, b in never if a < m["last"] and m["first"] < b])
     out = cards(marks, shots, tags, rate)
     for m in marks:                             # the cards have the boxes: a few hundred frames of them, and once is enough
         m["boxed"] = [[run["first"], run["first"] + len(run["boxes"])] for run in m.pop("boxes", [])]

@@ -16,6 +16,7 @@ import edges
 import lineword
 import pass2
 import segmap
+import seen as edges_seen
 import shotsound
 import test_seen
 import versions
@@ -200,7 +201,7 @@ class BeyondTests(unittest.TestCase):
             if kw.get("why"):
                 return {}, kw["why"]
             return dict((a, None if a[0] in none else kw.get("yes", "Yes.") if a[0] in there else "No.") for a in asks), ""
-        self.said = edges.beyond(self.moments, kw.get("shots", self.SHOTS), RATE, ask, kw.get("scores"))
+        self.said = edges.beyond(self.moments, kw.get("shots", self.SHOTS), RATE, ask, kw.get("scores"), kw.get("never", ()))
         return [(m["start_frame"], m["end_frame"]) for m in self.moments]
 
     def frames(self):
@@ -316,6 +317,122 @@ class BeyondTests(unittest.TestCase):
         for some, shots, rate in ((None, self.SHOTS, RATE), ([None, {}], self.SHOTS, RATE), ([scene("a", 1000, 1200)], None, RATE),
                                   ([scene("a", 1000, 1200)], self.SHOTS, "x")):
             self.assertEqual(edges.beyond(some, shots, rate, None)["rows"], [])
+
+
+class NobodyLooksTests(unittest.TestCase):
+    """No still is taken of a scene of a body with somebody young in it, nor of the abuse of a child, nor of the six seconds on
+    either side of one. What is right beside it is black without a look."""
+    SHOTS = BeyondTests.SHOTS
+    look, frames = BeyondTests.look, BeyondTests.frames
+
+    @staticmethod
+    def row(tid, lo, hi, says, category="nudity", leaf="Sex"):
+        return {"tag_id": tid, "category": category, "leaf": leaf, "description": says, "va_start": lo, "va_end": hi,
+                "local_start": lo, "local_end": hi}
+
+    def test_which_frames_nobody_looks_at(self):
+        m = scene("a", 1000, 1200, category="nudity", label="Sex")
+        rows = [self.row("a", 41.7, 50.0, "A teenager undresses.")]
+        ((a, b),) = edges.unlooked([m], rows, RATE)
+        self.assertTrue(a <= 1000 - 144 and b >= 1200 + 144, (a, b))
+        self.assertEqual(edges.unlooked([m], [self.row("a", 41.7, 50.0, "Somebody undresses.")], RATE), [])
+
+    def test_a_scene_that_is_switched_off_counts_as_well(self):
+        """It is no black screen then, and still nobody takes a still of it."""
+        self.assertEqual(edges.unlooked([], [self.row("a", 50.0, 55.0, "A teenager undresses.")], RATE), [(1200 - 144, 1320 + 144)])
+
+    def test_the_abuse_of_a_child_counts(self):
+        for says, counts in (("A man beats a child.", True), ("A man beats another man.", False)):
+            rows = [self.row("a", 50.0, 55.0, says, "violence", "Graphic Violence")]
+            self.assertEqual(bool(edges.unlooked([scene("a", 1200, 1320)], rows, RATE)), counts, says)
+
+    def test_where_nobody_can_say_who_is_in_it_a_scene_of_a_body_counts(self):
+        body, fight = sex("a", 1000, 1200), scene("b", 3000, 3100)
+        rows = [self.row("a", 41.7, 50.0, ""), self.row("b", 125.0, 129.0, "", "violence", "Graphic Violence")]
+        self.assertEqual(edges.unlooked([body, fight], rows, RATE), [(856, 1344)], "nobody wrote what is in it")
+        with mock.patch.object(edges.told, "young", side_effect=ValueError("broken")):
+            self.assertEqual(edges.unlooked([body, fight], [], RATE), [(856, 1344)])
+            with mock.patch.object(edges.told, "_of_a_body", side_effect=ValueError("broken")):
+                never = edges.unlooked([body, fight], [], RATE)
+        self.assertTrue(edges.no_look(never, 1100) and edges.no_look(never, 3050))
+
+    def test_named_in_another_sentence_or_another_entry_of_the_same_time(self):
+        body, fight = sex("a", 1000, 1200), scene("b", 1150, 1400)
+        for one, other in (("A teenager is in a room. She undresses.", "Somebody shouts."), ("Somebody undresses.", "A teenager shouts.")):
+            rows = [self.row("a", 41.7, 50.0, one), self.row("b", 48.0, 58.3, other, "violence", "Graphic Violence")]
+            self.assertEqual(edges.unlooked([body, fight], rows, RATE), [(856, 1544)], (one, other))
+
+    def test_the_scenes_that_are_joined_with_it_count_with_the_hole(self):
+        """Less than a slot apart they are one black screen, so they are asked about together, as describe does."""
+        body = sex("a", 1000, 1200)
+        rows = [self.row("a", 41.7, 50.0, "A teenager undresses."), self.row("b", 55.0, 60.0, "Somebody is hit.", "violence", "Graphic Violence")]
+        self.assertEqual(edges.unlooked([scene("b", 1340, 1440), body], rows, RATE), [(856, 1584)])
+
+    def test_a_scene_that_only_comes_near_when_the_edges_move_counts_too(self):
+        """Two edges may go towards each other, six seconds each by the look and three by the scraps, before it is asked
+        whether the two are one."""
+        rows = [self.row("a", 41.7, 50.0, "A teenager is hit.", "violence", "Graphic Violence"), self.row("b", 60.0, 66.0, "Somebody undresses.")]
+        one = scene("a", 1000, 1200)
+        for later in (240, 408, 575):
+            self.assertEqual(edges.unlooked([one, sex("b", 1200 + later, 1344 + later)], rows, RATE), [(856, 1488 + later)], later)
+        self.assertEqual(edges.unlooked([one, sex("b", 1776, 1920)], rows, RATE), [])
+
+    def test_the_abuse_of_a_child_counts_when_nobody_can_say_who_is_young(self):
+        rows = [self.row("a", 41.7, 50.0, "A man beats a small child.", "violence", "Graphic Violence")]
+        with mock.patch.object(edges.told, "young", side_effect=ValueError("broken")):
+            self.assertEqual(edges.unlooked([scene("a", 1000, 1200)], rows, RATE), [(856, 1344)])
+
+    def test_the_black_goes_on_for_six_seconds_without_a_look(self):
+        self.assertEqual(self.look(sex("a", 1000, 1200), never=[(856, 1344)]), [(856, 1344)])
+        self.assertEqual((self.asked, self.said["looks"]), ([], 0))
+        self.assertEqual([(r["edge"], r["still"], r["unlooked"]) for r in self.said["rows"]], [("start", False, True), ("end", False, True)])
+        self.assertEqual(self.moments[0]["vidangel"]["marked"], [1000, 1200])
+
+    def test_and_never_past_a_cut(self):
+        self.assertEqual(self.look(sex("a", 2450, 4738), never=[(2306, 4882)]), [(2400, 4800)])
+        self.assertEqual(self.asked, [])
+
+    def test_a_kiss_and_a_gesture_too(self):
+        for label in ("Kissing", "Crude gesture"):
+            m = scene("a", 1000, 1200, category="nudity", label=label)
+            self.assertEqual(self.look(m, never=[(856, 1344)]), [(856, 1344)], label)
+            self.assertEqual(self.asked, [])
+
+    def test_another_scene_whose_look_would_reach_one(self):
+        """The violence ends four seconds before it: its end is black without a look, its start is looked at like any other."""
+        self.assertEqual(self.look(scene("a", 600, 904), never=[(856, 1344)]), [(600, 1048)])
+        self.assertTrue(self.frames() and max(self.frames()) < 600, self.frames())
+
+    def test_a_written_word_is_left_alone(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200, category="seen", label="Written word"), never=[(856, 1344)]), [(1000, 1200)])
+
+    def test_the_others_are_looked_at_as_before(self):
+        self.look(scene("a", 1000, 1200), sex("b", 3000, 3100), there=range(1200, 1240), never=[(2856, 3244)])
+        self.assertEqual([(m["start_frame"], m["end_frame"]) for m in self.moments], [(1000, 1248), (2856, 3244)])
+        self.assertTrue(self.frames() and max(self.frames()) < 1400)
+
+    def test_without_the_model_it_is_black_all_the_same(self):
+        self.assertEqual(self.look(sex("a", 1000, 1200), scene("b", 3000, 3100), never=[(856, 1344)], why="the card is taken"),
+                         [(856, 1344), (3000, 3100)])
+
+    def test_the_scan_says_so(self):
+        self.look(sex("a", 1000, 1200), never=[(856, 1344)])
+        self.assertIn("2 edge(s) went on without a look", edges.line([], [], RATE, self.said))
+
+    def test_the_piece_between_two_black_screens_is_asked_through_its_two_scenes(self):
+        """A finished map has the pieces of `joined` in it. They answer no entry, and that is no scene nobody described."""
+        def scene(name, tag, a, b):
+            return {"id": name, "category": "nudity", "label": "Immodesty", "start_frame": a, "end_frame": b, "decision": "blackout", "vidangel": {"tags": [tag]}}
+
+        def row(tag, a, b, said):
+            return {"tag_id": tag, "category": "nudity", "leaf": "Immodesty", "description": said, "va_start": a / 24.0, "va_end": b / 24.0,
+                    "local_start": a / 24.0, "local_end": b / 24.0}
+        one, two = scene("m1", 1, 2400, 2544), scene("m2", 2, 2592, 2736)
+        piece = dict(scene("m3", 0, 2544, 2592), vidangel={"tags": [], "between": ["m1", "m2"], "confirmed": True})
+        grown = [row(1, 2400, 2544, "A man takes his shirt off."), row(2, 2592, 2736, "A woman takes her coat off.")]
+        self.assertEqual(edges.unlooked([one, piece, two], grown, "24/1"), [])
+        self.assertEqual(edges.unlooked([one, piece, two], [grown[0], row(2, 2592, 2736, "A teenage girl undresses.")], "24/1"), [(2256, 2880)])
+        self.assertEqual(edges.unlooked([one, piece], grown, "24/1"), [(2256, 2736)])       # one of its two is not here: nobody can say
 
 
 class JoinedTests(unittest.TestCase):
@@ -566,6 +683,33 @@ class FromTheListToTheFilmTests(unittest.TestCase):
                          [("end", first, first + 24, False)])
         self.assertIn("1 went on", report["edges"]["line"])
         self.assertTrue(asked and all("blood" in i["question"] and len(i["images"]) == 1 for i in asked))
+
+    def test_no_still_is_taken_of_a_scene_with_somebody_young(self):
+        """From the list to the map: neither for its edges, nor for the sign that hangs in it, nor for the violence beside it."""
+        do = self.drawn("scan")
+        do.setUp()
+        self.addCleanup(do.doCleanups)
+        took = []
+
+        def stills(source, frames, *more, **kw):
+            took.extend(frames)
+            return real(source, frames, *more, **kw)
+        real = edges_seen.stills
+        fight = test_seen.tag(12, 12, "Somebody hits a man.", leaf=0, tid=902, root="Graphic Violence", mapped_to="violence", seen=False)
+        for says, looked in (("Somebody undresses.", True), ("A teenager undresses.", False)):
+            del took[:]
+            mark = test_seen.tag(48, 48, says, leaf=38, tid=901, root="Sex", mapped_to="nudity", seen=False)
+            with mock.patch.object(edges_seen, "stills", stills):
+                sm, report = do.scan(do.tags + [mark, fight, do.sign])
+            (m,) = [m for m in sm["moments"] if m["category"] == "nudity"]
+            lo, hi = (m["vidangel"].get("marked") or [m["start_frame"], m["end_frame"]])
+            near = [f for f in took if lo - 144 <= f < hi + 144]
+            self.assertEqual(bool(near), looked, (says, near[:5]))
+            self.assertTrue(took, "the violence before it is looked at where that is far enough")
+        (mark,) = sm["seen"]["marks"]
+        black = [(c["start_frame"], c["end_frame"]) for c in sm["moments"] if c["category"] in ("seen", "nudity")]
+        self.assertTrue(all(any(a <= f < b for a, b in black) for f in range(mark["first"], mark["last"])), "nobody looked, so all of its time is black")
+        self.assertEqual(mark["boxed"], [])
 
     def test_without_the_model_the_rest_holds_and_the_scan_says_so(self):
         do = self.drawn("scan")

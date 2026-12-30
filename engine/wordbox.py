@@ -39,6 +39,7 @@ GONE_S = 0.2                    # what is left of a word when nobody knows its l
 NO_PLACE = "nobody could say where in the picture it is"
 NOT_LOOKED = "some of its pictures could not be read"
 STILL_READ = "it could still be read with a box over it"
+NOT_SHOWN = "nobody looks at its shot"
 NOT_CHECKED = "nobody could check whether it can still be read"
 
 
@@ -318,6 +319,8 @@ def place(marks, wants, reads, shots, rate, reader, lx, size, abort=None):
         p.update(want=wants[p["mark"]], question=seen.question(wants[p["mark"]]), boxes={}, sure={}, left={}, black=(p["first"], p["last"]),
                  looked=sorted(reads[p["mark"]]), read=p["looks"], looks={}, new=dict((f, p["looks"][f]) for f in apart(p["looks"], step)))
         p["spelled"] = set(t for rows in mine.values() for t in spelled(rows, p["want"], lx))
+        # Following a word takes pictures of its shot, on both sides of it.
+        p["why"] = p["why"] or (NOT_SHOWN if reader.shut(*p["shot"]) else "")
     going = [p for p in todo if not p["why"]]
     for n in range(TRIES):
         _closer(going, reader, small, lx)

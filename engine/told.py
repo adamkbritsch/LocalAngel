@@ -27,6 +27,7 @@ import re
 
 import captions
 import describe
+import levels
 import levelwords
 import whodoes
 
@@ -1786,15 +1787,20 @@ def young(moments, rows=None):
                for r in rows if mine and r.get("description") and r.get("category") != "language" and r.get("va_start") is not None)
 
 
+def child_hurt(moments, rows=None):
+    """PURE. Is the abuse of a child marked in one of them? No picture of it is looked at, though what was written may be told."""
+    return any(levels.CHILD in levels.floor({"description": d}) for m in moments for _r, d in _told_of(m, rows))
+
+
 def quiet(tracks, moments, rows):
-    """PURE. [(first frame, one after the last)] of the black screens `young` is true of."""
+    """PURE. [(first frame, one after the last)] of the black screens `young` or `child_hurt` is true of."""
     by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
     if not any(_told_of(m, rows) for m in by_id.values()):
         return []
     out = []
     for a, b in describe.covered(tracks):
         here = [by_id[i] for i in (t.get("id") or t.get("moment") for t in tracks if int(t["start_frame"]) < b and int(t["end_frame"]) > a) if i in by_id]
-        if young(here, rows):
+        if young(here, rows) or child_hurt(here, rows):
             out.append((a, b))
     return out
 

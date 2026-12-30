@@ -193,6 +193,15 @@ class WordedForTheLevelTests(unittest.TestCase):
         self.assertEqual(told.quiet(tracks, moments, None), [])
         self.assertEqual(told.quiet(["t"], [], None), [])
 
+    def test_no_picture_is_described_where_the_abuse_of_a_child_is_marked(self):
+        mark = {"id": "m1", "category": "violence", "label": "Child Abuse", "start_frame": 0, "end_frame": 480, "decision": "blackout", "vidangel": {"tags": [1]}}
+        rows = [{"tag_id": 1, "category": "violence", "description": "A man beats his young son.", "va_start": 0.0, "va_end": 20.0, "local_start": 0.0, "local_end": 20.0}]
+        with mock.patch.object(told.levels, "floor", return_value={told.levels.CHILD}):
+            self.assertTrue(told.child_hurt([mark], rows))
+            self.assertEqual(told.quiet([{"id": "m1", "start_frame": 0, "end_frame": 480}], [mark], rows), [(0, 480)])
+        with mock.patch.object(told.levels, "floor", return_value=set()):
+            self.assertFalse(told.child_hurt([mark], rows))
+
     def test_at_g_no_drug_is_named(self):
         self.every((("A woman overdoses on heroin.", "A woman overdoses on heroin.",
                      "A woman overdoses on drugs.", "A woman gets very sick."),
