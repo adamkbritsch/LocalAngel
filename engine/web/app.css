@@ -191,6 +191,7 @@ input[type="search"]::-webkit-search-decoration { display: none; }
 .level { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-bottom: 4px; }
 .level > span { font-size: 15px; color: var(--soft); }
 .level > div { display: flex; align-items: center; gap: 26px; }
+.level .in-order { display: flex; align-items: center; gap: 9px; font-size: 14px; color: var(--soft); }
 /* What a level changes: a switch each. */
 .moves { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 28px; align-content: start; }
 .moves > * { grid-column: 1 / -1; }

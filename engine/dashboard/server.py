@@ -35,6 +35,7 @@ import nudity_labels  # noqa: E402
 import plan as plan_mod  # noqa: E402
 import posters  # noqa: E402
 import progress  # noqa: E402
+import reading  # noqa: E402
 import renames  # noqa: E402
 import runners  # noqa: E402
 import scanmade  # noqa: E402
@@ -603,6 +604,12 @@ def plan_view(remote_path, fetch=None, tier=None):
     saved = plan_mod.normalize(item.get("plan"))
     stored = plan_mod.by_hand(saved, lx, own_tier)
     timeline, info = (fetch or vidalign.fetch_timeline)(remote_path, None)
+    if timeline is not None:
+        read = reading.kept(timeline.get("tags"), lx)        # what Trust does is counted by it, else sentence by sentence
+        if read is None:
+            read_soon(remote_path, timeline.get("tags"), lx)
+        else:
+            timeline = dict(timeline, tags=read)
     out = {"ok": True, "matched": timeline is not None, "remote_path": remote_path,
            "title": info.get("title"), "year": info.get("year"), "tier": tier,
            "queued": bool(item), "plan": plan_mod.renewed(stored, (timeline or {}).get("tags"), lx, own_tier), "groups": [], "reason": info.get("reason"),
@@ -624,6 +631,69 @@ def plan_view(remote_path, fetch=None, tier=None):
             (t["choice"] for t in g["tags"] if t["choice"] != "keep"), "keep" if g["tags"] else g["default"])
         out["groups"].append(g)
     return out
+
+
+# The films whose scenes are being read for Trust or wait for it, in their order: {remote_path: (tags, lx)}, and when one
+# could not be read.
+_READING, _UNREAD = {}, {}
+READ_AGAIN_S = 900.0
+
+
+def read_soon(remote_path, tags, lx=None):
+    """Read a film's scenes in the background (reading.film), one film after the other, so that its page has the counts
+    before anybody presses Activate. Nothing waits for it: the scan reads what is not read yet. The thread, or None where
+    none was started: nobody reads yet, the film is not on the list, one is at work and comes to it, or this film could not
+    be read a moment ago."""
+    if not DECIDE_LOOKUPS["on"] or not reading.MARK:
+        return None
+    with _LOCK:
+        wl, _why = worklist.load(worklist.list_path(STATE_DIR))
+        if _queue_item(wl, remote_path) is None or remote_path in _READING \
+                or time.time() - _UNREAD.get(remote_path, 0) < READ_AGAIN_S:
+            return None
+        _READING[remote_path] = (tags, lx)
+        if len(_READING) > 1:
+            return None
+    t = threading.Thread(target=_read_on, daemon=True, name="reading")
+    t.start()
+    return t
+
+
+def _read_on():
+    while True:
+        with _LOCK:
+            path, (tags, lx) = next(iter(_READING.items()))
+        try:
+            got, _why = reading.film(tags, lx)
+        except Exception:  # noqa: BLE001 - total: the scan reads it again and says what is wrong
+            got = None
+        with _LOCK:
+            del _READING[path]
+            _UNREAD.pop(path, None)
+            if got is None:
+                _UNREAD[path] = time.time()
+            if not _READING:
+                return
+
+
+def read_the_list():
+    """At start: every film on the list that nobody has read, or that another reader has."""
+    if not DECIDE_LOOKUPS["on"] or not reading.MARK:
+        return None
+
+    def ask():
+        with _LOCK:
+            wl, _why = worklist.load(worklist.list_path(STATE_DIR))
+        for i in wl.get("items") or []:
+            if i.get("remote_path") and i.get("decide") == "needed" and _choices_open(i):
+                try:
+                    plan_view(i["remote_path"])
+                except Exception:  # noqa: BLE001 - total: its page asks again
+                    pass
+
+    t = threading.Thread(target=ask, daemon=True, name="read-the-list")
+    t.start()
+    return t
 
 
 def resolve_decide(remote_path, fetch=None):
@@ -1299,6 +1369,7 @@ def build_state():
         row["decide"] = item.get("decide")
         # Still being asked about because VidAngel has not answered (record_decide).
         row["unreached"] = bool(item.get("unreached")) and item.get("decide") == "checking"
+        row["reading"] = item.get("remote_path") in _READING      # the page asks for the counts again when it is over
         row["needs_decision"] = bool(worklist.needs_decision(item)
                                      and row.get("state") in worklist.PASS1_READY)
         # VidAngel has no filters for it: not scanned, and the film's page says so.
@@ -1885,6 +1956,7 @@ def main():
     ensure_remote_token()          # 2026-12-26: nothing wrote the file _why_not() had always read
     DECIDE_LOOKUPS["on"] = True
     recheck_decides()
+    read_the_list()
     start_asking_the_noes()
     start_following_renames()
     start_reading_ratings()

@@ -134,9 +134,21 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
     for each entry by how bad it is for the level that is set, and filters what it is not sure of. FIVE START THERE, at
     PG and PG-13: both kinds of violence, drugs, medical, gunshots. Every other filter and every row can be put there
     by hand; a single entry is on or off. Nudity and sex never start there.
-  - `plan.judged` is THE ONE CALL to the judge (`levels.grade`, against the level). What is on the floor
-    (`levels.FLOOR`: anybody who may be under 18, an assault, abuse and the rest) is filtered before the judge is asked.
-    A word, and what is only heard, goes by the level's own table. `plan.unjudged` is what is done without Trust.
+  - **TRUST READS THE WHOLE FILM** (decided 2026-12-30, `reading.py`): how bad a thing is at its place, from what stands
+    before and after it. Without Trust a heading's own rule and the floor say it (`plan.unjudged`). `reading.read(parts, abort, on_progress)` IS THE CALL:
+    the whole list in its order (time, heading, sentence, the kinds of `levels.FLOOR` it has, what its sentence by itself
+    says), and back for every entry the mildest level it may stay at, or None, and one sentence why. One reading serves
+    every level. It is kept beside the film's list (`~/.expurgate/vidangel/readings`, named by the list and by `MARK`,
+    who read it) and lies on each entry as `read`.
+  - `plan.judged` is the one place that asks: the entry's `read`, else its sentence (`plan.alone`: `levels.grade`; a word, and
+    what is only heard, goes by the level's own table). Without an answer it is filtered. A reading may be as strict as it
+    likes and one level milder than the sentence at most, never where a hard rule stands (`reading.limited`), and what is on
+    the floor (`plan.hard`) is filtered whatever anybody says. `plan.unjudged` is what is done without Trust.
+  - A film is read in the background once it is on the list (`server.read_soon`, one after the other); its page counts by
+    the sentences until then and says so beside the toggle. The scan has it as a step of its own, before anything is decided
+    ("Read the scenes", only where something is on Trust: `plan.weighs`): no reading, no decision, and the film says why.
+  - **NOBODY READS YET** (`reading.MARK` None): `read` is a stand-in with the sentences' answers, and page and scan go by the
+    sentences. Whoever writes the real one replaces its body and sets MARK.
   - **The toggle beside the level** (`plan.trusts`; `set.trust` False where he turned it off) takes everything off Trust:
     the five stand where the level had them before (`plan._WITHOUT`), to the last entry. A picked level puts it back.
   - `plan.RULE` is 3 since then. An older plan whose non-graphic violence was off kept what is on the floor filtered;

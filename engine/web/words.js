@@ -142,6 +142,9 @@ export const SETTING_SAYS = {
 };
 export const sillySays = (on) => `A muted swear word becomes ${on ? "a silly one instead of a plain one" : "a plain one instead of a silly one"}.`;
 
+/// Beside the Trust toggle while the film's scenes are read (reading.py): until then every sentence is judged by itself.
+export const READING = "Reading the scenes in their order. The counts can still change.";
+
 /// A gunshot behind a black screen (plan.no_shots). Sounds to choose from, not on and off: "Gunshots, on" would say that
 /// they are heard.
 export const SHOTS = [[true, "Another sound"], ["trust", "Trust"], [false, "Soft"]];

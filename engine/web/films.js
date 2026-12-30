@@ -4,7 +4,7 @@
 
 import { h, icon, pulse, spinner, bar, toggleMany, choice, three, button, note, picture, still } from "./dom.js";
 import { store, draw, films, auto, isCurrent, phase, since, act, press, choices, forget, linkLine, onBack, settings } from "./store.js";
-import { filmKey, shortTitle, failure, made, madeAt, sentence, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SHOTS, shotsSay, WORDINGS, EVERY_LEVEL, starred, starredTag } from "./words.js";
+import { filmKey, shortTitle, failure, made, madeAt, sentence, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SHOTS, shotsSay, WORDINGS, EVERY_LEVEL, READING, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
 import { go, link } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
@@ -85,7 +85,7 @@ function prune() {
 const moved = (p) => !!(p.view && p.view.matched && !pick.equal(p.picks, p.saved));
 export const unsaved = () => [...pages.values()].some(moved);
 /// What the engine has of a film that its page depends on: with another one the page asks again.
-const held = (f) => JSON.stringify([f.tier, f.decide, f.plan, isCurrent(f)]);
+const held = (f) => JSON.stringify([f.tier, f.decide, f.plan, isCurrent(f), !!f.reading]);
 
 async function load(p, f) {
   clearTimeout(p.timer);
@@ -327,7 +327,8 @@ function filters(f, p, r) {
       r.ph !== "ready" && button(r.filtersOpen ? "Hide" : "Show", () => { p.unfolded = !r.filtersOpen; draw(); }, { cls: "quiet", glyph: r.filtersOpen ? "up" : "down" })),
     r.editable && h("div", { class: "level" }, h("span", null, "Starting from"), h("div", null,
       choice("Starting from", LEVELS.map((l) => [l, l]), r.level, (l) => setLevel(f, p, l), null, () => reset(f, p, r.level), p.going),
-      r.trust !== null && toggleMany(r.trust, "Trust", (on) => move(p, r, (x, groups, level) => pick.trustAll(x, groups, r.moves, on, level)), { gold: r.trust !== false, named: true }))),
+      r.trust !== null && toggleMany(r.trust, "Trust", (on) => move(p, r, (x, groups, level) => pick.trustAll(x, groups, r.moves, on, level)), { gold: r.trust !== false, named: true })),
+      f.reading && [...r.moves.map((s) => s.is), ...Object.values(r.picks.kinds)].includes(pick.TRUST) && h("p", { class: "in-order", role: "status" }, spinner(), READING)),
     moves(p, r),
     r.filtersOpen && h("div", { class: "shelves" }, SHELVES.map((name) => {
       const rows = r.groups.filter((g) => (g.section || "") === name);

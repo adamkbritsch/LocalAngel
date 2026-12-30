@@ -298,6 +298,25 @@ class LevelsTests(unittest.TestCase):
             self.assertIn('  "%s": "' % tier, text)
 
 
+class ImportTests(unittest.TestCase):
+    def test_every_name_of_another_file_is_imported_where_it_is_used(self):
+        """One that is not stops every draw from the moment its line is reached (2026-12-30): the page stands still."""
+        files = {}
+        for name in os.listdir(WEB):
+            if name.endswith(".js"):
+                with open(os.path.join(WEB, name), encoding="utf-8") as f:
+                    files[name] = re.sub(r"(?m)^\s*//.*$", "", f.read())
+        missing = []
+        for name, text in files.items():
+            body = re.sub(r"(?m)^import .*$", "", text)
+            has = set(re.findall(r"\w+", " ".join(re.findall(r"import \{([^}]*)\}", text)))) | set(re.findall(r"(?:const|let|function) (\w+)", body))
+            for other, there in files.items():
+                for x in set(re.findall(r"(?m)^export (?:async )?(?:const|let|function) (\w+)", there)) - has if other != name else ():
+                    if re.search(r"(?<![\w.$\"'`-])%s(?![\w:\"'`-])" % x if x.isupper() else r"(?<![\w.$])%s\(" % x, body):
+                        missing.append((name, x, other))
+        self.assertEqual(missing, [])
+
+
 class OneButtonTests(unittest.TestCase):
     def test_a_film_has_its_button_on_its_own_page_and_not_in_the_list(self):
         with open(os.path.join(WEB, "films.js"), encoding="utf-8") as f:

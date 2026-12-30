@@ -110,8 +110,8 @@ def _seen(tag):
 
 @functools.lru_cache(maxsize=65536)
 def _on_the_floor(mapped_to, root, leaf, kind, assault, description):
-    return mapped_to in vidalign.VISUAL_CATS and bool(levels.floor({"mapped_to": mapped_to, "root": root, "leaf_id": leaf, "type": kind,
-                                                                    "assault": assault, "description": description}))
+    return levels.floor({"mapped_to": mapped_to, "root": root, "leaf_id": leaf, "type": kind,
+                         "assault": assault, "description": description}) if mapped_to in vidalign.VISUAL_CATS else ()
 
 
 @functools.lru_cache(maxsize=4096)
@@ -155,23 +155,47 @@ def starts(tag, group, lx, tier, trusting=True):
     return on if asks(tag, group, lx, tier) else "keep"
 
 
-def judged(tag, group, lx, tier):
-    """PURE. THE ONE CALL TO THE JUDGE: does Trust filter this entry at this level, by how bad it is? What stands on the
-    floor always is, whatever a judge says of it: anybody who may be under 18 in a scene of a body, sexual violence, abuse
-    and the rest of levels.FLOOR. In doubt it is filtered: where the judge cannot say (levels.grade: None) and at a level
-    nobody knows. A word, and what is only heard, goes by the level's own table until something reads its sentence."""
+def hard(tag, group):
+    """PURE. The kinds of levels.FLOOR an entry has. No word has one, and nothing that is only heard."""
+    return () if group["kind"] == "word" or group.get("root") in vidangel.HEARD.values() else _on_the_floor(*_seen(tag))
+
+
+def alone(tag, group, lx):
+    """PURE. The mildest level an entry may stay at by its own sentence, None: at none, or nobody can say. A word, and what is
+    only heard, goes by the levels' own table."""
     if group["kind"] == "word" or group.get("root") in vidangel.HEARD.values():
-        return starts(tag, group, lx, tier, False) != "keep"
-    if _on_the_floor(*_seen(tag)):
-        return True
-    said = _graded(*_seen(tag))
-    return said not in levels.LEVELS or tier not in levels.LEVELS or levels.LEVELS.index(said) > levels.LEVELS.index(tier)
+        return next((l for l in _THREE if starts(tag, group, lx or _word_list(), l, False) == "keep"), None)
+    said = None if hard(tag, group) else _graded(*_seen(tag))
+    return said if said in _THREE else None
+
+
+def judged(tag, group, lx, tier):
+    """PURE. THE ONE CALL TO THE JUDGE: does Trust filter this entry at this level, by how bad it is? The film's reading says
+    it where there is one (reading.py: the entry's `read`), else the sentence by itself. In doubt it is filtered: without an
+    answer, and at a level nobody knows. What stands on the floor always is, whatever a reading says of it: anybody who may
+    be under 18 in a scene of a body, sexual violence, abuse and the rest of levels.FLOOR."""
+    own = tag.get("read")
+    stays = own.get("stays") if isinstance(own, dict) else alone(tag, group, lx)
+    return stays not in _THREE or tier not in _THREE or _THREE.index(stays) > _THREE.index(tier) or bool(hard(tag, group))
+
+
+def weighs(plan, tags, lx, tier):
+    """PURE. Does anything in this list stand on Trust? Then the film is read before it is decided (pass1)."""
+    plan = by_hand(plan, lx, tier) or {}
+    for t in tags or []:
+        g = group_of(t)
+        if g is None:
+            continue
+        own, key = chosen(plan, g, t.get("tag_id")), setting_of(t, lx)
+        if own == TRUST or own is None and key and setting(plan, tier, key) == TRUST:
+            return True
+    return False
 
 
 def unjudged(tag, group, lx, tier):
     """PURE. The same without any judge: what stands on the floor (levels.floor: too much for every level) is filtered,
     the rest goes by its heading's own rule. Every scene that is not on Trust goes by this where nobody moved it."""
-    return _on_the_floor(*_seen(tag)) or default_for(group, lx, tier) != "keep"
+    return bool(_on_the_floor(*_seen(tag))) or default_for(group, lx, tier) != "keep"
 
 
 def default_for(group, lx, tier):

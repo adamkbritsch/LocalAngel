@@ -37,6 +37,7 @@ import probe
 import plan as plan_mod
 import procs
 import progress
+import reading
 import resume
 import scanmade
 import seen
@@ -581,10 +582,24 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 del report["rejected"]          # nobody answered: that says nothing about the file
             return None, report
         if join is None:
+            progress.skipped("read", "no filters for this title")
             _say("vidangel: no list (%s) — full local scan" % (va.get("reason") or "no timeline"))
             progress.done("vidangel", "no filters for this title (%s) — full local scan"
                           % (va.get("reason") or "no timeline"))
         else:
+            # WHAT STANDS ON TRUST IS DECIDED BY THE WHOLE FILM (reading.py), so it is read before the first decision.
+            # Without a reading nothing is decided: the scan says so, and Activate tries again.
+            if reading.MARK and plan_n is not None and plan_mod.weighs(plan_n, join["tags"], lx, tier):
+                progress.step("read")
+                got, why = reading.film(join["tags"], lx, abort=abort, on_progress=lambda d, t: progress.progress("read", d, t, "scenes read"))
+                if cancel.stopped(abort):
+                    return _cancelled()
+                if got is None:
+                    return None, {"error": "The scenes could not be read: %s. Nothing was filtered." % why, "vidangel": {k: va.get(k) for k in ("title", "year", "verdict")}}
+                join["tags"] = got
+                progress.done("read", "%d entries read in their order" % len(got))
+            else:
+                progress.skipped("read", "nothing in this film is on Trust" if reading.MARK else "each sentence is judged by itself")
             va_stats = None
             if vidalign.lean(join):
                 va_rows, unheard = vidalign.unheard_rows(join, lx, lang_tier)
@@ -655,6 +670,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             _say("vidangel: %s" % line)
             progress.done("vidangel", line + ((" — " + drift) if drift else ""))
     else:
+        progress.skipped("read", "filters off for this scan")
         progress.skipped("vidangel", "filters off for this scan")
 
     # --- one picture decode: the proxy, the shots, the framing, the frames ---------------------
