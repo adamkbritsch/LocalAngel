@@ -5,8 +5,8 @@ end, and still what was marked could be seen right beside it: a scrap of its sho
 film between two slots of one fight. So:
 
   beyond   the describing model looks at what is still there right outside each edge, yes or no: in the same shot, and in
-           the one that is seen first behind its cut. While it is there the black goes on, past six seconds for blood alone.
-           Without the model the rest holds alone. Nobody looks where `unlooked` says so.
+           the one that is seen first behind its cut. While it is there the black goes on, over the next cuts too, past six
+           seconds for blood alone. Without the model the rest holds alone. Nobody looks where `unlooked` says so.
   scraps   less than SCRAP_S of a shot is not shown beside a black screen. It begins at the cut where the
            shot had just begun and ends at the cut where the shot is nearly over; of several cuts that
            near, at the furthest, and a flash behind that goes too. At the scan, before anybody asks what
@@ -39,9 +39,11 @@ FLASHES_S = 2.5                 # ...and goes too, whole, where it begins no fur
 LOOK_S = 0.5                    # a still every half second...
 FURTHEST_S = 6.0                # ...for a slot at most, whatever is there
 BLOOD_S = 12.0                  # ...and where it was there to the last of them, for blood alone as far as this
-ROUNDS = (2, 6, 12)             # as many of them have been asked for after each round: a round loads the model once
-BLOOD_ROUNDS = (3, 12)          # ...and of those for blood
+ROUNDS = (0, 8, 99)             # as many of them have been asked for after each round, first what it takes to know that nothing is
+BLOOD_ROUNDS = (3, 99)          # there: a round loads the model once; and of those for blood
 QUIET = 2                       # so many "no" in a row end the look on a side...
+OWN_QUIET = 4                   # ...and so many in the shot the edge lies in, and wherever it was seen before: somebody bends over him
+                                # for a second, or he turns into the shadow, and he is there again
 BLOOD_QUIET = 3                 # ...and so many the look for blood: one that flickers must not decide
 
 _BODY = "a naked or half naked person, or people having sex"
@@ -49,13 +51,15 @@ _HURT = ("blood, an open wound, a dead or badly hurt person, or somebody being h
          "with a weapon")
 # Behind a cut nobody asks for what somebody does: that the list marks itself. What is left of it is asked for, by what the level hides
 # (2026-12-30: a bloody face for seven seconds at G). Of 47 such shots in five films the first says yes to 8, 4 of them rightly, the
-# second to the 2 with much blood.
+# second to the 2 with much blood. Behind a second cut it is much at every level: small cuts on a face must not carry the black on
+# through a talk.
 LEFT = "blood, an open wound, or a dead or badly hurt person"
 MUCH_LEFT = "a lot of blood, an open wound, or somebody dead or badly hurt"
 MILDER = ("PG", "PG-13")
 DRUG = "a needle or a syringe, or somebody taking a drug"
 _QUESTION = "This is a still from a film. Does it plainly show any of this: %s? Answer only yes or no."
 BLOOD = _QUESTION % "blood or an open wound"
+MUCH_BLOOD = _QUESTION % "a lot of blood or an open wound"
 _YES = re.compile(r"\W*yes\b", re.I)
 
 
@@ -194,9 +198,9 @@ def looked_for(m, hurt=_HURT):
 
 
 def _looks(edge, at, shots, fps, scores):
-    """PURE. [(frame, the far cut of its shot, is that shot behind a cut)]: the pictures outside an edge, one every half second
+    """PURE. [(frame, the far cut of its shot, how many cuts away that shot is)]: the pictures outside an edge, one every half second
     outwards, up to BLOOD_S. First those of its own shot, unless only a scrap of it is left, which `scraps` takes. Then those of
-    the shot that is seen first behind the cut, and of no other."""
+    the shots that would be seen behind the cuts, one after the other."""
     end, step, parts, out = edge == "end", LOOK_S * fps, [], []
 
     def shot(place):
@@ -204,17 +208,21 @@ def _looks(edge, at, shots, fps, scores):
         return None if i is None else shots[i]
     here, place = shot(at), at
     if here is not None and here[0] < at < here[1] and (here[1] - at if end else at - here[0]) >= SCRAP_S * fps:
-        parts.append((at, here, False))
+        parts.append((at, here, 0))
         place = here[1] if end else here[0]
-    place = _ends(place, shots, fps, scores) if end else _begins(place, shots, fps)
-    if shot(place) is not None:
-        parts.append((place, shot(place), True))
-    for first, (lo, hi), behind in parts:
+    while _away(edge, at, place if end else place - 1) <= BLOOD_S * fps:
+        place = _ends(place, shots, fps, scores) if end else _begins(place, shots, fps)
+        there = shot(place)
+        if there is None:
+            break
+        parts.append((place, there, parts[-1][2] + 1 if parts else 1))
+        place = there[1] if end else there[0]
+    for first, (lo, hi), cuts in parts:
         for k in itertools.count():
             f = first + int(round(k * step)) if end else first - 1 - int(round(k * step))
             if not lo <= f < hi or _away(edge, at, f) > (BLOOD_S - LOOK_S) * fps + 1:
                 break
-            out.append((f, hi if end else lo, behind))
+            out.append((f, hi if end else lo, cuts))
     return out
 
 
@@ -224,40 +232,49 @@ def _away(edge, at, frame):
 
 
 def _sides(moments, shots, fps, scores=None, never=(), tier=None):
-    """PURE. One row an edge: what is looked at outside it, nearest first, as (frame, question, the far cut of its shot, is that
-    shot behind a cut), six seconds far ("further": the looks after that, for blood alone). "unlooked": one of the frames of its own
-    shot is in `never`, so none is looked at. A shot behind a cut with such a frame is left as it is."""
+    """PURE. One row an edge: what is looked at outside it, nearest first, as (frame, question, the far cut of its shot, how many
+    cuts away that shot is), six seconds far ("further": the looks after that, for blood alone). "unlooked": one of the frames of its own
+    shot is in `never`, so none is looked at. A shot behind a cut with such a frame is left as it is, and what lies behind it.
+    "first": how many looks it takes to know that nothing is there."""
     out = []
     for m in moments:
         question, span = looked_for(m), _span(m)
         if span is None or m.get("category") not in SCENES or question is None and not never:
             continue
-        behind = looked_for(m, MUCH_LEFT if tier in MILDER else LEFT)
+        much = looked_for(m, MUCH_LEFT)
+        by_cuts = question, much if tier in MILDER else looked_for(m, LEFT), much
         for edge, at in zip(("start", "end"), span):
-            looks = [(f, behind if over else question, cut, over) for f, cut, over in _looks(edge, at, shots, fps, scores)]
+            looks = [(f, by_cuts[min(cuts, 2)], cut, cuts) for f, cut, cuts in _looks(edge, at, shots, fps, scores)]
             near = [x for x in looks if _away(edge, at, x[0]) <= (FURTHEST_S - LOOK_S) * fps + 1]
             own = [x for x in near if not x[3]]
             # Blood is not what a naked body or a needle is marked for.
-            further = looks[len(near):] if _HURT in (question or "") else []
+            further = [(f, BLOOD if q in by_cuts[:1] or cuts == 1 and q != much else MUCH_BLOOD, cut, cuts)
+                       for f, q, cut, cuts in looks[len(near):]] if _HURT in (question or "") else []
             unlooked = any(no_look(never, x[0]) for x in own)
-            if question is None or any(no_look(never, x[0]) for x in near):
+            if question is None or unlooked:
                 near, further = own, [x for x in further if not x[3]]
+            shut = next((x[2] for x in near if x[3] and no_look(never, x[0])), None)
+            if shut is not None:
+                near, further = near[:[x[2] for x in near].index(shut)], []
             if near and (unlooked or question is not None):
-                out.append({"m": m, "edge": edge, "frames": near, "further": further, "unlooked": unlooked})
+                out.append({"m": m, "edge": edge, "frames": near, "further": further, "unlooked": unlooked,
+                            "first": OWN_QUIET if len(own) >= OWN_QUIET else len(own) + QUIET})
     return out
 
 
 def _seen_until(row, said):
     """PURE. (how many of its looks have it up to the last yes, is the look over) from the answers so far."""
-    last, quiet = 0, 0
-    for n, (f, question, _cut, _behind) in enumerate(row["frames"], 1):
+    last, quiet, own = 0, 0, True
+    for n, (f, question, _cut, cuts) in enumerate(row["frames"], 1):
+        if cuts and own:                        # another picture begins: it is looked at by itself
+            quiet, own = 0, False
         if (f, question) not in said:
             return last, False
         text = said[(f, question)]
         if text is None:                        # no answer is no yes, and nothing further out counts without it
             return last, True
         last, quiet = (n, 0) if _YES.match(text) else (last, quiet + 1)
-        if quiet >= QUIET:
+        if quiet >= (OWN_QUIET if own or last else QUIET):
             break
     return last, True
 
@@ -271,13 +288,13 @@ def _blood_until(row, said, never):
     """PURE. (how many looks further out there are up to the last with blood, is the look over). A frame nobody may look at counts
     as one with blood where the look before it had it: in doubt it is black."""
     last, quiet = 0, 0
-    for n, (f, _question, _cut, _behind) in enumerate(row["further"], 1):
+    for n, (f, question, _cut, _cuts) in enumerate(row["further"], 1):
         if no_look(never, f):
             last = last if quiet else n
             continue
-        if (f, BLOOD) not in said:
+        if (f, question) not in said:
             return last, False
-        text = said[(f, BLOOD)]
+        text = said[(f, question)]
         if text is None:
             return last, True
         last, quiet = (n, 0) if _YES.match(text) else (last, quiet + 1)
@@ -299,7 +316,7 @@ def _ask_for(wanted, rounds, said, ask, record):
 
 
 def beyond(moments, shots, rate, ask, scores=None, never=(), tier=None):
-    """Mutates the scenes whose mark is still seen right outside them, in the same shot or behind its cut. `ask([(frame, question)])`
+    """Mutates the scenes whose mark is still seen right outside them, in the same shot or behind its cuts. `ask([(frame, question)])`
     gives ({(frame, question): what the model says, or None}, what stood in the way). Returns {"rows": [a row an
     edge that moved: "edge", "was", "now", "label", "still": it was there to the last look of the first six seconds and the shot goes on,
     "blood": how many looks further it went on for blood, "behind": it ends in the shot behind a cut], "looks", "why"}.
@@ -313,13 +330,13 @@ def beyond(moments, shots, rate, ask, scores=None, never=(), tier=None):
     try:
         rows = _sides([m for m in moments or [] if isinstance(m, dict)], shots, fps, scores, never, tier)
         _ask_for(lambda many: (x[:2] for r in rows if not r["unlooked"] and not _seen_until(r, said)[1]
-                               for x in r["frames"][:many]), ROUNDS, said, ask, record)
+                               for x in r["frames"][:many or r["first"]]), ROUNDS, said, ask, record)
     except Exception as e:                      # noqa: BLE001 - never what stops a film
         record["why"] = "it could not be looked at: %s" % e
         rows = [r for r in rows if r["unlooked"]]
     on = [r for r in rows if _still_there(r, said)]
     try:
-        _ask_for(lambda many: ((x[0], BLOOD) for r in on if not _blood_until(r, said, never)[1]
+        _ask_for(lambda many: (x[:2] for r in on if not _blood_until(r, said, never)[1]
                                for x in r["further"][:many] if not no_look(never, x[0])), BLOOD_ROUNDS, said, ask, record)
     except Exception as e:                      # noqa: BLE001 - what the first looks said still holds
         record["why"] = record["why"] or "it could not be looked at: %s" % e
@@ -330,12 +347,12 @@ def beyond(moments, shots, rate, ask, scores=None, never=(), tier=None):
             continue
         blood = _blood_until(r, said, never)[0] if _still_there(r, said) else 0
         m, at_end = r["m"], r["edge"] == "end"
-        at, _question, cut, behind = (r["frames"] + r["further"])[last + blood - 1]
+        at, _question, cut, cuts = (r["frames"] + r["further"])[last + blood - 1]
         key, was = ("end_frame" if at_end else "start_frame"), _span(m)
         to = _new_picture(min(cut, at + half), shots, scores) if at_end else max(cut, at + 1 - half)
         if isinstance(m.get("vidangel"), dict):
             m["vidangel"].setdefault("marked", list(was))
-        record["rows"].append({"edge": r["edge"], "was": m[key], "now": to, "label": m.get("label"), "unlooked": r["unlooked"], "blood": blood, "behind": behind,
+        record["rows"].append({"edge": r["edge"], "was": m[key], "now": to, "label": m.get("label"), "unlooked": r["unlooked"], "blood": blood, "behind": bool(cuts),
                                "still": not r["unlooked"] and last * LOOK_S >= FURTHEST_S and abs(cut - to) >= SCRAP_S * fps})
         m[key] = to
     return record

@@ -510,16 +510,21 @@ seconds of film between two slots of one fight. A written word is exact and is i
 - **An end on a cut goes to the strongest score of that cut** (`edges._new_picture`; every picture's score is in the
   map, `cuts`). `shots.dedupe_cuts` keeps the first of the pictures a cut scores over: right where the black begins,
   and one picture of the old shot where it ends.
-- **What is still seen right beside one goes black too** (`edges.beyond`, before the rule above). In the same shot and behind ONE cut, a
+- **What is still seen right beside one goes black too** (`edges.beyond`, before the rule above). In the same shot and over the next cuts, a
   still every half second, 6 s at most, the describing model says yes or no: is what the mark
   is for still there (blood, somebody hurt or threatened, a body, a needle; never a kiss or a neckline)? The black goes
-  on to half a second after the last yes; two "no" end it. **Where the last of the six seconds still says yes it goes on
+  on to half a second after the last yes. Four "no" in a row end the look in the shot the edge lies in and wherever it was seen
+  before, two behind a cut where nothing was found: she bends over him, he turns into the shadow, and after two "no" a bloody
+  face was open for twelve seconds (The Blacklist, 2026-12-30). **Where the last of the six seconds still says yes it goes on
   for blood alone**, 12 s from the mark at most, with a question of its own ("blood or an open wound"), and three
   "no" in a row end it (one alone does not: that face got yes, yes, yes, no, yes): a face with blood on it stood in a
   mirror for four seconds between two black screens of Pulp Fiction, and a man who only holds a gun must not carry the black on. Never beside a mark for a body or a needle alone:
-  blood is not what those are for. Behind the cut (2026-12-30) only
-  what is LEFT is asked for: blood, a wound, somebody dead or badly hurt, and at PG and PG-13 only much of it; what somebody does there the list marks
-  itself. On five films at G that was 16 s more in one, 6 in another and none in three. No model, no card or no answer: the edge stays where it is
+  blood is not what those are for. Behind the first cut only what is LEFT is asked for: blood, a wound, somebody dead or badly
+  hurt, and at PG and PG-13 only much of it; what somebody does there the list marks itself. Behind a second cut only much of it
+  counts at every level: small cuts on her forehead would have carried the black on through a talk of 13 s. MEASURED on the
+  pictures: The Blacklist 17.9 s more at G and 13.6 at PG-13, of it 12.6 that face to the film's own fade; The Trial of the Chicago 7 and About Time not a frame more.
+  To look at the shot of the edge to its cut whatever the answers are was tried: eight seconds of talk black for nothing. By
+  count a film as full as Pulp Fiction is looked at 240 times more. No model, no card or no answer: the edge stays where it is
   and the scan says so. The answers are kept in the scan's folder (`beside/`). MEASURED on the Ally: Drive 82 stills in
   3 minutes, 8 s more black (blood on a vest, a dead man); Pulp Fiction 457 in 11 minutes, 44 s more, of it 2.5 s for
   nothing (an empty bed, an empty room). Of 180 questions about stills from

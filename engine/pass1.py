@@ -844,7 +844,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             m["shot_id"] = shots_mod.shot_index_for_frame(shot_list, int(m["start_frame"]))
 
     # --- what is still there right beside a black screen -------------------------------------------
-    # Outside the slots of the list, up to and behind one cut (edges.py). Here, because the look needs the shots and what is said
+    # Outside the slots of the list, and over the next cuts while it is there (edges.py). Here, because the look needs the shots and what is said
     # in a scene hangs on where it begins and ends.
     beside = None
     never = edges.unlooked(seeds, (sm.get("vidangel") or {}).get("timeline"), rate) if planned else []
