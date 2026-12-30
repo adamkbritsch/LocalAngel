@@ -13,7 +13,7 @@ export const onAction = (g) => (g.actions || []).find((a) => a !== "keep") || "f
 
 /// Is an entry the rating's own to decide: a scene the film's reading answers for (`open` before, `why` after it), standing on
 /// Trust? What he sets there by hand is kept even where the estimate says the same.
-const given = (p, g, t) => (!!t.open || t.why !== undefined) && (g.key in p.kinds ? p.kinds[g.key] === TRUST : weighed(p, t));
+const given = (p, g, t) => !t.locked && (!!t.open || t.why !== undefined) && (g.key in p.kinds ? p.kinds[g.key] === TRUST : weighed(p, t));
 export const byRating = (p, g, t) => given(p, g, t) && !(t.id in p.singles);
 /// Not decided yet: that happens while the film is processed, and what its switches say until then is an estimate.
 export const undecided = (p, g, t) => !!t.open && byRating(p, g, t);
@@ -35,7 +35,8 @@ function starts(p, g, t) {
   return (own === TRUST ? t.trust : t.judged && !weighed(p, t) ? t.plain : null) || t.default || g.default || "keep";
 }
 const kindOf = (p, g, t) => (p.kinds[g.key] === TRUST ? (t && t.trust) || (t || g).default || "keep" : p.kinds[g.key]);
-const entryOf = (p, g, t) => p.singles[t.id] || kindOf(p, g, t) || starts(p, g, t);
+/// One that is `locked` (plan.locked) stands on its filter, whatever is set for it or above it.
+const entryOf = (p, g, t) => (t.locked ? onAction(g) : p.singles[t.id] || kindOf(p, g, t) || starts(p, g, t));
 export const isOn = (p, g, t) => entryOf(p, g, t) !== "keep";
 
 export function onCount(p, g) {
@@ -61,10 +62,14 @@ export const heardOne = (g, t) => g.kind !== "scene" && (!t.seen || !!t.said);
 export const stands = (on, all) => (on === 0 ? false : on < all ? "part" : true);
 
 /// Does a kind stand on Trust by the settings its entries are under?
-const starting = (p, g) => { const under = (g.tags || []).filter((t) => t.set); return under.length > 0 && under.every((t) => weighed(p, t)); };
+const starting = (p, g) => { const under = (g.tags || []).filter((t) => t.set && !t.locked); return under.length > 0 && under.every((t) => weighed(p, t)); };
+
+/// Is there nothing in a kind that a switch could move?
+export const immovable = (g) => (g.tags || []).length > 0 && g.tags.every((t) => t.locked);
 
 /// The position of a kind: true, false or "trust", as he put it or as all its entries stand. Null where they differ.
 export function rowOf(p, g) {
+  if (immovable(g)) return true;
   if (g.key in p.kinds) return p.kinds[g.key] === TRUST ? TRUST : p.kinds[g.key] !== "keep";
   const on = onCount(p, g);
   return starting(p, g) ? TRUST : on === 0 ? false : on === total(g) ? true : null;
@@ -74,7 +79,7 @@ export function rowOf(p, g) {
 function tidy(p, g) {
   const tags = g.tags || [];
   if (g.key in p.kinds && (p.kinds[g.key] === TRUST) !== starting(p, g)) return p;
-  if (!(tags.length ? tags.every((t) => entryOf(p, g, t) === starts(p, g, t) && !(t.id in p.singles && given(p, g, t))) : p.kinds[g.key] === (g.default || "keep"))) return p;
+  if (!(tags.length ? tags.every((t) => t.locked || entryOf(p, g, t) === starts(p, g, t) && !(t.id in p.singles && given(p, g, t))) : p.kinds[g.key] === (g.default || "keep"))) return p;
   const next = { ...p, kinds: { ...p.kinds }, singles: { ...p.singles } };
   delete next.kinds[g.key];
   for (const t of tags) delete next.singles[t.id];
@@ -96,6 +101,7 @@ export function shelfOf(p, rows) {
 }
 
 export function setEntry(p, g, t, on) {
+  if (t.locked) return p;
   const want = on ? onAction(g) : "keep";
   const singles = { ...p.singles };
   if (!given(p, g, t) && want === (kindOf(p, g, t) || starts(p, g, t))) delete singles[t.id]; else singles[t.id] = want;
@@ -104,6 +110,7 @@ export function setEntry(p, g, t, on) {
 
 /// A press on one of an entry's two sides puts it there by hand. The side it was put on, pressed again, gives it back.
 export function pressEntry(p, g, t, on) {
+  if (t.locked) return p;
   if (undecided(p, g, t) || isOn(p, g, t) !== on) return setEntry(p, g, t, on);
   if (!(t.id in p.singles)) return p;
   const singles = { ...p.singles };
@@ -120,7 +127,7 @@ const startOf = (p, s, level) => ((p.set.trust === false ? s.without : s.starts)
 export function settingOf(p, groups, s, level) {
   let all = 0, on = 0;
   const whole = new Set();
-  for (const g of groups) for (const t of g.tags || []) if (t.set === s.key) { all += 1; if (isOn(p, g, t)) on += 1; whole.add(g.key in p.kinds && !(t.id in p.singles) ? rowOf(p, g) : null); }
+  for (const g of groups) for (const t of g.tags || []) if (t.set === s.key) { all += 1; if (isOn(p, g, t)) on += 1; if (!t.locked) whole.add(g.key in p.kinds && !(t.id in p.singles) ? rowOf(p, g) : null); }
   const [alike] = whole;
   return { all, on, about: openIn(p, groups, s.key), is: whole.size === 1 && alike !== null ? alike : p.set[s.key] ?? startOf(p, s, level) ?? false };
 }

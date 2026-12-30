@@ -24,6 +24,7 @@ import judge
 import levels
 import lexicon
 import slotfit
+import bodies
 import starred
 import vidalign
 import dialogue
@@ -143,10 +144,10 @@ def _spelled(description):
     return tuple(sorted(found)), whole
 
 
-def starts(tag, group, lx, tier, trusting=True):
+def starts(tag, group, lx, tier, trusting=True, guess=False):
     """PURE. What this film's level does with ONE entry: "filter", "mute" or "keep". A word that is
     seen starts where the same word starts when it is said; its "mute" is a cover in the picture.
-    `trusting`: the toggle beside the level (trusts). Off, no entry is judged."""
+    `trusting`: the toggle beside the level (trusts). Off, no entry is judged. `guess`: see `judged`."""
     on = "filter" if group["kind"] == "scene" else "mute"
     if group["kind"] == "word":
         if tag.get("symbol"):                 # a flag of its time is no swear word (written.symbol)
@@ -170,18 +171,36 @@ def starts(tag, group, lx, tier, trusting=True):
         if least is None or tier not in levels.LEVELS:
             return default_for(group, lx, tier)
         return on if levels.LEVELS.index(least) > levels.LEVELS.index(tier) else "keep"
-    asks = judged if trusting and _weighed(group) and _start(_weighed(group), tier) == TRUST else unjudged
-    return on if asks(tag, group, lx, tier) else "keep"
+    if trusting and _weighed(group) and _start(_weighed(group), tier) == TRUST:
+        return on if judged(tag, group, lx, tier, guess) else "keep"
+    return on if unjudged(tag, group, lx, tier) else "keep"
+
+
+def read_as(group):
+    """PURE. Which of the kinds of READ an entry of this heading is, or None."""
+    kind = _weighed(group)
+    return kind if kind in READ else None
 
 
 def read_for(group):
     """PURE. Does a reading of the film answer for an entry of this heading (reading.py)? For the kinds of READ. Nudity, sex, a
     kiss, words and what is only heard go by their own sentence on Trust, and tell the reader what is going on."""
-    return _weighed(group) in READ
+    return read_as(group) is not None
+
+
+_LOCKED = frozenset((levels.YOUNG, levels.CHILD, levels.ASSAULT))
+
+
+def locked(tag, group):
+    """PURE. Does a scene stay black whatever anybody sets (decided 2026-12-30)? By the letter of its sentence alone (levels.floor): a
+    doubt (bodies.hard) keeps it out until somebody lets it in, and locks nothing. A word or a sound is never locked."""
+    return group["kind"] == "scene" and not _LOCKED.isdisjoint(levels.floor(tag) or ())
 
 
 def hard(tag, group):
     """PURE. The hard rules an entry stands under on Trust, () for none. No word has one, and nothing that is only heard."""
+    if _weighed(group) in bodies.KINDS:
+        return bodies.hard(tag)
     return () if group["kind"] == "word" or group.get("root") in vidangel.HEARD.values() else _too_much(*_seen(tag))
 
 
@@ -190,25 +209,40 @@ def alone(tag, group, lx):
     only heard, goes by the levels' own table."""
     if group["kind"] == "word" or group.get("root") in vidangel.HEARD.values():
         return next((l for l in _THREE if starts(tag, group, lx or _word_list(), l, False) == "keep"), None)
+    if _weighed(group) in bodies.KINDS:
+        return bodies.grade(tag)
     said = None if hard(tag, group) else _graded(*_seen(tag))
     return said if said in _THREE else None
 
 
 def because(tag, group):
     """PURE. One sentence why `alone` says so, "" for what the judge is not asked about."""
+    if _weighed(group) in bodies.KINDS:
+        return bodies.because(tag)
     kinds = hard(tag, group)
     if kinds:
         return "Never left in: %s." % kinds[0]
-    return judge.stays(dict(zip(("mapped_to", "root", "leaf_id", "type", "assault", "description"), _seen(tag))))[1] if read_for(group) else ""
+    return judge.stays(_as_judged(tag))[1] if read_for(group) else ""
 
 
-def judged(tag, group, lx, tier):
+def _as_judged(tag):
+    return dict(zip(("mapped_to", "root", "leaf_id", "type", "assault", "description"), _seen(tag)))
+
+
+def cause(tag, group):
+    """PURE. The same in a word or two, as the judge has it ("shot, and blood")."""
+    got = judge.rule(_as_judged(tag)) if read_for(group) and _weighed(group) not in bodies.KINDS else None
+    return got[1] if got else ""
+
+
+def judged(tag, group, lx, tier, guess=False):
     """PURE. THE ONE CALL TO THE JUDGE: does Trust filter this entry at this level, by how bad it is? The film's reading says
     it where there is one (reading.py: the entry's `read`), else the sentence by itself. In doubt it is filtered: without an
     answer, and at a level nobody knows. What stands on the floor always is, whatever a reading says of it: anybody who may
-    be under 18 in a scene of a body, sexual violence, abuse and the rest of levels.FLOOR."""
+    be under 18 in a scene of a body, sexual violence, abuse and the rest of levels.FLOOR. Of a body (bodies.py) nothing
+    stays that nobody looked at: what its sentence lets stay is a guess, for the page (`guess`)."""
     own = tag.get("read")
-    stays = own.get("stays") if isinstance(own, dict) else alone(tag, group, lx)
+    stays = own.get("stays") if isinstance(own, dict) else alone(tag, group, lx) if guess or _weighed(group) not in bodies.KINDS else None
     return stays not in _THREE or tier not in _THREE or _THREE.index(stays) > _THREE.index(tier) or bool(hard(tag, group))
 
 
@@ -269,6 +303,9 @@ SETTINGS = {
     "childish": ((True, False, False), "Childish words"),
     "kissing": ((True, False, False), "Kissing"),
     "clothes": ((True, True, False), "Revealing clothes"),
+    "nudity": ((True, TRUST, TRUST), "Nudity"),        # these three are rows of their headings, not the whole of them (bodies.ROWS)
+    "sex": ((True, TRUST, TRUST), "Sex scenes"),
+    "suggestive": ((True, TRUST, TRUST), "Sexual content"),
     "violence": ((True, TRUST, TRUST), "Non-graphic violence"),
     "graphic": ((True, TRUST, TRUST), "Graphic violence"),
     "gore": ((True, True, True), "Gore"),
@@ -292,7 +329,7 @@ WORDING = "wording"                       # the last: a level instead of on and 
 OF_WORDS_HEARD = ("strong", "mild", "god")
 OF_WORDS = OF_WORDS_HEARD + ("childish",)
 _THREE = levels.LEVELS[:3]
-READ = ("violence", "graphic", "gore", "drugs", "medical")      # the settings a reading of the film answers for (read_for)
+READ = ("violence", "graphic", "gore", "drugs", "medical") + bodies.KINDS      # the settings a reading of the film answers for (read_for)
 _SETTING_OF = {("Kissing", ("G",)): "kissing", ("Nudity & Immodesty", ("G", "PG")): "clothes",
                (vidangel.HEARD_VIOLENCE, ("G",)): "heard_violence",
                (vidangel.HEARD_TALK, ("G", "PG")): "crude_talk", (vidangel.HEARD_TALK, ("G",)): "talk"}
@@ -317,7 +354,7 @@ def trusts(plan):
 
 def _start(key, tier, trusting=True):
     """PURE. Where a level starts a setting. At a level nobody knows a scene is filtered and nothing else is on."""
-    at = dict(zip(_THREE, SETTINGS[key][0])).get(tier, key in _WEIGHED.values())
+    at = dict(zip(_THREE, SETTINGS[key][0])).get(tier, key in _WEIGHED.values() or key in bodies.KINDS)
     return _WITHOUT.get(key, {}).get(tier, True) if at == TRUST and not trusting else at
 
 
@@ -333,8 +370,8 @@ def _filters(plan, tier, key):
 
 
 def _weighed(group):
-    """PURE. The setting that is a scene's whole heading, else None."""
-    return None if group["kind"] == "word" else _WEIGHED.get(group.get("root"))
+    """PURE. The setting that is a scene's whole heading, or its whole row (bodies.ROWS), else None."""
+    return None if group["kind"] == "word" else _WEIGHED.get(group.get("root")) or bodies.ROWS.get(group.get("key"))
 
 
 def _older(plan):
@@ -709,12 +746,11 @@ def summary(tags, tier, lx):
     default, "set": the setting it stands under (setting_of), "judged": True where the level starts it on Trust, "trust"
     and "plain": what Trust does with it at this level and what is done without, each only where it is not the default,
     and "seen": True on such an entry, "said": True where it is in the sound too, "symbol": True where it
-    is a flag or a costume and no word, "open": True where a reading of the film has to decide it on Trust and there is none, "why": the
+    is a flag or a costume and no word, "locked": True where no switch moves it (`locked`), "open": True where a reading of the film has to decide it on Trust and there is none, "why": the
     reading's one sentence where there is one} (VidAngel's seconds: each is the start of a 6-second slot; `description` is what a person
     there wrote of it, "" when nothing; `default` is where this level starts it). The row's own
-    `default` is on where any of its entries is. `locked` is always False now and is kept only so an older app
-    still reads the row: every filter has a switch (user-dictated 2026-12-27), and the scan cards
-    every listed word when the filters are chosen up front (card_tier)."""
+    `default` is on where any of its entries is. The row is `locked` where every entry of it is: else every filter has a
+    switch (user-dictated 2026-12-27), and the scan cards every listed word when the filters are chosen up front (card_tier)."""
     groups, order = {}, []
     for t in tags or []:
         g = group_of(t)
@@ -736,8 +772,11 @@ def summary(tags, tier, lx):
         if t.get("tag_id") is not None:
             row["tags"].append({"id": str(t["tag_id"]), "start": min(a, b), "end": max(a, b),
                                 "description": t.get("description") or "",
-                                "default": starts(t, g, lx, tier), "set": setting_of(t, lx)})
+                                "default": starts(t, g, lx, tier, guess=True), "set": setting_of(t, lx)})
             entry = row["tags"][-1]
+            if locked(t, g):
+                entry.update(default=_does(g, True), locked=True)
+                continue
             if _weighed(g) and _start(_weighed(g), tier) == TRUST:
                 entry["judged"] = True
             if read_for(g):
@@ -745,7 +784,7 @@ def summary(tags, tier, lx):
                     entry["why"] = str(t["read"].get("why") or "")
                 elif not hard(t, g):
                     entry["open"] = True
-            for name, does in (("trust", _does(g, judged(t, g, lx, tier))), ("plain", starts(t, g, lx, tier, False))):
+            for name, does in (("trust", _does(g, judged(t, g, lx, tier, True))), ("plain", starts(t, g, lx, tier, False))):
                 if does != entry["default"]:
                     entry[name] = does
             row["tags"][-1].update({k: True for k in ("seen", "said", "symbol") if t.get(k)})
@@ -755,7 +794,7 @@ def summary(tags, tier, lx):
         g["actions"] = list(SCENE_ACTIONS if g["kind"] == "scene" else WORD_ACTIONS)
         g["default"] = next((t["default"] for t in g["tags"] if t["default"] != "keep"), "keep") \
             if g["tags"] else default_for(g, lx, tier)
-        g["locked"] = False
+        g["locked"] = bool(g["tags"]) and all(t.get("locked") for t in g["tags"])
         g["section"] = section_of(g)
         g["seconds"] = round(g["seconds"], 1)
         g["tags"].sort(key=lambda r: (r["start"], r["id"]))
@@ -882,10 +921,12 @@ def _by_hand(plan, group, tag_id):
 
 def action_for(plan, tag, lx, tier):
     """PURE. What the plan does with ONE VidAngel tag: what he set for it himself, else what its setting says, else
-    where this film's level starts it. None for a tag with no filter."""
+    where this film's level starts it. None for a tag with no filter. One that is `locked` is filtered whatever he set."""
     g = group_of(tag)
     if g is None:
         return None
+    if locked(tag, g):
+        return _does(g, True)
     plan = by_hand(plan, lx, tier) or {}
     own = chosen(plan, g, tag.get("tag_id"))
     return _does(g, judged(tag, g, lx, tier)) if own == TRUST else own or stands(plan, tag, g, lx, tier)

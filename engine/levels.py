@@ -327,8 +327,9 @@ def _also(sentence, seen, root, young, kisses):
     """PURE. The kinds of FLOOR a sentence has that the single words miss. `young`: somebody young is named anywhere in the
     description. `kisses`: somebody kisses anywhere in it."""
     found, immodest = set(), root == "Nudity & Immodesty"
-    # What is filed there shows a body, whatever it is called: somebody young in it is enough.
-    if young and immodest:
+    # What is filed there is about a body, whatever it is called: somebody young in it is enough. So it is under Sex (2026-12-30:
+    # two teenagers who roll around on the floor were two people to look at).
+    if young and (immodest or root == "Sex"):
         found.add(YOUNG)
     if young and (kisses or root == "Kissing") and root in ("Kissing", "Sex"):
         # Filed under a kiss, what somebody asks for is a kiss too.

@@ -2038,7 +2038,7 @@ class DecideFirstTests(_Maps):
         self.assertEqual([s["key"] for s in view["settings"]], list(server.plan_mod.SETTINGS))
         never = {"G": True, "PG": False, "PG-13": False}
         self.assertEqual(rows["mild"], {"key": "mild", "name": "Mild swear words", "starts": never, "without": never, "trust": True, "read": False, "at": ["G"], "heard": True})
-        self.assertEqual([k for k in rows if rows[k]["read"]], ["violence", "graphic", "gore", "drugs", "medical"], "what a reading of the film answers for")
+        self.assertEqual([k for k in rows if rows[k]["read"]], ["nudity", "sex", "suggestive", "violence", "graphic", "gore", "drugs", "medical"], "what a reading of the film answers for")
         self.assertEqual((rows["graphic"]["starts"], rows["graphic"]["without"]), ({"G": True, "PG": "trust", "PG-13": "trust"}, {"G": True, "PG": True, "PG-13": True}))
         self.assertEqual([k for k, s in rows.items() if not s["trust"]], ["silly"])
         self.assertFalse(rows["kissing"]["heard"])
@@ -2190,9 +2190,18 @@ class DecideFirstTests(_Maps):
     def test_after_it_every_scene_has_what_was_decided_and_why_at_every_level(self):
         view = self._scenes({"7": {"stays": "PG", "why": "A fair fight."}, "8": {"stays": None, "why": "He cannot defend himself."}, "9": {"stays": None, "why": "A child."}})
         self._queue(decide="needed", fingerprint="f1")
-        self.assertEqual(view(), [("keep", None, "A fair fight."), ("filter", None, "He cannot defend himself."), ("filter", None, "A child.")])
+        self.assertEqual(view(), [("keep", None, "A fair fight."), ("filter", None, "He cannot defend himself."), ("filter", None, None)])
         self.assertEqual([c for c, _open, _why in view(tier="G")], ["filter"] * 3)
         self.assertEqual({c.kwargs["of"] for c in server.reading.kept.call_args_list}, {"f1"})
+
+    def test_a_finished_edition_without_a_reading_shows_what_was_made(self):
+        view = self._scenes({"7": {"stays": "G", "why": "A game."}})
+        self._queue(decide="needed", fingerprint="another", tier="PG")
+        with mock.patch.object(server.segmap, "load", return_value=({"state": "done"}, "")):
+            self.assertEqual(view(), [("keep", None, ""), ("keep", None, ""), ("filter", None, None)])
+            self.assertEqual(view(tier="PG-13")[0], ("keep", True, None), "another level is another edition")
+        with mock.patch.object(server.segmap, "load", return_value=({"state": "awaiting_review"}, "")):
+            self.assertEqual(view()[0], ("keep", True, None))
 
     def test_with_nobody_to_read_no_reading_is_asked_for(self):
         view = self._scenes({}, mark=None)
@@ -2373,7 +2382,7 @@ class RenameRecordTests(_Maps):
 
 class ReadStepTests(unittest.TestCase):
     def test_the_step_is_in_the_list_only_when_somebody_reads(self):
-        """2026-12-30: every film, the finished ones too, would have had a row "Read the scenes" with nothing behind it."""
+        """2026-12-30: every film, the finished ones too, would have had a row "Decide scene by scene" with nothing behind it."""
         done = {"steps": [{"key": k, "title": t, "pass": n, "status": "done"} for k, t, n in server.progress.STEPS if k != "read"]}
         for mark, moot in ((None, True), ("a reader", None)):
             with mock.patch.object(server.reading, "MARK", mark), mock.patch.object(server, "_persisted_pipelines", return_value={"/M/A.mkv": done}):

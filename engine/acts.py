@@ -101,6 +101,11 @@ _BLADE = r"(?:kni(?:fe|ves)|swords?|ax|axes?|blades?|machetes?|hatchets?|daggers
 _WHOM = r"(?:(?:an?|the|two|three|four|several|some|many|multiple|another|other|his|her|each|one|numerous|more|both) )?(?:[\w'-]+ ){0,3}?"
 _BLOOD_WORD = r"(?:blood(?! (?:tests?|pressure|types?|bank|sugar|samples?|drives?|relat\w+|brothers?|oranges?|moon|hounds?|donat\w*|transfusions?))\w*|bleed\w*|bled)"
 _BLOOD = re.compile(r"\b%s" % _BLOOD_WORD)
+def bloody(said):
+    """PURE. Does the sentence name blood?"""
+    return bool(_BLOOD.search(str(said or "").lower()))
+
+
 _SHOT = re.compile(
     r"\b(?:(?:shoots?|shooting|shot|guns? down|gunned down|gunning down)(?: (?:and|then) \w+)?(?: dead)? (?!at\b|(?:[\w'-]+ ){1,4}?(?:at|towards?) (?:an?|the|another|him|her|them|several|two)\b|toward|into the|in the (?:air|direction)|out\b|up (?:a|the)|(?:an?|his|her|their|the|several|two) (?:(?!m[ae]n|wom[ae]n|people)\w+ )?(?:guns?|weapons?|rifles?|pistols?|bows?|arrows?|cannons?|flares?|rockets?|missiles?|lasers?|hoops?|pool|webs?|flames?|fire))%s(?:%s|%s|him|her|them|each other|one another)\b"
     r"|(?:is|are|was|were|been|being|gets?|getting) (?:\w+ )?(?:shot|gunned|sniped)\b(?! (?:at|out|down (?:a|the) \w*(?:tube|slide|hole)))|shot (?:in|through|by|dead|to death|down|repeatedly|multiple|several|with)\b|(?:shoots?|shooting) (?:in|through) (?:the|his|her) (?:%s|chest|back|leg|arm|stomach|shoulder|foot|knee|hand|side)"

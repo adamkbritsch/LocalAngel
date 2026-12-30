@@ -135,13 +135,33 @@ the switches START; the page shows every one.
     for each entry by how bad it is for the level that is set, and filters what it is not sure of. FIVE START THERE, at
     PG and PG-13: both kinds of violence, drugs, medical, gunshots. Every other filter and every row can be put there
     by hand; a single entry is on or off. Nudity and sex never start there.
-  - **TRUST READS THE WHOLE FILM** (decided 2026-12-30, `reading.py`): how bad a thing is at its place, from what stands
-    before and after it. Without Trust a heading's own rule and the floor say it (`plan.unjudged`). `reading.read(parts, abort, on_progress)` IS THE CALL:
-    the whole list in its order (time, heading, sentence, the kinds of `levels.FLOOR` it has, what its sentence by itself
-    says), and back for every part that is `asked` (`plan.READ`: violence, gore, drugs, medical) the mildest level it may stay
-    at, or None, and one sentence why. Words, love scenes and sounds tell it what is going on and go by their own sentence
-    on Trust. One reading serves every level. It is kept beside the film's list (`~/.expurgate/vidangel/readings`, named by the list and by `MARK`,
-    who read it) and lies on each entry as `read`.
+  - **TRUST LOOKS AT THE FILM** (decided 2026-12-30, `reading.py`, the scan's step `read`): how bad a thing is at its place, by the film's
+    own pictures. Without Trust a heading's own rule and the floor say it (`plan.unjudged`). `reading.read(parts, places, fps, look, never)` IS
+    THE CALL: the whole list in its order (`parts_of`: time, heading, sentence, the kinds of `levels.FLOOR` it has, what its sentence by itself says
+    and why), where each entry lies in this file, and who shows a picture to the describing model (`seen.answers`). Back come, for every part that is
+    `asked` (`plan.READ`: violence, gore, drugs, medical, and the three rows of a body), the mildest level it may stay at, or None, and one sentence why.
+    - Two questions: how much blood is seen (none, a little, a lot), and whether somebody takes a drug. Every half second where the
+      sentence is too much by itself, every second where it is not, in rounds, and no more of what is settled. One "a lot" keeps an
+      entry out; it takes two pictures to be stricter than a sentence that lets it stay. A shooting without much blood stays at PG-13.
+    - The sentence stands where a hard rule holds, where it is too much for another reason than its blood (`_BY_ITS_BLOOD`, by the judge's
+      own `cause`: torture, a strangling, a part cut off, "covered in blood"), where nobody may look (`edges.unlooked`), where a picture got no
+      answer, and where it names blood and no picture shows any: that was missed (a photograph in black and white).
+    - **Nudity, sex scenes and sexual content** (decided 2026-12-30, `bodies.py`: `scene:Nudity & Immodesty`, `scene:Sex`, `content:Sex`; each its own
+      setting, on Trust at PG and PG-13). It is the other way round there: a sentence that names something naked or an act keeps an entry out
+      unasked, and of the rest EVERY half second is looked at. One picture with a naked body or sex in it keeps it out, and one with somebody
+      undressed keeps it out at PG. NOTHING STAYS THAT NOBODY LOOKED AT (`plan.judged`): what a sentence lets stay is a guess for the page.
+      Somebody who may be under 18, sexual violence and abuse are never asked about, never left in, and no picture is taken of them or within
+      six seconds of them (`levels.floor`, `bodies.hard`, `reading._closed`).
+      MEASURED on Pulp Fiction (12 entries left to the pictures) and About Time (4): what stayed was a neon sign, a cherry, a dress in the wind
+      and a hand on a skirt; every bed, bath and bare back went. The model calls a man without a shirt naked. Two wordings that let him pass
+      missed real nudity, so he goes, too: ask no milder question without looking at both.
+    - **LOCKED** (decided 2026-12-30, `plan.locked`): a scene whose sentence itself (`levels.floor`) names somebody young in a scene of a body, the abuse
+      of a child or sexual violence is filtered at every level, whatever is set for it, its list, its setting or the toggle. The page shows it greyed out on
+      "Censored", "Always censored" (`picks.js`: `t.locked`, `immovable`; `dom.js` `fixed`). 763 scenes in 100 of 319 films are the first kind.
+    - One reading serves every level. It is kept for the file (its fingerprint) and by who read it (`MARK`), entry by entry
+      (`~/.expurgate/vidangel/readings`), and lies on each entry as `read`. Where nobody could look nothing is kept, each sentence is judged by
+      itself and the scan says so.
+    - NOT IN IT YET: the scenes in their order, what stands before and after a thing.
   - **THE JUDGE OF SINGLE SENTENCES** (`judge.py`, 2026-12-30) answers for violence, gore, drugs and what is medical: rules
     that read who does what to whom (`acts.py`) and weights of single words and pairs (`judge.json`) with two teachers: 5,200
     graded sentences and the ratings of 2,400 films. The weights may be one step milder than the rules, never for the kinds in
@@ -168,9 +188,8 @@ the switches START; the page shows every one.
     What a hard rule holds is censored at once. After it each has its `why`. An entry set by hand there is kept also where it agrees
     (`picks.given`); its side pressed again gives it back. A film made before has no reading: open, and as finished as it was.
     The scan has the reading as a step of its own, before anything is decided
-    ("Read the scenes", only where something is on Trust: `plan.weighs`): no reading, no decision, and the film says why.
-  - **NOBODY READS YET** (`reading.MARK` None): `read` is a stand-in with the sentences' answers, and page and scan go by the
-    sentences; the step is in no film's list (`server._pipeline_view`). Whoever writes the real one replaces its body and sets MARK.
+    ("Decide scene by scene", only where something is on Trust: `plan.weighs`). Where nobody can look, each sentence is judged by itself, nothing of a body stays, and the film says so.
+  - `reading.MARK` None would be: nobody reads. Page and scan then go by the sentences, and the step is in no film's list (`server._pipeline_view`).
   - **The toggle beside the level** (`plan.trusts`; `set.trust` False where he turned it off) takes everything off Trust:
     the five stand where the level had them before (`plan._WITHOUT`), to the last entry. A picked level puts it back.
   - `plan.RULE` is 3 since then. An older plan whose non-graphic violence was off kept what is on the floor filtered;
@@ -491,14 +510,16 @@ seconds of film between two slots of one fight. A written word is exact and is i
 - **An end on a cut goes to the strongest score of that cut** (`edges._new_picture`; every picture's score is in the
   map, `cuts`). `shots.dedupe_cuts` keeps the first of the pictures a cut scores over: right where the black begins,
   and one picture of the old shot where it ends.
-- **What is still seen right beside one goes black too** (`edges.beyond`, before the rule above). In the same shot, a
-  still every half second, 6 s at most and never past a cut, the describing model says yes or no: is what the mark
+- **What is still seen right beside one goes black too** (`edges.beyond`, before the rule above). In the same shot and behind ONE cut, a
+  still every half second, 6 s at most, the describing model says yes or no: is what the mark
   is for still there (blood, somebody hurt or threatened, a body, a needle; never a kiss or a neckline)? The black goes
   on to half a second after the last yes; two "no" end it. **Where the last of the six seconds still says yes it goes on
   for blood alone**, 12 s from the mark at most, with a question of its own ("blood or an open wound"), and three
   "no" in a row end it (one alone does not: that face got yes, yes, yes, no, yes): a face with blood on it stood in a
   mirror for four seconds between two black screens of Pulp Fiction, and a man who only holds a gun must not carry the black on. Never beside a mark for a body or a needle alone:
-  blood is not what those are for. No model, no card or no answer: the edge stays where it is
+  blood is not what those are for. Behind the cut (2026-12-30) only
+  what is LEFT is asked for: blood, a wound, somebody dead or badly hurt, and at PG and PG-13 only much of it; what somebody does there the list marks
+  itself. On five films at G that was 16 s more in one, 6 in another and none in three. No model, no card or no answer: the edge stays where it is
   and the scan says so. The answers are kept in the scan's folder (`beside/`). MEASURED on the Ally: Drive 82 stills in
   3 minutes, 8 s more black (blood on a vest, a dead man); Pulp Fiction 457 in 11 minutes, 44 s more, of it 2.5 s for
   nothing (an empty bed, an empty room). Of 180 questions about stills from
@@ -775,7 +796,7 @@ included, is parked on the branch `parked/settings-with-power-pause`.
 ## The edition's name (render.edition_name)
 
 **One `{edition-...}` tag per file, and it reads `Filtered <tier>`, then the custom filters, then
-the film's own edition in brackets** (user-dictated 2026-12-27): `Drive (2011) {edition-Filtered PG, also h--l, keeps
+the film's own edition in brackets** (user-dictated 2026-12-27): `Drive (2011) {edition-Filtered PG, also h-ll, keeps
 Kissing (Theatrical)} [2160p ...].mkv`. The tag sits where the film's own tag was, or at the
 end when it had none.
 
@@ -793,7 +814,7 @@ end when it had none.
 - A name too long for the NAS (240 bytes, leaving room for the staged `.part`) counts the
   filters, then drops them. The tier always stays.
 - **A swear word is never written out where he reads it** (decided 2026-12-28, for the page and for
-  Plex): `h**l` on the page (`web/words.js` `starred`) and on the debug reel's labels, `h--l` in a
+  Plex; one star since 2026-12-30, for its vowel, and a slur keeps its ends only): `h*ll` on the page (`web/words.js` `starred`) and on the debug reel's labels, `h-ll` in a
   file's name, which a shared folder lets hold no star (`engine/starred.py`). Only how it reads.
 - **The sound tag in the name is the edition's own** (`render._resounded`, `edition_sound`;
   live-caught 2026-12-28 by Magnet's Automatic: Drive's two editions on the NAS still read
@@ -949,7 +970,7 @@ dropped sentence leaves the reason alone and a line in the report.
     whole description: a teenager's underwear in the second sentence stayed in at PG-13. What it costs: 363 descriptions.
   - **What stayed in although it belongs out** (`levels._also`, read 2026-12-29 off every scene of 4,220 lists). A list of single
     words missed it, so it is asked beside them, at every level: somebody young under "Nudity & Immodesty" (a body by
-    definition, whatever the garment), any kiss of a grown one and a young one but a fond one, two teenagers who do more than
+    definition, whatever the garment) and, since 2026-12-30, under "Sex", any kiss of a grown one and a young one but a fond one, two teenagers who do more than
     kiss, "during sex", somebody nude who is hit there, a drill, a branding iron, a brain or somebody on fire under the milder
     violence, a poster of somebody nude (a photographed person is a person), somebody undressed by force, and a child a grown
     one hurts wherever it stands in the sentence. To be pushed or grabbed is not in it.

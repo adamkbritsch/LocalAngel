@@ -166,28 +166,26 @@ class ScanFaultTests(unittest.TestCase):
             self.assertIn("not evenly spaced", report["error"])
             self.assertEqual(decode.call_count, 0 if early else 1, "after the decode")
 
-    def test_a_film_with_something_on_trust_is_read_before_anything_is_decided(self):
-        """Without a reading nothing is decided, and the file is no wrong one: Activate tries again."""
+    def test_a_film_with_something_on_trust_is_looked_at_before_anything_is_decided(self):
+        """What the pictures said is on the list when the first scene is decided. Where nobody could look the scan goes on, by the sentences, and says so."""
         class Decided(Exception):
             pass
         fight = {"tag_id": 5, "leaf_id": 14, "root": "Non-graphic Violence", "mapped_to": "violence", "description": "Two men fight.", "start": 1.0, "end": 3.0}
-        for mark, film, read in (("a reader", (None, "no room on the card"), 1), ("a reader", ([dict(fight, read={"stays": None, "why": ""})], ""), 1), (None, None, 0)):
+        seen_ = dict(fight, read={"stays": None, "why": ""})
+        for mark, film, read in (("a reader", ([seen_], "no room on the card"), 1), ("a reader", ([seen_], ""), 1), (None, None, 0)):
             with mock.patch.object(pass1.vidalign, "open_join", return_value={"events": [], "tags": [fight], "fit": {}}), \
                     mock.patch.object(pass1.vidalign, "rejection", return_value=None), \
                     mock.patch.object(pass1.vidalign, "lean", return_value=True), \
                     mock.patch.object(pass1.reading, "MARK", mark), \
                     mock.patch.object(pass1.reading, "film", return_value=film) as asked, \
+                    mock.patch.object(pass1.progress, "done") as done, \
                     mock.patch.object(pass1.vidalign, "unheard_rows", side_effect=Decided) as rows:
-                if film and film[0] is None:
-                    sm, report, _asked = self.scan(([], "heard"), {})
-                    self.assertIsNone(sm)
-                    self.assertIn("no room on the card", report["error"])
-                    self.assertNotIn("rejected", report)
-                else:
-                    with self.assertRaises(Decided):
-                        self.scan(([], "heard"), {})
-                    self.assertEqual(rows.call_args[0][0]["tags"], film[0] if film else [fight])
+                with self.assertRaises(Decided):
+                    self.scan(([], "heard"), {})
+                self.assertEqual(rows.call_args[0][0]["tags"], film[0] if film else [fight])
                 self.assertEqual(asked.call_count, read, mark)
+                said = [c[0][1] for c in done.call_args_list if c[0][0] == "read"]
+                self.assertEqual([("not looked at: no room" in s) for s in said], [film[1] != ""] if film else [])
 
     def test_the_join_is_told_which_slots_were_heard_again(self):
         """Without it no word marked twice is ever answered (vidalign.join_language)."""

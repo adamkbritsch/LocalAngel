@@ -191,7 +191,7 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(what, "stop")
         self.assertIn("made again 2 times", why)
         self.assertIn("0:31:33", why)
-        self.assertIn("p***y", why)
+        self.assertIn("p*ssy", why)
         self.assertNotIn("pussy", why)
 
     def test_the_words_found_explain_themselves_in_the_next_round(self):

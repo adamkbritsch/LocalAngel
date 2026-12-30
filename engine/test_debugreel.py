@@ -170,7 +170,7 @@ class LabelTests(unittest.TestCase):
 
     def test_a_word_says_what_was_muted_and_how_it_was_found(self):
         self.assertEqual(debugreel.describe(word("m0001", 24 * 299, text="hell,", unheard=1), RATE),
-                         'muted "h**l,": read in the subtitles, not heard, at 0:04:59 in the '
+                         'muted "h*ll,": read in the subtitles, not heard, at 0:04:59 in the '
                          'film (m0001)')
         got = debugreel.describe(word("m6", 0, text=None, unheard=1, vidangel={"slot": True}), RATE)
         self.assertTrue(got.startswith("muted stretch: the filter list marks a word here"), got)
@@ -201,7 +201,7 @@ class LabelTests(unittest.TestCase):
         got = debugreel.clips([scene("a", 1000, 1300), word("w", 1100)], RATE)
         srt = debugreel.srt_text(got, [(0.0, 4.5, 26.5)], RATE)
         self.assertIn("black screen", srt)
-        self.assertIn('muted "h**l"', srt)
+        self.assertIn('muted "h*ll"', srt)
 
 
 class SoundTests(unittest.TestCase):
@@ -246,7 +246,7 @@ class SoundTests(unittest.TestCase):
                          "Sex: black screen, the people taken out of its sound, for 10 s at 0:00:10 in the film (s)")
         m = dict(word("w", 240, text="hell"), reel_sound='a made voice says "heck"')
         self.assertEqual(debugreel.describe(m, RATE),
-                         'muted "h**l" (a made voice says "heck"): heard; not on the filter list, at 0:00:10 in the '
+                         'muted "h*ll" (a made voice says "heck"): heard; not on the filter list, at 0:00:10 in the '
                          'film (w)')
 
     def test_nothing_is_known_without_the_render_s_notes(self):

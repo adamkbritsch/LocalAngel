@@ -614,7 +614,7 @@ def _listed(custom, key):
 
 
 def edition_title(tier, custom=None, of=None, detail="full"):
-    """PURE. What Plex shows as the edition: "Filtered PG", "Filtered PG, also h--l, keeps
+    """PURE. What Plex shows as the edition: "Filtered PG", "Filtered PG, also h-ll, keeps
     Kissing", "Filtered PG (Theatrical)".
 
     `custom` is plan.custom's {"also": [...], "keeps": [...]}: what is filtered although the

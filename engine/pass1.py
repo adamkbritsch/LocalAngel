@@ -589,19 +589,26 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             progress.done("vidangel", "no filters for this title (%s) — full local scan"
                           % (va.get("reason") or "no timeline"))
         else:
-            # WHAT STANDS ON TRUST IS DECIDED BY THE WHOLE FILM (reading.py), so it is read before the first decision.
-            # Without a reading nothing is decided: the scan says so, and Activate tries again.
+            # WHAT STANDS ON THE MIDDLE POSITION IS DECIDED HERE, by the film's own pictures (reading.py), before the first scene is made black.
+            # Where nobody can look, each sentence is judged by itself, and the scan says so.
             if reading.MARK and plan_n is not None and plan_mod.weighs(plan_n, join["tags"], lx, tier):
                 progress.step("read")
-                got, why = reading.film(join["tags"], lx, abort=abort, on_progress=lambda d, t: progress.progress("read", d, t, "scenes read"))
+                t0 = time.time()
+                rows = vidalign.timeline_rows(join, film_s)
+                shut = edges.unlooked(vidalign.visual_seeds(join, rate, film_s), rows, rate)
+                got, why = reading.film(join["tags"], lx, of=fp, rows=rows, fps=total_frames / film_s if film_s else 0.0, never=shut, abort=abort, look=lambda asks: seen.answers(
+                    asks, source, rate, hdr, os.path.join(out_dir, "read"), fp, abort=abort,
+                    on_progress=lambda d, t: progress.progress("read", d, t, "picture(s) looked at"), never=shut))
                 if cancel.stopped(abort):
                     return _cancelled()
-                if got is None:
-                    return None, {"error": "The scenes could not be read: %s. Nothing was filtered." % why, "vidangel": {k: va.get(k) for k in ("title", "year", "verdict")}}
-                join["tags"] = got
-                progress.done("read", "%d entries read in their order" % len(got))
+                if got is not None:
+                    join["tags"] = got
+                line = "%d entries decided by the film's pictures" % sum(1 for t in got or () if t.get("read")) if not why else "not looked at: %s; each sentence is judged by itself" % why
+                _say("read: %s" % line)
+                progress.done("read", line)
+                report["stages"]["read"] = {"seconds": round(time.time() - t0, 1), "why": why}
             else:
-                progress.skipped("read", "not needed: nothing in this film is on Trust" if reading.MARK else "not needed: each sentence is judged by itself")
+                progress.skipped("read", "not needed: nothing in this film is left to the app" if reading.MARK else "not needed: each sentence is judged by itself")
             va_stats = None
             if vidalign.lean(join):
                 va_rows, unheard = vidalign.unheard_rows(join, lx, lang_tier)

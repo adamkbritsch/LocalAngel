@@ -137,18 +137,19 @@ export function toggleMany(on, label, change, { gold, named } = {}) {
 }
 
 /// One of a few, all of them in sight. `again`: what a press on the one already picked does, where it does anything;
-/// the second click of a double click is none, nor is a key held down. An option's third is a class of its own.
-export function choice(label, options, now, pick, cls, again, going) {
+/// the second click of a double click is none, nor is a key held down. An option's third is a class of its own. `fixed`: it stands
+/// where it stands, greyed out, and nothing moves it.
+export function choice(label, options, now, pick, cls, again, going, fixed) {
   return h("div", { class: "choice" + (cls ? " " + cls : ""), role: "radiogroup", "aria-label": label }, options.map(([value, name, own]) =>
-    h("button", { type: "button", role: "radio", class: own || null, "aria-checked": String(value === now), "aria-busy": going === value ? "true" : null,
+    h("button", { type: "button", role: "radio", class: own || null, "aria-checked": String(value === now), "aria-busy": going === value ? "true" : null, disabled: !!fixed,
       onkeydown: again && ((e) => { if (e.repeat && e.key !== "Tab") e.preventDefault(); }),
       onclick: (e) => { if (value !== now) pick(value); else if (again && !(e && e.detail > 1)) again(value); } }, name)));
 }
 
 /// The three positions of a filter's switch (words.positions). The one it stands on, pressed again, takes back what was
 /// switched under it. `some`: the positions there are where it stands on none of its own.
-export const three = (label, now, pick, { positions, some = [] }) =>
-  choice(label, positions.map(([v, name]) => [v, name, [v === "trust" && "trust", some.includes(v) && "some"].filter(Boolean).join(" ")]), now, pick, "three", pick);
+export const three = (label, now, pick, { positions, some = [], fixed }) =>
+  choice(label, positions.map(([v, name]) => [v, name, [v === "trust" && "trust", some.includes(v) && "some"].filter(Boolean).join(" ")]), now, pick, "three", pick, undefined, fixed);
 
 export const button = (name, press, { lit, glyph, busy, cls, label } = {}) =>
   h("button", { type: "button", class: "btn" + (lit ? " lit" : "") + (cls ? " " + cls : ""), onclick: press, "aria-busy": busy ? "true" : null, "aria-label": label },

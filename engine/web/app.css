@@ -112,6 +112,10 @@ main { min-width: 0; padding: 0 var(--side); }
 .choice button + button { border-left: 1px solid var(--edge); }
 .choice button[aria-busy="true"] { background: var(--edge); color: var(--lit); }
 .choice button[aria-checked="true"], .choice button[aria-pressed="true"] { background: var(--lit); color: #000; }
+/* One nothing moves: greyed out where it stands. */
+.choice button:disabled { color: var(--dim); opacity: .55; cursor: default; }
+.choice button[aria-checked="true"]:disabled { background: var(--edge); color: var(--soft); opacity: 1; }
+.entries > button:disabled { opacity: .6; cursor: default; }
 .choice button:focus-visible { outline-offset: -4px; }
 .choice button[aria-checked="true"]:focus-visible, .choice button[aria-pressed="true"]:focus-visible { outline-color: #000; }
 .choice.three { flex: none; }

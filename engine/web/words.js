@@ -46,11 +46,10 @@ export function sentence(s) {
   return s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".");
 }
 
-/// A swear word where it is listed: its ends, and stars between (decided 2026-12-28:
-/// starred.py). Only how it reads: a switch is still
-/// known by its key.
-const SWEAR = /\b(god)?(fuck|shit|bitch|damn|hell|ass|piss|crap|prick|dick|nigger|negro)\b/gi;
-export const starred = (s) => s.replace(SWEAR, (_all, god, w) => (god || "") + w[0] + "*".repeat(w.length - 2) + w.at(-1));
+/// A swear word where it is listed: one star for its vowel (decided 2026-12-28, since 2026-12-30 with one star only: starred.py).
+/// A slur keeps its ends only. Only how it reads: a switch is still known by its key.
+const SWEAR = /\b(god)?(?:(fuck|shit|bitch|damn|hell|ass|piss|crap|prick|dick)|(nigger|negro))\b/gi;
+export const starred = (s) => s.replace(SWEAR, (_all, god, w, slur) => (god || "") + (slur ? slur[0] + "*".repeat(slur.length - 2) + slur.at(-1) : w.replace(/^([aeiou]|.[^aeiou]*)./i, "$1*")));
 /// A filtered file's name lists its custom filters in its tag. The film's own title stays its own.
 export const starredTag = (name) => name.replace(/\{edition-[^}]*\}/, starred);
 
@@ -118,18 +117,21 @@ export function madeAt(levels) {
 export const LEVELS = ["G", "PG", "PG-13"];
 export const LEVEL_SAYS = {
   "G": "Every listed word is muted, and every marked scene is a black screen, kisses included. Violence that is only heard or talked about stays where it is no more than a threat, a gunshot or a fall.",
-  "PG": "Mutes slurs, God, Jesus, godd**n, sexual words, b***h, s**t and stronger; d**n, h**l, a*s, p**s and c**p stay. Every marked scene is a black screen except a kiss described as nothing more and, with Selective AI Censoring on, the violence, drugs and medical scenes that are mild enough for PG. Violence that is only heard or talked about stays, and so does other marked talk unless it is crude or tells how somebody took their own life.",
-  "PG-13": "Mutes slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; God, d**n, s**t, b***h, a*s, p**s, c**p and h**l stay. Nudity, sex and gore are black screens, and so are graphic violence, drugs and medical scenes, except, with Selective AI Censoring on, those that are mild enough for PG-13; non-graphic violence, immodesty and kissing stay where nothing worse is described.",
+  "PG": "Mutes slurs, God, Jesus, godd*mn, sexual words, b*tch, sh*t and stronger; d*mn, h*ll, a*s, p*ss and cr*p stay. Every marked scene is a black screen except a kiss described as nothing more and, with Selective AI Censoring on, the violence, drugs, medical, nudity and sex scenes that are mild enough for PG. Violence that is only heard or talked about stays, and so does other marked talk unless it is crude or tells how somebody took their own life.",
+  "PG-13": "Mutes slurs, Jesus, Christ, godd*mn, f*ck and the strong sexual words; God, d*mn, sh*t, b*tch, a*s, p*ss, cr*p and h*ll stay. Gore is a black screen, and so are nudity, sex, graphic violence, drugs and medical scenes, except, with Selective AI Censoring on, those that are mild enough for PG-13; non-graphic violence, immodesty and kissing stay where nothing worse is described.",
 };
 
 /// One line for each setting under the level (plan.SETTINGS): what stands under it.
 export const SETTING_SAYS = {
-  strong: "S**t, b***h, b*****d and the like.",
-  mild: "D**n, h**l, a*s, p**s, c**p and the like.",
+  strong: "Sh*t, b*tch, b*stard and the like.",
+  mild: "D*mn, h*ll, a*s, p*ss, cr*p and the like.",
   god: "God, where it is not a prayer or a blessing.",
   childish: "Name-calling and the like: stupid, butt, geez.",
   kissing: "A kiss that is described as nothing more.",
   clothes: "Cleavage, underwear and the like, with nobody naked.",
+  nudity: "Baths, undressing and naked bodies.",
+  sex: "Couples in bed, and sex.",
+  suggestive: "Suggestive looks, touches, dances and signs.",
   violence: "Fights, threats and shootings with little or no blood.",
   graphic: "Fights, stabbings and shootings with blood or wounds.",
   gore: "Open wounds, severed parts and mangled bodies.",
@@ -145,6 +147,8 @@ export const sillySays = (on) => `A muted swear word becomes ${on ? "a silly one
 /// What stands beside a scene the rating decides on, until the film is processed, and beside one he decided himself.
 export const LATER = "Decided during processing";
 export const BY_HAND = "Set by hand";
+/// One no switch moves (plan.locked).
+export const LOCKED = "Always censored";
 
 /// A gunshot behind a black screen (plan.no_shots). Sounds to choose from, not on and off: "Gunshots, on" would say that
 /// they are heard.
@@ -155,8 +159,8 @@ export const shotsSay = (is) => (is === true ? "Behind a black screen, a gunshot
 /// How plainly a black screen says what happened (plan.wording): the same moment three times.
 export const WORDINGS = [["G", "Gentle", "A man hurts another man."], ["PG", "Plain", "A man stabs another man."], ["PG-13", "Exact", "A man stabs another man in the chest."]];
 
-export const EVERY_LEVEL = "Censored at every level: slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; nudity and sex.";
-export const modeSays = (level) => `Where a switch stands on ${byRating(level).replace("-", "-\u2060")}, LocalAngel weighs each one for that rating and censors what is too much for it, and what it is not sure of. Violence, gore, drugs and medical scenes are decided while the film is processed; until then their numbers are an estimate.`;
+export const EVERY_LEVEL = "Censored at every level: slurs, Jesus, Christ, godd*mn, f*ck and the strong sexual words; naked bodies and sex.";
+export const modeSays = (level) => `Where a switch stands on ${byRating(level).replace("-", "-\u2060")}, LocalAngel weighs each one for that rating and censors what is too much for it, and what it is not sure of. Violence, gore, drugs, medical, nudity and sex scenes are decided while the film is processed; until then their numbers are an estimate.`;
 
 /// The positions of a filter's switch are called by what happens to the thing (decided 2026-12-30): left in, it is seen or
 /// heard, and the one where the rating decides is "Censored" with the rating's name. In the code they stay false, "trust" and true.

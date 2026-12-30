@@ -36,7 +36,7 @@ STEPS = (
     ("subtitles", "Subtitles and word check", 1),
     # What Trust goes by (reading.py), before anything is decided. It begins inside the version check, once the list
     # is known to be this file's, and ends before it: so it stands in front, and neither closes the other (begin).
-    ("read", "Read the scenes", 1),
+    ("read", "Decide scene by scene", 1),
     ("vidangel", "Version check", 1),
     ("extract", "Extract frames", 1),
     ("structure", "Shots and framing", 1),

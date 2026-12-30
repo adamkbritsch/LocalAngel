@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import deps  # noqa: E402
 deps.activate()   # the isolated engine's own numpy (deps.py): live-caught 2026-10-07
 
+import bodies  # noqa: E402
 import calibration  # noqa: E402
 import cancel  # noqa: E402
 import catalog  # noqa: E402
@@ -609,10 +610,12 @@ def plan_view(remote_path, fetch=None, tier=None):
     if timeline is not None:
         # WHAT TRUST DOES WITH A SCENE IS DECIDED WHILE THE FILM IS PROCESSED, NOT BEFORE (decided 2026-12-30). So nothing is read
         # for a page: it shows what was decided then, and until then an estimate, sentence by sentence.
-        fp = item.get("fingerprint") if reading.MARK else None
-        read = reading.kept(timeline.get("tags"), lx, of=fp) if fp else None
+        fp = item.get("fingerprint")
+        read = reading.kept(timeline.get("tags"), lx, of=fp) if fp and reading.MARK else None
         if read is not None:
             timeline = dict(timeline, tags=read)
+    # An edition that is finished was decided when it was made: without a reading that was done sentence by sentence.
+    made = timeline is not None and tier == own_tier and _finished(item)
     out = {"ok": True, "matched": timeline is not None, "remote_path": remote_path,
            "title": info.get("title"), "year": info.get("year"), "tier": tier,
            "queued": bool(item), "plan": plan_mod.renewed(stored, (timeline or {}).get("tags"), lx, own_tier), "groups": [], "reason": info.get("reason"),
@@ -629,7 +632,12 @@ def plan_view(remote_path, fetch=None, tier=None):
     for g in plan_mod.summary(timeline.get("tags"), tier, lx):
         for t in g["tags"]:
             own = plan_mod.chosen(stored or {}, g, t["id"])
-            t["choice"] = t.get("trust") or t["default"] if own == plan_mod.TRUST else own or t["default"]
+            if made and t.pop("open", None):
+                t["why"] = ""
+                if g["key"] in bodies.ROWS:             # filtered as a whole row until 2026-12-30
+                    t["default"] = "filter"
+                    t.pop("trust", None)
+            t["choice"] = t["default"] if t.get("locked") else t.get("trust") or t["default"] if own == plan_mod.TRUST else own or t["default"]
         g["choice"] = plan_mod.chosen(stored or {}, g) or next(
             (t["choice"] for t in g["tags"] if t["choice"] != "keep"), "keep" if g["tags"] else g["default"])
         out["groups"].append(g)
@@ -804,6 +812,12 @@ def _choices_open(item):
                                                     "ready_for_pass_2", "failed")
 
 
+def _finished(item):
+    """Is this film's edition made?"""
+    fp = item.get("fingerprint")
+    return bool(fp) and (segmap.load(segmap.map_path(MAPS_DIR, fp))[0] or {}).get("state") == "done"
+
+
 def _working_on(remote_path):
     """Is a pass on this film going on right now?"""
     current = getattr(_SUP.get("supervisor"), "current", None)
@@ -818,7 +832,7 @@ def set_level(wl, remote_path, tier):
     fp = item.get("fingerprint")
     if _working_on(remote_path):
         return False, "this film is already being made"
-    if fp and (segmap.load(segmap.map_path(MAPS_DIR, fp))[0] or {}).get("state") == "done":
+    if _finished(item):
         return False, "this film is already done; another level is another edition, made by Activate"
     ok, why = worklist.set_tier(wl, remote_path, tier)
     if ok:

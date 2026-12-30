@@ -4,7 +4,7 @@
 
 import { h, icon, pulse, spinner, bar, toggleMany, choice, three, button, note, picture, still } from "./dom.js";
 import { store, draw, films, auto, isCurrent, phase, since, act, press, choices, forget, linkLine, onBack, settings } from "./store.js";
-import { filmKey, shortTitle, failure, made, madeAt, sentence, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SILLY, shotsAt, shotsSay, WORDINGS, EVERY_LEVEL, modeSays, byRating, selective, positions, leftIn, censored, sides, LATER, BY_HAND, starred, starredTag } from "./words.js";
+import { filmKey, shortTitle, failure, made, madeAt, sentence, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SILLY, shotsAt, shotsSay, WORDINGS, EVERY_LEVEL, modeSays, byRating, selective, positions, leftIn, censored, sides, LATER, BY_HAND, LOCKED, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
 import { go, link } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
@@ -402,7 +402,7 @@ function kind(g, name, p, r) {
     h("div", { class: "kind-row" },
       h("button", { type: "button", class: "opens", "aria-expanded": String(open), onclick: () => { if (open) p.opened.delete(g.key); else p.opened.add(g.key); draw(); } },
         icon(open ? "down" : "right"), h("span", null, h("b", null, name), h("span", { class: "count" + (trust ? " gold" : "") }, says))),
-      r.editable ? three(name, at, (to) => move(p, r, (x, groups) => groups.filter((now) => now.key === g.key).reduce((y, now) => pick.setKind(y, now, to), x)), { positions: positions(pick.mostlyHeard([g]), r.base), some: at === null ? [true] : [] }) : h("span", { class: "fixed" + (trust ? " gold" : "") }, trust ? byRating(r.base) : on === 0 ? leftIn(pick.mostlyHeard([g])).toLowerCase() : on === all ? "censored" : `${on} censored`)),
+      r.editable ? three(name, at, (to) => move(p, r, (x, groups) => groups.filter((now) => now.key === g.key).reduce((y, now) => pick.setKind(y, now, to), x)), { positions: positions(pick.mostlyHeard([g]), r.base), some: at === null ? [true] : [], fixed: pick.immovable(g) }) : h("span", { class: "fixed" + (trust ? " gold" : "") }, trust ? byRating(r.base) : on === 0 ? leftIn(pick.mostlyHeard([g])).toLowerCase() : on === all ? "censored" : `${on} censored`)),
     open && still("e", [r.picks, r.editable, g.tags], () => entries(g, p, r)));
 }
 
@@ -415,13 +415,13 @@ function entries(g, p, r) {
   const told = [...said].some((s) => s.length > 16), worded = !told && (scene ? !said.has("") : said.size > 1);
   return h("div", { class: "entries" + (told ? " told" : scene ? " scenes" : worded ? " words" : "") }, all.map((t) => {
     const on = pick.isOn(r.picks, g, t), time = scene ? `${clock(t.start)} to ${clock(pick.endOf(t))}` : clock(t.start);
-    const is = on ? "Censored" : leftIn(pick.heardOne(g, t));
+    const is = t.locked ? LOCKED : on ? "Censored" : leftIn(pick.heardOne(g, t));
     const what = (told || worded) && t.description ? starred(t.description) : "";
     const where = t.seen && (t.said ? "also " : "") + (!on ? "in the picture" : t.symbol ? "black screen" : "covered in the picture");
-    const at = told ? [h("span", null, what || time), (what || where) && h("small", null, [what && time, where].filter(Boolean).join(", "))]
+    const at = told ? [h("span", null, what || time), (what || where || t.locked) && h("small", null, [what && time, where, t.locked && LOCKED.toLowerCase()].filter(Boolean).join(", "))]
       : [time, what, where].filter(Boolean).join(" ");
     return r.editable
-      ? h("button", { key: t.id, class: t.seen ? "seen" : "", type: "button", title: is, "aria-pressed": String(on), onclick: () => { p.picks = pick.setEntry(p.picks, g, t, !on); draw(); } }, at)
+      ? h("button", { key: t.id, class: t.seen ? "seen" : "", type: "button", title: is, "aria-pressed": String(on), disabled: !!t.locked, onclick: () => { p.picks = pick.setEntry(p.picks, g, t, !on); draw(); } }, at)
       : h("span", { key: t.id, class: (on ? "on" : "") + (t.seen ? " seen" : ""), title: is }, at);
   }));
 }
@@ -430,10 +430,10 @@ function entries(g, p, r) {
 function sceneOf(g, t, p, r) {
   const open = pick.undecided(r.picks, g, t), on = pick.isOn(r.picks, g, t), heard = pick.heardOne(g, t), time = `${clock(t.start)} to ${clock(pick.endOf(t))}`;
   const what = t.description ? starred(t.description) : time;
-  const why = open ? LATER : t.id in r.picks.singles ? BY_HAND : pick.byRating(r.picks, g, t) ? starred(t.why || "") : "";
+  const why = t.locked ? LOCKED : open ? LATER : t.id in r.picks.singles ? BY_HAND : pick.byRating(r.picks, g, t) ? starred(t.why || "") : "";
   return h("div", { key: t.id, class: on && !open ? "on" : "" },
     h("div", null, h("span", null, what), what !== time && h("small", null, time), why && h("small", { class: open ? "gold" : null }, why)),
-    r.editable ? three(`${what}, ${time}`, open ? null : on, (to) => { p.picks = pick.pressEntry(p.picks, g, t, to); draw(); }, { positions: sides(heard) })
+    r.editable ? three(`${what}, ${time}`, open ? null : on, (to) => { p.picks = pick.pressEntry(p.picks, g, t, to); draw(); }, { positions: sides(heard), fixed: t.locked })
       : !open && h("span", { class: "fixed" }, (on ? "Censored" : leftIn(heard)).toLowerCase()));
 }
 

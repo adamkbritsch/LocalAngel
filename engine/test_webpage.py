@@ -62,6 +62,15 @@ class PicksTests(unittest.TestCase):
         self.assertEqual((got["on"], got["off"]), ({"kinds": {"word:x": "mute"}, "singles": {}, "set": {}}, {"kinds": {"word:x": "keep"}, "singles": {}, "set": {}}))
         self.assertEqual((got["n"], got["sound"]), ([3, 0], 4))
 
+    def test_a_locked_one_stays_where_it_is(self):
+        got = run(GROUPS + """G[0].tags[0].locked = true; const g = G[0], a = g.tags[0], b = g.tags[1], act = pick.onAction(g);
+          a.default = act; const off = pick.setKind(none, g, false); out.off = [pick.isOn(off, g, a), pick.isOn(off, g, b)];
+          out.single = [pick.setEntry(none, g, a, false) === none, pick.pressEntry(none, g, a, false) === none, pick.isOn(pick.fromPlan({tags: {[a.id]: "keep"}}), g, a)];
+          const all = {...g, tags: g.tags.map((t) => ({...t, locked: true, default: act}))}; out.row = [pick.immovable(g), pick.immovable(all), pick.rowOf(pick.setKind(none, all, false), all)];""")
+        self.assertEqual(got["off"], [True, False])
+        self.assertEqual(got["single"], [True, True, True])
+        self.assertEqual(got["row"], [False, True, True])
+
     def test_a_word_in_the_picture_is_counted_apart_from_the_muted(self):
         got = run(GROUPS + """G[0].tags[0].seen = G[0].tags[1].seen = true; const off = pick.setEntry(none, G[0], G[0].tags[0], false);
           out.o = [none, off, pick.setKind(none, G[0], true)].map((p) => { const o = pick.outcome(p, G); return [o.words, o.seen]; });
@@ -273,6 +282,7 @@ class WordsTests(unittest.TestCase):
     def test_a_swear_word_is_listed_with_stars(self):
         """Decided 2026-12-28: wherever a swear word is listed, it is written with stars. Asked of every word a switch can be named after, so a new one cannot come out plain."""
         import plan
+        import starred
         names = sorted({title for _key, title, _kinds in plan.FAMILIES.values()})
         got = run("""out.names = %s.map(words.starred); out.says = Object.values(words.LEVEL_SAYS); out.again = out.says.map(words.starred);
           out.row = words.starred("damn, goddamn, god"); out.left = ["Sexual Reference, other words", "Nudity & Immodesty", "Hello, class"].map(words.starred);
@@ -281,10 +291,12 @@ class WordsTests(unittest.TestCase):
             for word, seen in zip(name.split(", "), shown.split(", ")):
                 self.assertEqual("*" in seen, word not in ("god", "jesus", "christ"), (word, seen))
                 self.assertEqual((seen[0], seen[-1], len(seen)), (word[0], word[-1], len(word)))
-        self.assertEqual(got["row"], "d**n, godd**n, god")
+                self.assertEqual(seen, word if word in ("god", "jesus", "christ") else starred.starred(word), "as the engine writes it")
+                self.assertTrue(seen.count("*") < 2 or word.startswith("n"), "one star, but for a slur")
+        self.assertEqual(got["row"], "d*mn, godd*mn, god")
         self.assertEqual(got["left"], ["Sexual Reference, other words", "Nudity & Immodesty", "Hello, class"])
         self.assertEqual(got["says"], got["again"], "a level's description names no word plainly")
-        self.assertEqual(got["file"], "Hell or High Water (2016) {edition-Filtered PG, also h**l, keeps d**n+godd**n+god} [2160p].mkv",
+        self.assertEqual(got["file"], "Hell or High Water (2016) {edition-Filtered PG, also h*ll, keeps d*mn+godd*mn+god} [2160p].mkv",
                          "a film's own title is not a list of swear words")
 
     def test_a_level_names_the_words_it_leaves_in(self):
@@ -317,7 +329,7 @@ class WordsTests(unittest.TestCase):
         levels = run("out.says = words.LEVEL_SAYS;")["says"]
         without = {k: plan.setting({"set": {"trust": False}, "rule": plan.RULE}, "PG-13", k) for k in ("violence", "graphic", "drugs", "medical")}
         self.assertEqual(without, {"violence": None, "graphic": True, "drugs": True, "medical": True}, "and the level's own words hold with Trust off too:")
-        self.assertIn("so are graphic violence, drugs and medical scenes, except, with Selective AI Censoring on,", levels["PG-13"])
+        self.assertIn("so are nudity, sex, graphic violence, drugs and medical scenes, except, with Selective AI Censoring on,", levels["PG-13"])
         self.assertIn("non-graphic violence, immodesty and kissing stay where nothing worse is described", levels["PG-13"])
         self.assertEqual(got["again"], list(says.values()) + [got["every"]], "none names a swear word plainly")
         self.assertEqual(got["told"], ["G", "PG", "PG-13"])
