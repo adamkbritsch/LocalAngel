@@ -4,13 +4,15 @@
 Decided 2026-12-30: THE FLOOR IS THE FLOOR OF EVERY SWITCH, and it stays as it is, to the letter. A film without Trust comes out
 as it did. Where Trust decides (judge.hard, asked by plan.hard, for violence, gore, drugs and what is medical) `on_trust` holds: what the floor or `floor`
 here names is filtered at every level, whatever a judge or a reading of the film says of it, less what films rated PG-13 are full of (a bloody
-nose, a wound that bleeds, somebody on fire): how bad that is, the judge says.
+nose, a wound that bleeds, somebody on fire): how bad that is, the judge says. Three kinds it adds: somebody young as the victim, something stuck
+in a head or an eye, people who melt. `past_pg` names what no PG film shows (an execution, a whipping, somebody held under water, an axe used on a person).
 
 A scene by its heading of nudity, a kiss or sex is not asked here: those go by the floor alone, in every position.
 
 Everything here is PURE: the same sentence, the same answer."""
 import re
 
+import acts
 import levels
 from levels import ASSAULT, CHILD, DRUGS, FLOOR, GORE, TORTURE, YOUNG
 
@@ -152,12 +154,115 @@ def _opened(seen):
     return any(not _JUDGED.search(x) or _ORGANS.search(x) for x in found) and not (_BEAST.search(seen) and not _HUMAN.search(seen))
 
 
+# ---- three kinds the weights let stay too often (2026-12-30) ----
+# SOMEBODY YOUNG AS THE VICTIM is out at every level on Trust, under any heading of READ: shot, stabbed, hanged, burnt, killed or dead; strangled,
+# choked, whipped, beaten or spanked by a grown-up; held under water; tied or strapped down, locked in, hanging by the wrists. Young people who
+# scuffle, fall, hang from a ledge or do something to a grown-up are for the weights.
+_BOY = r"(?:boys?|girls?|child(?:ren)?|kids?|teen(?:ager)?s?|toddlers?|bab(?:y|ies)|infants?|newborns?|minors?|adolescents?|students?)\b(?! (?:\w+ )?(?:animals?|creatures?|dolls?|monsters?|robots?|goats?|birds?|dinosaurs?)\b)"
+_ADULT = r"(?:(?<!teenage )(?:m[ae]n|wom[ae]n|adults?|fathers?|mothers?|teachers?|guards?|officers?|soldiers?|persons?|people|creatures?|monsters?))\b"
+_FOLK = r"(?:%s|%s)" % (_BOY, _ADULT)
+_WHO = r"(?:(?:an?|the|his|her|their|two|three|four|several|some|many|multiple|another|other|one|both|numerous|a group of) )?(?:(?!(?:m[ae]n|wom[ae]n|and|or|with|in|at|to|for|from|by|of|on|as|while|gun|guns)\b)[\w-]+ ){0,2}?"
+_THEM = r"(?:%s%s,? (?:and |or )?)*" % (_WHO, _FOLK)
+_IS = r"(?:,? (?:who|that))?(?: (?:lying|sitting|standing|kneeling)(?: (?:on|in|at|by|against) (?:the |an? )?\w+)?)?(?: and %s%s)*(?: (?:is|are|was|were|gets?|being|been|has|have|can|be|seen|shown|visible|lies|lying|then|also|sits|sitting|as (?:they|he|she)|\w+ly))*" % (_WHO, _FOLK)
+_LIMBS = r"(?:head|face|neck|throat|chest|stomach|back|arm|hand|leg|foot|shoulder|side|abdomen|finger|thigh|eye|body)s?\b"
+_KILLS = r"(?:shoots|shooting|shot|stabs|stabbing|stabbed|hangs|hanged|burns|burning|burned|kills|killing|killed|murders|murdering|murdered|executes|executing|executed|impales|impaling|impaled)"
+_BEATS = r"(?:(?:strangl|chok)(?:es|ing)|(?:whipp|beat|spank)ing|whips|beats|spanks|(?:begins|starts|continues|proceeds|tries|attempts) to (?:strangle|choke|whip|beat|spank))(?: up)?"
+_BINDS = r"(?:ties|tying|binds|binding|chains|chaining|straps|strapping|shackles|shackling|cages|caging|gags|gagging|locks|locking)(?: up| down)?"
+_SEAT = r"(?! (?:\w+ )?(?:in|into|to|onto) (?:[\w'-]+ ){0,3}?(?:seats?|harness|car|plane|ride|carrier|stroller|swing|parachute|chest|back|sled|saddle)\b)"
+_YOUNG_KILLED = re.compile(r"\b%s %s%s%s(?!'s?(?! %s))|\b%s%s (?:shot|stabbed|hanged|burn(?:ed|t)|killed|murdered|executed|impaled|dead)\b(?! (?:at|his|her|their|an?|the|animal|bod(?:y|ies) of)\b)"
+                           r"|\b(?:dead|lifeless|murdered|slain|deceased) (?:(?!m[ae]n|wom[ae]n|and)[\w-]+ )?%s|\b(?:bod(?:y|ies)|corpses?) of %s%s|\b%s(?:'s?)? (?:\w+ )?(?:corpses?|(?:dead|lifeless) bod(?:y|ies))\b|\b%s (?:dies|die|(?:is|are) dying)\b"
+                           r"|\bdead bod(?:y|ies)\b[^.;]*\bincluding (?:that of |those of )?%s%s|\b(?:stabs|stabbing|stabbed) (?:[\w'-]+ ){1,4}?(?:in|into|through) %s%s"
+                           % (_KILLS, _THEM, _WHO, _BOY, _LIMBS, _BOY, _IS, _BOY, _WHO, _BOY, _BOY, _BOY, _WHO, _BOY, _WHO, _BOY))
+_BELT = r"(?:hits|hitting|strikes|striking|lashes|lashing)"
+_WITH_BELT = r"(?: [\w']+){0,6}? with (?:an? |the |his |her )?(?:\w+ )?(?:belt|cane|paddle|whip|switch)\b"
+_YOUNG_BEATEN = re.compile(r"\b%s %s%s%s|\b%s %s%s%s(?!'s)(?! (?:in|at|to) (?:an? |the )?(?:\w+ )?(?:race|game|match|contest|chess|cards|sports?)\b)" % (_BELT, _WHO, _BOY, _WITH_BELT, _BEATS, _THEM, _WHO, _BOY))
+_IS_BEATEN = re.compile(r"\b%s%s (?:strangled|choked|whipped|beaten|spanked)\b(?! (?:up )?by %s%s)(?! (?:in|at) (?:an? |the )?(?:\w+ )?(?:race|game|match|contest|chess)\b)" % (_BOY, _IS, _WHO, _BOY))
+_UNDER = r"(?:under ?water|(?:under|beneath|below) (?:the |a )?(?:\w+ )?(?:water|surface))"
+_HOLDS = r"(?:hold|push|forc|shov|dunk|keep)(?:s|es|ing)?"
+_POOL = r"(?:in|into) (?:the |a )?(?:\w+ (?:of )?)?(?:water|toilet|sink|bathtub|tub|pool|bucket|barrel)"
+_YOUNG_UNDER = re.compile(r"\b%s %s%s(?:'s?)? ?(?:(?:heads?|faces?) (?:down )?(?:%s|%s)|(?:down )?%s)\b|\b(?:drowns|drowned) %s%s|\b%s%s (?:held|pushed|forced) (?:down )?%s\b|\b%s%s drowned by\b" % (_HOLDS, _WHO, _BOY, _UNDER, _POOL, _UNDER, _WHO, _BOY, _BOY, _IS, _UNDER, _BOY, _IS))
+_YOUNG_BOUND = re.compile(r"\b%s %s%s(?:'s? (?:hands?|wrists?|arms?|feet|legs?|ankles?)|(?!'s)%s)(?! shoe)|\b%s%s (?:tied(?! (?:for|with|around|his|her|a|the|in (?:first|second))\b)|bound(?! for)|chained|strapped|shackled|gagged|caged|locked (?:in|inside|up)(?! (?:an? )?(?:embrace|hug|kiss|battle|combat)))\b%s"
+                          r"|\b(?:bound|tied[ -]up|chained|shackled|caged|captive|restrained|imprisoned) (?:and \w+ )?(?:\w+ )?%s|\b%s'?s? (?:hands?|wrists?|arms?|feet|legs?|ankles?) (?:is|are|being) (?:\w+ )?(?:tied|bound|chained|strapped)\b"
+                          r"|\b%s%s (?:hangs?|hanging|hung|suspended|strung up) (?:[\w'-]+ ){0,7}?(?:by|from) (?:(?:his|her|their|the) (?:wrists?|ankles?|feet|necks?)(?! of)|an? noose)\b" % (_BINDS, _WHO, _BOY, _SEAT, _BOY, _IS, _SEAT, _BOY, _BOY, _BOY, _IS))
+_TO_HIM = re.compile(r"\b(?:%s (?:him|her|them)%s|(?:%s|%s|%s) (?:him|her|them)(?= (?:to|with|in|on|and|by|from|as|while|until|repeatedly|again|several|multiple|down|up|under|underwater|unconscious)\b|\W*$))" % (_BELT, _WITH_BELT, _KILLS, _BEATS, _BINDS))
+_ONE = re.compile(r"\b(?:teenage )?(?:(%s)|%s)" % (_BOY, _ADULT))
+_NOT_SO = re.compile(r"\b(?:pretend\w*|fake\w*|play(?:s|ing)? dead|dolls?|toys?|mannequins?|costumes?|scarecrows?|puppets?|dumm(?:y|ies)|robots?|robotic|water guns?|imaginary)\b")
+
+
+def _sufferer(before):
+    """PURE. Is "him" at the end of these words somebody young? The one spoken of last who does not do it."""
+    ones = list(_ONE.finditer(before))
+    if not ones:
+        return False
+    gap = before[ones[-1].end():].strip(" ,.")
+    who = ones[-1] if re.match(r"(?:.* )?and\b", gap) or len(gap.split()) > 3 else ones[-2] if len(ones) > 1 else None      # "grabs a boy and chokes him" / "hits a man who chokes him"
+    return bool(who and who.group(1))
+
+
+def young_victim(said):
+    """PURE. Is somebody who may be under 18 killed, dead, beaten by a grown-up, drowned or tied up in these sentences (what is seen, lower case)?"""
+    past = ""
+    for s in said:
+        if not (levels._ART.search(s) or _NOT_SO.search(s)):
+            if levels._YOUNG_ONE.search(s):
+                if _YOUNG_KILLED.search(s) and not (acts._NO_BULLET.search(s) and not re.search(r"\b(?:stab\w*|hanged|kill\w*|dead|burn\w*)\b", s)) or _YOUNG_UNDER.search(s) or _YOUNG_BOUND.search(s) or _IS_BEATEN.search(s):
+                    return True
+                for m in _YOUNG_BEATEN.finditer(s):
+                    ones = list(_ONE.finditer(s[:m.start()]))
+                    gap = s[ones[-1].end():m.start()].strip(" ,") if ones else ""
+                    doer = ones[0] if ones and re.search(r"\band\b", gap) else ones[-1] if ones else None      # "a man grabs a boy and beats a girl": the man
+                    if not (doer and doer.group(1)):
+                        return True
+            for m in _TO_HIM.finditer(s):
+                if _sufferer(past + s[:m.start()]) and _HUMAN.search(s) and re.search(r"\b%s" % _ADULT, past + s[:m.start()]):
+                    return True
+        past += s + " . "
+    return False
+
+
+# OUT AT PG-13 AND BELOW under any heading: something stuck in a head, a neck or an eye, a tool on a tongue, a tooth, a nail or in a back, people who melt.
+_IN_HEAD = r"(?:[\w'-]+ ){0,3}?(?:heads?|faces?|necks?|throats?|eyes?|eye sockets?|skulls?|foreheads?)\b"
+_OBJECT = r"(?:kni(?:fe|ves)|blades?|swords?|axe?s?|machetes?|arrows?|spears?|shards?|scissors|nails?|spikes?|pencils?|pens?|forks?|screwdrivers?|hooks?|poles?|rods?|stakes?|hatchets?|darts?|pipes?|bolts?|bullets?|metal|glass)"
+_STUCK = re.compile(r"\b(?:embedded|lodged|stuck|buried|protrud\w*|sticking out|sticks out|impal\w*|skewer\w*) (?:[\w'-]+ ){0,3}?(?:in|into|through|from|of|inside|by) %s|\b%s(?: of (?:an? |the )?\w+)? (?:(?:is|are|seen|shown|visible|still) ){0,3}(?:in|through) (?!the )%s" % (_IN_HEAD, _OBJECT, _IN_HEAD))
+_ONLY_NEAR = re.compile(r"\b(?:wav|hold|point|brandish|threaten|swing|throw|splash|blow|shin|look|spray|cough|chok|swallow|food|tube|catheter)\w*\b")
+_TOOL = r"(?:pliers|pincers|tongs|clamps?|vise|wrench(?:es)?|drills?|bolt cutters?|wire cutters?)"
+_TOOLED = re.compile(r"\b%s\b[^.;]*\b(?:tongues?|tooth|teeth|(?:finger|toe) ?nails?|'s nails?|(?:in|into|on) (?:his|her|[a-z]+'s) back)\b|\b(?:tongues?|tooth|teeth|(?:finger|toe) ?nails?|(?:his|her|[a-z]+'s) (?:back|nails?))\b[^.;]* (?:with|using) (?:an? |the |some )?(?:\w+ )?(?:pair of )?%s\b" % (_TOOL, _TOOL))
+_DENTIST = re.compile(r"\b(?:dentists?|dental|orthodont\w*|doctors?|horse\w*|animals?)\b")
+_MELTS = re.compile(r"\b%s(?:'s? (?:\w+ )?(?:face|bod(?:y|ies)|skin|heads?|flesh|hands?|arms?|legs?))? (?:(?:is|are|begins?|starts?|seen|shown|to|and|\w+ly) )*melt(?:s|ed|ing)?\b(?= (?:away|into|down|off|on|onto|as|and|in|from|after|when|to)\b|\W*$)|\bmelt(?:s|ing) (?:an? |the |two |another )?(?:m[ae]n|wom[ae]n|person|people)\b" % _FOLK)
+
+# OUT AT PG: somebody is executed, whipped, suffocated or held under water; a chainsaw or an axe used on a person.
+_MAN = _FOLK.replace("|creatures?|monsters?", "")
+_HIM = r"(?:%s(?:%s|prisoners?\b)|him\b|her\b|them\b)" % (_WHO, _MAN)
+_SAW = r"(?:chain ?saws?|axe?s?|hatchets?)(?! handle)"
+_PAST_PG = re.compile(
+    r"\bexecut(?:es|ing) %s|\b(?:%s|prisoners?)%s executed\b|\bexecutions?\b|\bfiring squad|\bguillotin\w*|\b(?:whip(?:s|ping)|flog(?:s|ging)) %s|\b%s%s (?:whipped|flogged|lashed)\b|\b(?:suffocat|asphyxiat)\w*|\bsmother(?:s|ed|ing)?\b(?![^.;]*\b(?:kiss\w*|love|sauce|butter|affection)\b)"
+    r"|\b%s (?:%s(?:'s?)?|him|her|them|his|another man's) ?(?:(?:heads?|faces?) (?:down )?(?:%s|%s)|(?:down )?%s)\b|\b%s%s (?:held|pushed|forced) (?:down )?%s\b"
+    r"|\b(?:cut|hit|chop|strik|struck|attack|slash|slic|hack|kill|saw|stab|murder|smash)\w* (?:into )?%s(?:'s? \w+)?(?: [\w']+){0,6}? with (?:an? |the |his |her )?(?:\w+ )?%s\b|\b%s (?:on|into|through|in) %s|\b%s%s (?:cut|hit|chopped|struck|attacked|slashed|sliced|hacked|killed|sawed|stabbed|murdered) (?:[\w']+ ){0,5}?(?:with|by) (?:an? |the )?(?:\w+ )?%s\b"
+    % (_HIM, _MAN, _IS, _HIM, _MAN, _IS, _HOLDS, _WHO + _MAN, _UNDER, _POOL, _UNDER, _MAN, _IS, _UNDER, _HIM, _SAW, _SAW, _HIM, _MAN, _IS, _SAW))
+
+
+def _seen(text):
+    return [levels.parts(s)[0] for s in levels.sentences(text)]
+
+
+def past_pg(text):
+    """PURE. Is there something in the description that no PG film shows, whatever the weights say?"""
+    return any(_PAST_PG.search(s) and _HUMAN.search(s) and not levels._ART.search(s) and not _NOT_SO.search(s) for s in _seen(text))
+
+
+def _in_the_head(s):
+    m = _STUCK.search(s)
+    return bool(m) and not _ONLY_NEAR.search(s[:m.end()]) or bool(_TOOLED.search(s)) and not _DENTIST.search(s) or bool(_MELTS.search(s))
+
+
 def on_trust(tag):
     """PURE. The hard rules a moment stands under where Trust decides, in FLOOR's order: levels.floor and `floor` in what they are for, and the
     judge's for the rest. levels.floor itself is what Off and On go by, to the letter."""
     found = set(levels.floor(tag)) | set(floor(tag))
     said = [levels.parts(s)[0] for s in levels.sentences(tag.get("description") if isinstance(tag, dict) else "")]
-    if any(_ALSO.search(s) and not levels._ART.search(s) for s in said):
+    if young_victim(said):
+        found.add(CHILD)
+    if any((_ALSO.search(s) or _in_the_head(s) and _HUMAN.search(s) and not _NOT_SO.search(s)) and not levels._ART.search(s) for s in said):
         found.add(GORE)
     elif GORE in found:
         medical = str(tag.get("root") or "").startswith("Medical")

@@ -150,7 +150,9 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   - **THE HARD RULES ARE TWO** (2026-12-30). `levels.floor` holds under every switch and stays as it is, to the letter: a film
     without Trust comes out as it did. On Trust `harder.on_trust` holds for what a reading answers for (`judge.hard`): the floor and more
     words for the same kinds (a whip, a needle, a child held by the throat), less what films rated PG-13 are full of: a bloody nose, a wound
-    that bleeds, somebody on fire go to the judge. A body opened, torn or cut up, blood that sprays, pools or covers somebody, torture stay out.
+    that bleeds, somebody on fire go to the judge. A body opened, torn or cut up, blood that sprays, pools or covers somebody, torture stay out, and so
+    does SOMEBODY YOUNG AS THE VICTIM under any heading (`harder.young_victim`: killed, dead, beaten by a grown-up, held under water, tied up; what
+    young people do, or fall into, is for the weights), a thing stuck in a head or an eye, people who melt. `harder.past_pg` is out at PG.
   - **GUNSHOTS ON TRUST** (`shotlevel.py`, 2026-12-30): the film's own shot, a soft one or another sound, one answer for PG-13 and
     one for PG, each by itself. Rules, no learning: what counts as ultra violent is a short list. `of(moment)` answers for a
     scene; nothing asks it yet (shotsound does, when Trust reaches the sound). G never asks.

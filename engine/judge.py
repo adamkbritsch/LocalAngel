@@ -117,7 +117,7 @@ def weighed(text, leaf, level, kind):
     got = [m["weights"][x] for x in _signs(text, leaf, level, kind, m["left_out"]) if x in m["weights"]]
     points = m["points"][_AREA.get(leaf, "other")]
     # Rounded: a sum on the very point must not hang on the order the signs come in, which is another one in every process.
-    return max([_mildest(text, leaf, level, kind)] + [3 - k for k in range(3) if round(m["base"][k] + math.fsum(v[k] for v in got), 6) > points[k]])      # k: out at PG-13, at PG, at G
+    return max([_mildest(text, leaf, level, kind), 2 * harder.past_pg(text)] + [3 - k for k in range(3) if round(m["base"][k] + math.fsum(v[k] for v in got), 6) > points[k]])      # k: out at PG-13, at PG, at G
 
 
 def _because(kind, by_rule, got):
