@@ -8,12 +8,15 @@ three films of the library: two reads of at most a megabyte.
 PURE: `read(offset, length)` is handed in (transfer.picture reads the NAS). A file that does not say, is no Matroska
 file or is damaged has no answer here, never a guess."""
 
+import struct
+
 HEAD = 1 << 18                                  # the head's list of places and the tracks stand in its first few KB
 TAGS_MOST = 1 << 20                             # and no more of the tags is read: a film's are some KB
 
 _SEGMENT, _SEEKHEAD, _TRACKS, _TAGS = 0x18538067, 0x114D9B74, 0x1654AE6B, 0x1254C367
 _SEEK, _SEEK_ID, _SEEK_AT = 0x4DBB, 0x53AB, 0x53AC
 _TRACK, _TRACK_KIND, _TRACK_UID, _PICTURE = 0xAE, 0x83, 0x73C5, 1
+_INFO, _SCALE, _LASTS, _CLUSTER, _AT = 0x1549A966, 0x2AD7B1, 0x4489, 0x1F43B675, 0xE7
 _TAG, _TARGETS, _OF_TRACK, _SIMPLE, _NAME, _TEXT = 0x7373, 0x63C0, 0x63C5, 0x67C8, 0x45A3, 0x4487
 
 
@@ -74,6 +77,26 @@ def length(head):
             return b + n
         at = b + n
     return None
+
+
+def seconds(head, tail):
+    """(how long the film says it is, how far it goes) in seconds, from its head and its last bytes, or None: it does not
+    say. How far: where the last cluster that begins in `tail` stands."""
+    seg = next((a for e, a, _b in _inside(head) if e == _SEGMENT), None)
+    info = next(((a, b) for e, a, b in _inside(head, seg) if e == _INFO), None) if seg is not None else None
+    lasts = info and _first(head, _LASTS, *info)
+    if not lasts or len(lasts) not in (4, 8):
+        return None
+    tick = int.from_bytes(_first(head, _SCALE, *info) or b"", "big") or 10 ** 6
+    mark, at, goes = _CLUSTER.to_bytes(4, "big"), len(tail), None
+    while goes is None:
+        at = tail.rfind(mark, 0, at)
+        if at < 0:
+            return None
+        n, a = _number(tail, at + 4, False)
+        stamp = _first(tail, _AT, a, min(a + 32, len(tail))) if n is not None else None
+        goes = int.from_bytes(stamp, "big") if stamp else None
+    return struct.unpack(">f" if len(lasts) == 4 else ">d", lasts)[0] * tick / 1e9, goes * tick / 1e9
 
 
 def picture_bytes(read, size):

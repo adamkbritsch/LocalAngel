@@ -21,6 +21,8 @@ import probe
 HEAD = 8 << 20
 TABLE_MOST = 64 << 20                           # an .mp4's table of contents: 3 MB for an hour, never a film
 BOXES_MOST = 50
+TAIL = 8 << 20                                  # the last cluster, up to 5 s of film, begins in here
+GONE_S = 60                                     # so much missing from a film that names no length of its own is a break
 MP4 = (".mp4", ".m4v", ".mov")
 
 
@@ -44,6 +46,20 @@ def _short(size, ought):
             "being copied, wait until that is done; if not, it has to be copied again" % tuple(gb))
 
 
+def _clock(s):
+    return "%d:%02d:%02d" % (s // 3600, s // 60 % 60, s % 60)
+
+
+def _broken_off(head, read, size):
+    """The same for a Matroska file that names no length (it was written to a pipe): it says how long it lasts."""
+    at = max(0, size - TAIL)
+    lasts, goes = mkvhead.seconds(head, read(at, size - at)) or (0, 0)
+    if lasts - goes < max(GONE_S, lasts / 100):
+        return None
+    return ("the file on the NAS is cut short: it says of itself that it lasts %s, and it ends at %s. It has to be copied "
+            "again" % (_clock(lasts), _clock(goes)))
+
+
 def why_not(read, size, name, folder):
     """Why no edition can be made of the file of `size` bytes that `read` reads, in words for the page, or None: it can,
     or nobody can tell from here. `folder`: where the stand-in may lie for a moment."""
@@ -58,6 +74,9 @@ def why_not(read, size, name, folder):
             ought = mkvhead.length(head)
         if ought and ought > size:
             return _short(size, ought)
+        gone = _broken_off(head, read, size) if ext not in MP4 and not ought else None
+        if gone:
+            return gone
         os.makedirs(folder, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="head-", dir=folder) as d:
             stand_in = os.path.join(d, "film" + ext)

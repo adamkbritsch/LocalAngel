@@ -582,7 +582,8 @@ stand-in with nothing else in it, and asks `probe.picture_verdict`, the question
 MEASURED 2026-12-30 on twenty kinds of the library: 0.2 to 0.6 s, every answer the whole file's. Until then an .avi was
 downloaded whole and refused by the scan. A head that cannot be read is never a refusal.
 - **A file that is cut short says so itself** (`mkvhead.length`, or the last box of an .mp4): seven of the library's
-  are. It may still be on its way there, and the reason says that too.
+  are. It may still be on its way there, and the reason says that too. One that was written to a pipe names no length,
+  but how long it lasts: its last cluster has to stand near that (`mkvhead.seconds`).
 - **A reason is for whoever pressed Activate**: which kind the picture is and which copy of the film works, no names
   of our tools (`test_sources.assertPlain`). `probe.maskable_verdict` keeps the reasons for the code.
 

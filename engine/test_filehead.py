@@ -72,6 +72,18 @@ class WhyNotTests(unittest.TestCase):
             subprocess.run([versions.FFMPEG, "-v", "error", "-i", self.films["plain.mkv"], "-c", "copy", "-f", "matroska", "-"], stdout=f, check=True)
         self.assertIsNone(self.ask("live.mkv"))
 
+    def test_one_without_a_length_that_breaks_off_is_known_by_its_last_minute(self):
+        """8 GB of a film of 2:41 (2026-12-30): written to a pipe that broke. Its scan would have taken it for a short film."""
+        self.test_a_length_the_file_does_not_know_is_no_shortage()
+        whole = os.path.getsize(self.films["live.mkv"])
+        with mock.patch.object(filehead, "GONE_S", 2):
+            self.assertIsNone(self.ask("live.mkv"))
+            why = self.ask("live.mkv", there=whole // 2) or ""
+            self.assertIn("cut short", why)
+            self.assertIn("lasts 0:00:12", why)
+            self.assertTrue(any("ends at 0:00:0%d" % s in why for s in (3, 4, 5, 6, 7)), why)
+        self.assertIsNone(self.ask("live.mkv", there=whole // 2), "so little missing is no proof")
+
     def test_what_cannot_be_read_is_not_refused(self):
         def away(offset, length):
             raise OSError("the NAS is away")
