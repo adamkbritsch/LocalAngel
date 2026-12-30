@@ -13,6 +13,9 @@ WorkingDirectory=%h/discretion/engine
 Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
 RestartSec=3
+# Told to stop, the engine writes down first that this is no crash (runners.end_by, 2026-12-30). Its helpers are
+# ended after it: in the same moment, the film they were at work on was called failed.
+KillMode=mixed
 # A film gives way to whatever Adam is doing on the machine (2026-12-28). The backend is a
 # games console, a render is sixteen threads of x265 for an hour, and both sit in app.slice,
 # where equal weights meant half the processor each. "idle" is the processor nobody else in the

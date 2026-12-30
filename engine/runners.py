@@ -25,6 +25,7 @@ or out of the queue.
 import json
 import os
 import shutil
+import signal
 import threading
 import time
 import traceback
@@ -108,6 +109,18 @@ NOT_THERE = "not found on the NAS"      # transfer.download's own words for a fi
 # would get its turn (2026-12-30). A pass that fails leaves the engine standing and is no such thing.
 WENT_DOWN = 2
 BROUGHT_DOWN = "The engine went down twice in the middle of this film"
+STOP_SECONDS = 2.0                      # how long an engine that was told to stop waits for the queue file
+
+
+def end_by(sup, signum):
+    """Told to stop: the machine is switched off or the service restarted. What has to be written first is, and
+    then the signal does what it always did. `sup` None: no film was ever taken up."""
+    try:
+        if sup is not None:
+            sup.put_down()
+    finally:
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
 
 
 def settings_lease_pair():
@@ -857,6 +870,20 @@ class Supervisor(object):
             ended = worklist.ended(wl, path)
             if worklist.settle(wl, self.load_maps()) or ended:
                 self.save_list(wl)
+
+    def put_down(self):
+        """The engine was told to stop, and that is no crash: the pass that ends with it is not counted
+        (WENT_DOWN), and the film goes on where it was. Was it written down?
+
+        THE LOCK IS NOT GIVEN BACK: the process ends with it, and no other pass is begun until then. Its helpers
+        are still at work meanwhile (KillMode=mixed in deploy/expurgate.service): had they been told to stop in the
+        same moment, the pass would have found the time to call the film failed."""
+        if not worklist.LOCK.acquire(timeout=STOP_SECONDS):
+            return False
+        wl = self.load_list()
+        if any([worklist.ended(wl, i.get("remote_path")) for i in wl.get("items") or []]):
+            self.save_list(wl)
+        return True
 
     def _brings_it_down(self, path):
         """Why this film is not begun once more by itself, or None (WENT_DOWN)."""
@@ -1673,6 +1700,7 @@ class Supervisor(object):
             # pipeline is off, so the server counts it live (review 2026-10-07).
             self.stopped_because = {"auto": True, "at": time.time(),
                                     "why": "finished everything it can do on its own"}
+        self._settle()                      # one that is active with nothing left to do goes off with it
         self._on_event("auto_deactivated", {"left": left})
         return True
 

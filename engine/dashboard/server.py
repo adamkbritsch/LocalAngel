@@ -14,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import sys
 import threading
 import time
@@ -1873,6 +1874,7 @@ def main():
     # This machine alone (2026-12-29). The relay asks on 127.0.0.1 and nothing else calls from outside since the
     # Mac app went; on every address the home network reached the port, in plain http.
     srv = Listener(("127.0.0.1", versions.DISCRETION_PORT), Handler)
+    signal.signal(signal.SIGTERM, lambda signum, _frame: runners.end_by(_SUP["supervisor"], signum))
     srv.serve_forever()
 
 

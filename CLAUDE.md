@@ -637,6 +637,8 @@ Decided 2026-12-29: the one switch at the top of the page is gone, and each film
 - **But a film the engine itself went down in twice in a row is set aside**, with that reason, and the next one begins
   (`runners.WENT_DOWN`). Passes are counted as they begin (`worklist.take_up`) and the count goes when one ends in any way
   of its own (`worklist.ended`): nothing is left to write it down when the engine goes. Activate begins the count anew.
+  Told to stop (SIGTERM: a restart, the machine switched off) it takes the count back first (`runners.end_by`), and its
+  helpers end after it (`KillMode=mixed` in the unit): with it, the film they were at work on was called failed.
 - **What activating would only fail on again has its reason in the button's place** (`cannot` in a film's row): no
   filters, no room, the file not on the NAS. The last two are noted when the film is set aside (`lacks`) and asked
   again since: the disk with every poll, the NAS behind it now and then. The button comes back by itself.

@@ -3,6 +3,7 @@ import ftplib
 import json
 import os
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
@@ -1107,7 +1108,13 @@ class WhereItListensTests(unittest.TestCase):
                 p = mock.patch.object(server, start)
                 p.start()
                 self.addCleanup(p.stop)
+            self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+            seen = []
+            listener.return_value.serve_forever.side_effect = lambda: seen.append(signal.getsignal(signal.SIGTERM))
             server.main()
+            with mock.patch.object(server.runners, "end_by") as end:
+                seen[0](signal.SIGTERM, None)
+            end.assert_called_once_with(server._SUP["supervisor"], signal.SIGTERM)
         self.assertEqual(listener.call_args[0][0], ("127.0.0.1", 8766))
         listener.return_value.serve_forever.assert_called_once_with()
 

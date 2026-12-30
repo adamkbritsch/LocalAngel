@@ -4,10 +4,14 @@ failure handling without a NAS, a film, or forty minutes of encoding."""
 import json
 import os
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 import cancel
 import progress
@@ -307,6 +311,89 @@ class ActiveTests(Harness):
         s.reconcile()
         s.tick()
         self.assertEqual((did, more), (["scan a"], ["render a"]), "twice in a row: the scan between them came to its end")
+
+    def _stopped_with_its_helpers(self, sig):
+        """A scan in a process of its own, ended as systemd ends the engine: it is told, and once it is gone its
+        helpers are killed (KillMode=mixed, asked for here in the engine's own unit)."""
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "deploy", "expurgate.service")) as f:
+            self.assertIn("KillMode=mixed\n", f.read())
+        self._three(self.A)
+        self._map("fa", "unscanned")
+        code = """if 1:
+            import os, signal, subprocess, sys, time
+            sys.path.insert(0, %r)
+            import test_runners, runners
+            t = test_runners.ActiveTests("_active")
+            test_runners.nobody_on_the_machine(t)
+            t.tmp, t.maps_dir, t.events, t.downloads, t.leases = %r, %r, [], [], []
+            def scan(local, tier, plan=None, abort=None):
+                p = subprocess.Popen(["/bin/sleep", "60"])
+                open(os.path.join(t.tmp, "busy"), "w").close()
+                p.wait()
+                return None, {"error": "its helper died"}
+            s = t._sup(scan=scan)
+            signal.signal(signal.SIGTERM, lambda n, _f: runners.end_by(s, n))
+            s.start()
+            time.sleep(60)
+        """ % (os.path.dirname(os.path.abspath(__file__)), self.tmp, self.maps_dir)
+        p = subprocess.Popen([sys.executable, "-W", "ignore", "-c", code], start_new_session=True)
+        end = time.time() + 30
+        while not os.path.exists(os.path.join(self.tmp, "busy")) and p.poll() is None and time.time() < end:
+            time.sleep(0.02)
+        p.send_signal(sig)
+        self.assertEqual(p.wait(30), -sig, "the signal ends it, as ever")
+        os.killpg(p.pid, signal.SIGKILL)
+        os.unlink(os.path.join(self.tmp, "busy"))
+        return worklist.load(worklist.list_path(self.tmp))[0]["items"][0]
+
+    def test_switching_the_machine_off_in_the_middle_of_a_film_is_no_crash(self):
+        """A stop somebody asked for is a restart like any other: the film goes on where it was."""
+        for _ in range(3):
+            item = self._stopped_with_its_helpers(signal.SIGTERM)
+            self.assertEqual((item.get("begun"), item["active"], item.get("failed")), (None, True, None))
+            self.assertNotEqual(self._sup().load_maps()["fa"]["state"], "failed", "its helpers went with it")
+        self.assertEqual(self._stopped_with_its_helpers(signal.SIGKILL).get("begun"), 1, "killed it still counts")
+
+    def test_nothing_begins_once_the_engine_was_told_to_stop_and_it_never_waits_long(self):
+        self._three(self.A)
+        s, _did = self._through()
+        s._take_up(self.A)
+        self.assertTrue(s.put_down())
+        try:
+            got = []
+            t = threading.Thread(target=lambda: got.append(worklist.LOCK.acquire(timeout=0.05)))
+            t.start()
+            t.join()
+            self.assertEqual(got, [False], "no other pass is written down any more")
+        finally:
+            worklist.LOCK.release()
+        s._take_up(self.A)
+        held, go = threading.Event(), threading.Event()
+
+        def holder():
+            with worklist.LOCK:
+                held.set()
+                go.wait(10)
+        t = threading.Thread(target=holder)
+        t.start()
+        held.wait(10)
+        with mock.patch.object(runners, "STOP_SECONDS", 0.05):
+            self.assertFalse(s.put_down(), "a list that is being written stays as it is")
+        go.set()
+        t.join()
+        self.assertEqual(s.load_list()["items"][0]["begun"], 1)
+
+    def test_a_film_left_with_nothing_to_do_is_not_active_with_the_engine_off(self):
+        self._three(self.A)
+        with worklist.LOCK:
+            wl = worklist.load(worklist.list_path(self.tmp))[0]
+            wl["items"][0].update(plan=None, decide="none")
+            worklist.save(wl, worklist.list_path(self.tmp))
+        s, did = self._through()
+        s.start()
+        self.assertTrue(_wait_stopped(s))
+        self.assertEqual((did, self._active()), ([], []))
 
     def test_a_film_whose_download_is_tried_again_stays_active(self):
         self._three(self.A)
