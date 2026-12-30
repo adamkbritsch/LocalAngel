@@ -509,28 +509,91 @@ def parse_keyframes(text, rate, time_base, start_time=0):
     return sorted(out)
 
 
+def build_shown_command(ffprobe, path):
+    """PURE. When every packet of the picture is shown, in the ticks build_keyframe_command counts in and
+    in the order they are stored."""
+    return [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts", "-of", "csv=p=0", path]
+
+
+def joinable(keys, shown):
+    """PURE. Those of a film's keyframes a copy can begin or end at: no picture stored behind one is shown
+    before it (render.KEYFRAME_NALS). `keys` and `shown` (every packet's time as stored, None where it
+    has none) are ticks. The first always is one: nothing stands before it.
+
+    2026-12-30: 4 of the 16 keyframes in ninety seconds of Back to the Future Part III are open. The look
+    at two places of the film met none of them, and its render stopped at the first copied stretch that
+    held one, where nothing was to be joined."""
+    wanted, out, first, unknown = set(keys), set(), None, False
+    for t in reversed(shown):
+        if t is None:
+            unknown = True                       # shown at a time nobody can say: of the keyframe before it
+            continue
+        if t in wanted:
+            if not unknown and (first is None or t < first):
+                out.add(t)
+            unknown = False
+        first = t if first is None else min(first, t)
+    return sorted(out | ({min(wanted)} if wanted and shown else set()))
+
+
 def keyframes(path, rate, time_base, start_time=0, ffprobe=FFPROBE, timeout=1800, abort=None):
-    """Keyframe frame numbers for `path`, or [] on any failure or a stop (`abort`).
+    """Frame numbers of `path`'s keyframes that a copy can be joined at (`joinable`), or [] on any failure
+    or a stop (`abort`). Only the first where a copy would lose pictures at an open one inside it
+    (render.headers_change).
 
     [] must be read as "no copyable structure known", never as "no keyframes exist" — the caller
     falls back to re-encoding everything, which is always correct and merely slower."""
     try:
         r = procs.run_capture(build_keyframe_command(ffprobe, path), timeout=timeout, abort=abort)
+        packets = None if r.aborted else procs.run_capture(build_shown_command(ffprobe, path), timeout=timeout,
+                                                           abort=abort)
     except (subprocess.SubprocessError, OSError):
         return []
-    if r.aborted:
+    if packets is None or packets.aborted:
         return []
-    return parse_keyframes(r.stdout, rate, time_base, start_time)
+    keys = [int(x) for x in re.findall(r"^-?\d+", r.stdout or "", re.M)]
+    shown = [None if x == "N/A" else int(x) for x in re.findall(r"^(?:N/A|-?\d+)", packets.stdout or "", re.M)]
+    ends = joinable(keys, shown)
+    if 1 < len(ends) < len(set(keys)):
+        import render
+        if render.headers_change(path, abort=abort):
+            ends = [] if abort is not None and abort.is_set() else ends[:1]
+    return parse_keyframes("\n".join(map(str, ends)), rate, time_base, start_time)
+
+
+# A FILE GIVES THESE THE TIME THEY ARE DECODED AT, not the one they are shown at (2026-12-30; VC-1, nine films
+# and episodes of 2,959: The Notebook, Rush Hour, Star Trek). ffprobe says such a film's picture starts at 0,
+# our decoder hands its first picture on one frame later, and so on to the end (MEASURED on three of them:
+# from the start and after a jump every picture has the same time). Every stretch began one frame early.
+SHOWN_LATER = ("vc1", "wmv3")
+
+
+def first_shown(path):
+    """When OUR decode shows the first picture of a file, in the container's own seconds, or None."""
+    try:
+        err = subprocess.run(build_first_picture_command(versions.FFMPEG, path), capture_output=True, text=True,
+                             timeout=120).stderr
+    except (subprocess.SubprocessError, OSError):
+        return None
+    said = re.search(r"pts_time:\s*(-?[\d.]+)", err or "")
+    return float(said.group(1)) if said else None
 
 
 def probe(path, ffprobe=FFPROBE, timeout=120):
-    """Full probe JSON as a dict, or {} on any failure."""
+    """Full probe JSON as a dict, or {} on any failure. The picture's start_time is when its first picture is
+    shown (SHOWN_LATER)."""
     try:
         out = subprocess.run(build_probe_command(ffprobe, path),
                              capture_output=True, text=True, timeout=timeout).stdout
-        return json.loads(out or "{}")
+        j = json.loads(out or "{}")
     except (subprocess.SubprocessError, json.JSONDecodeError, OSError):
         return {}
+    vs = video_stream(j) or {}
+    if vs.get("codec_name") in SHOWN_LATER:
+        first = _once(_FIRST, path, lambda: first_shown(path))
+        if first is not None:
+            vs["start_time"] = "%.6f" % first
+    return j
 
 
 def _once(known, path, ask):
@@ -549,7 +612,7 @@ def _once(known, path, ask):
     return known[path][1]
 
 
-_LATE, _LEAD, _STRAY = {}, {}, {}
+_LATE, _LEAD, _STRAY, _FIRST = {}, {}, {}, {}
 
 
 def late_of(path):
@@ -634,12 +697,10 @@ def lead_of(path, ffprobe=FFPROBE):
                 return lost_by_place(*places)
             if all(t is not None and t >= times[0] for t in times):
                 return 0                             # it opens with the picture shown first
-            err = subprocess.run(build_first_picture_command(versions.FFMPEG, path), capture_output=True,
-                                 text=True, timeout=120).stderr
         except (subprocess.SubprocessError, OSError):
             return None
-        first = re.search(r"pts_time:\s*(-?[\d.]+)", err or "")
-        return leading(times, float(first.group(1))) if first else None
+        first = first_shown(path)
+        return None if first is None else leading(times, first)
     return _once(_LEAD, path, ask) or 0
 
 

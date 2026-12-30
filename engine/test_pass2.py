@@ -80,6 +80,12 @@ class KeyframeIndexTests(unittest.TestCase):
             other = pass2.keyframes_identity(sm, rate, tb, start)
             self.assertIsNone(pass2.load_keyframes(self.path, other), other)
 
+    def test_an_index_from_before_open_keyframes_were_left_out_is_not_used(self):
+        older = {k: v for k, v in self.id.items() if k != "joinable"}
+        self.assertNotEqual(older, self.id)
+        pass2.save_keyframes(self.path, older, [0, 24])
+        self.assertIsNone(pass2.load_keyframes(self.path, self.id))
+
     def test_a_file_with_no_fingerprint_keeps_and_gets_nothing(self):
         nobody = pass2.keyframes_identity({}, "24000/1001", "1/1000", 0)
         self.assertFalse(pass2.save_keyframes(self.path, nobody, [0, 24]))
@@ -1381,13 +1387,17 @@ class CopyProofTests(unittest.TestCase):
         self.assertIsNone(render.structure_verdict([19, 1, 0, 0, 1, 21, 1, 0]))
         self.assertIsNone(render.structure_verdict([21, 1, 1]))
         self.assertIn("open keyframes (3 picture(s)", render.structure_verdict([21, 9, 8, 8, 1, 0]))
-        self.assertIn("open keyframes (2 picture(s)", render.structure_verdict([19, 1, 0, 21, 7, 6, 1]))
+        self.assertIsNone(render.structure_verdict([19, 1, 0, 21, 7, 6, 1]), "nothing is joined at its second")
+        self.assertIn("open keyframes (2 picture(s)", render.structure_verdict([19, 7, 6, 1, 0, 21, 1]))
+        self.assertIn("it ends at an open keyframe", render.structure_verdict([19, 1, 0, 21, 7, 6], whole=True))
+        self.assertIsNone(render.structure_verdict([19, 1, 0, 21, 7, 6]), "the rest of it was not read")
+        self.assertIsNone(render.structure_verdict([19, 1, 0, 21, 7, 6, 1], whole=True))
         self.assertIn("does not begin with a keyframe", render.structure_verdict([1, 0, 19]))
         self.assertIn("no picture could be read", render.structure_verdict([]))
 
     def test_a_file_is_read_in_pieces_without_losing_a_picture_at_a_seam(self):
         n = self.nal
-        stream = n(32) + n(19) + b"".join(n(1) for _ in range(40)) + n(21) + n(9) + n(1)
+        stream = n(32) + n(21) + b"".join(n(1) for _ in range(41)) + n(9) + n(1)
         path = os.path.join(self.tmp, "s.hevc")
         with open(path, "wb") as f:
             f.write(stream)
@@ -1403,6 +1413,15 @@ class CopyProofTests(unittest.TestCase):
             f.write(n(32) + n(19) + b"".join(n(1) for _ in range(40)))
         for chunk in (7, 13, 27, 4096):
             self.assertIsNone(render.copied_structure(closed, chunk=chunk), chunk)
+        cut = os.path.join(self.tmp, "e.hevc")
+        with open(cut, "wb") as f:                   # it breaks off among the pictures shown before its last keyframe
+            f.write(n(32) + n(19) + b"".join(n(1) for _ in range(40)) + n(21) + n(9) + n(9))
+        for limit in (200, 1 << 20):
+            self.assertIn("ends at an open keyframe", render.copied_structure(cut, limit=limit))
+        with open(cut, "ab") as f:
+            f.write(n(1))
+        for limit in (200, 1 << 20):
+            self.assertIsNone(render.copied_structure(cut, limit=limit))
         # only the first `limit` bytes are read
         self.assertIsNone(render.copied_structure(path, limit=200))
         self.assertIn("could not be read", render.copied_structure(os.path.join(self.tmp, "absent")))

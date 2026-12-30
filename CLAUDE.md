@@ -815,9 +815,23 @@ had passing tests and no test had put such a film through `pass2.run`
   the 265) gets an edition that names none: nothing is guessed. `verify_output` holds the
   output to them. Wide colour with no curve named is refused: it could be HDR.
 - **Only 10-bit HEVC is copied in stretches** (`probe.copyable`). H.264, VC-1 or 8-bit is
-  re-encoded from end to end, and so is a film whose keyframes are open
-  (`render.unjoinable`, asked before the plan: x265 leaves them open by default, so most
-  home-made rips are). Such a film used to be given up on at its first copied stretch.
+  re-encoded from end to end, and so is a film whose keyframes are open (x265 leaves them open
+  by default, so most home-made rips are).
+- **A copy begins and ends only at a keyframe with nothing stored behind it that is shown before it**
+  (`probe.joinable`, from the time of every packet; 2026-12-30). A look at two places of the film
+  stood here before, and Back to the Future Part III, 4 of whose 16 keyframes in ninety seconds are
+  open, was given up on in the middle of its render. An open one INSIDE a copied stretch does no
+  harm, `render.copied_structure` judges the two ends. **Unless the film's headers change on the way**
+  (`render.headers_change`): ffmpeg puts the file's copy of them before every keyframe it hands on, a
+  decoder starts anew there, and the pictures leaning on what came before are dropped: 720 packets,
+  712 pictures, and every gate that counts packets says yes. Such a film is re-encoded whole.
+- **VC-1 gives its packets the times they are decoded at** (`probe.SHOWN_LATER`; 9 of 2,959 films and
+  episodes, The Notebook, Rush Hour and Star Trek among them). ffprobe says the picture starts at 0,
+  the decoder hands the first one on a frame later, so every stretch began a frame early and the edge
+  gate refused the edition. `probe.probe` puts the true start in; everything that asks for start_time
+  has it from there. Measured on three originals: a jump gives the same picture at the same time as
+  decoding from the start. A piece cut out of such a film with `ffmpeg -c copy` does NOT: it marks every
+  picture as a keyframe. Cut test pieces with mkvmerge.
 - Its name says so: "x264" becomes "HEVC 10bit" (`render._repictured`), brackets only, like
   the sound tag.
 - Still refused, 5 files that day, each with its reason: Dolby Vision 5 (1) and an

@@ -637,6 +637,43 @@ class ClockTests(unittest.TestCase):
                "setts=ts=round((24*floor(N/25)+mod(N\\,25))*1001/24000/TB)", out)
         return self.film(of=out, codec=("ac3",)), n
 
+    def mixed(self, last="open-gop=0:bframes=4"):
+        """A film some of whose keyframes are open: 240 frames with closed ones, 240 with open ones, and 240 with
+        closed ones again. A keyframe every 48."""
+        raw, out = os.path.join(self.d, "mixed.hevc"), os.path.join(self.d, "mixed.mkv")
+        with open(raw, "wb") as f:
+            for i, kind in enumerate(("open-gop=0:bframes=4", "open-gop=1:bframes=4", last)):
+                part = os.path.join(self.d, "m%d.hevc" % i)
+                ffmpeg("-f", "lavfi", "-i", "testsrc2=s=%dx%d:r=%s:d=10" % (W, H, RATE), "-vf", "hue=h=%d" % (90 * i),
+                       "-frames:v", 240, "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params",
+                       "log-level=error:keyint=48:min-keyint=48:scenecut=0:repeat-headers=1:" + kind, part)
+                with open(part, "rb") as p:
+                    f.write(p.read())
+        # joined by mkvmerge: ffmpeg loses the pictures' times where the parts' own order changes
+        subprocess.run([versions.MKVMERGE, "-q", "-o", out, "--default-duration", "0:24000/1001p", raw, "--no-video",
+                        self.film(codec=("ac3",), until=30.0)], check=True)
+        return out
+
+    def test_an_open_keyframe_inside_a_copied_stretch_does_no_harm(self):
+        """Back to the Future: refused in the middle of its render for one, where nothing was joined. Both ends
+        of a copied stretch lie at closed ones, wherever the black is (2026-12-30)."""
+        src = self.mixed()
+        self.assertEqual(probe.keyframes(src, RATE, "1/1000"), [0, 48, 96, 144, 192, 240, 480, 528, 576, 624, 672])
+        for black, encoded in (((100, 130), 48), ((290, 300), 240), ((500, 600), 144)):
+            report = self.same_pictures(src, black)
+            self.assertEqual(report["stages"]["plan"]["encode_frames"], encoded)
+            self.assertNotIn("not_copied", report)
+            shutil.rmtree(os.path.join(self.d, "out"))
+
+    def test_but_not_where_the_films_headers_change(self):
+        """ffmpeg puts the FILE's headers before every keyframe it copies. Where the film's own are others there,
+        the decoder starts anew at each and drops the pictures that lean on what came before: 720
+        packets, 712 pictures, and no gate counts pictures. Such a film is re-encoded whole."""
+        src = self.mixed(last="open-gop=1:bframes=0")
+        report = self.same_pictures(src, (100, 130), seg_seconds=3)
+        self.assertEqual(report["stages"]["plan"]["copy_frames"], 0)
+        self.assertIn("cannot be joined", report["not_copied"])
+
     def test_metadata_in_a_packet_without_a_picture_stays_with_its_picture(self):
         """The Back to the Future films, about once in ten seconds: every count of packets was too high, and
         dovi_tool threw those pictures' metadata away ("rpu 2380 != source 2414", 2026-12-30)."""

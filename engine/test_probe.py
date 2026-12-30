@@ -1,4 +1,6 @@
 """Tests for probe.py. Pure parsers and argv builders only — no subprocess, no network."""
+import os
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -251,6 +253,36 @@ class LeadTests(unittest.TestCase):
     def test_nothing_is_taken_off_a_film_nobody_could_decode(self):
         self.assertEqual(probe.leading([0.083, 0.042, 0.0], None), 0)
         self.assertEqual(probe.lead_of("/not/there.mkv"), 0)
+
+    def test_a_copy_is_joined_only_where_nothing_behind_a_keyframe_is_shown_before_it(self):
+        shown = [0, 125, 42, 83, 167, 333, 208, 292, 375, 500, 417, 458, 542]
+        self.assertEqual(probe.joinable([0, 167, 375, 542], shown), [0, 167, 375, 542])
+        self.assertEqual(probe.joinable([0, 333, 500], shown), [0], "208 and 417 come before theirs")
+        self.assertEqual(probe.joinable([83, 200], [83, 42, 0, 200, 250]), [83, 200], "nothing stands before the first")
+        self.assertEqual(probe.joinable([0, 167, 375], [0, 42, 167, None, 208, 375, 417]), [0, 375], "nobody can say")
+        self.assertEqual(probe.joinable([0, 167], [0, 42, 167, 167, 208]), [0, 167], "a packet without a picture")
+        self.assertEqual(probe.joinable([0, 167], [0, 42, 208]), [0], "no such packet")
+        self.assertEqual(probe.joinable([0, 167], []), [])
+        self.assertEqual(probe.joinable([], [0, 42]), [])
+
+    def test_a_vc1_film_starts_when_its_first_picture_is_shown(self):
+        """Its packets have the times they are decoded at: every jump into The Notebook, Rush Hour and Star Trek
+        landed one frame early, and the edge gate refused the edition (MEASURED 2026-12-30)."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        film, tell, show = [os.path.join(d, n) for n in ("a.mkv", "ffprobe", "ffmpeg")]
+        open(film, "w").close()
+        for codec, late in (("vc1", 0.042), ("wmv3", 0.042), ("h264", 0)):
+            for name, lines in ((tell, 'echo \'{"streams": [{"codec_type": "video", "codec_name": "%s", "start_time": "0.000000"}], '
+                                       '"format": {"start_time": "0.000000"}}\'' % codec),
+                                (show, 'echo "[Parsed_showinfo_0 @ 0x1] n:   0 pts:     42 pts_time:0.042   duration: 41" >&2')):
+                with open(name, "w") as f:
+                    f.write("#!/bin/sh\n%s\n" % lines)
+                os.chmod(name, 0o755)
+            with mock.patch.object(versions, "FFMPEG", show):
+                j = probe.probe(film, ffprobe=tell)
+            self.assertAlmostEqual(float(probe.picture_late(j)), late, places=6, msg=codec)
+            self.assertAlmostEqual(float(probe.start_of(probe.video_stream(j))), late, places=6, msg=codec)
 
     def test_opening_packets_are_told_by_their_place_where_their_times_do_not(self):
         """MEASURED on ninety seconds out of the middle of a VC-1 and of an MPEG-2 disc."""

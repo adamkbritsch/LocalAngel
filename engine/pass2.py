@@ -330,7 +330,8 @@ def keyframes_identity(sm, rate, time_base, start_time):
     """PURE. What a saved keyframe index belongs to. The fingerprint is the file (its size and a
     hash of its bytes); the rest is how its timestamps were read."""
     return {"fingerprint": str(sm.get("fingerprint") or ""), "rate": str(rate),
-            "time_base": str(time_base), "start_time": str(start_time)}
+            "time_base": str(time_base), "start_time": str(start_time),
+            "joinable": "nothing behind it is shown before it"}      # 2026-12-30; older ones hold open keyframes too
 
 
 def load_keyframes(path, identity):
@@ -1528,19 +1529,6 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         copied = cutlist.plan_copied_frames(plan)
     else:
         spans = touched_spans(sm, track_list)
-        if allow_copy and spans:
-            # Asked before the plan, so a film that has to be re-encoded whole is planned that way
-            # once, and a pass stopped and started again finds its finished stretches.
-            bad = render.unjoinable(source, sm["media"].get("duration_s") or 0, abort=abort,
-                                    opening=opening)
-            if cancel.stopped(abort):
-                return None, {"error": cancel.REASON, "cancelled": True}
-            if bad:
-                allow_copy = False
-                report["not_copied"] = ("the film's own stretches cannot be joined, so all of it "
-                                        "is re-encoded: %s" % bad)
-        if report.get("not_copied"):
-            _say("copy: %s" % report["not_copied"])
         kf_path = os.path.join(out_dir, KEYFRAMES_NAME)
         kf_id = keyframes_identity(sm, rate, sm["media"].get("time_base") or "1/1000",
                                    vs.get("start_time") or 0)
@@ -1552,6 +1540,13 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             if cancel.stopped(abort):
                 return None, {"error": cancel.REASON, "cancelled": True}
             save_keyframes(kf_path, kf_id, kf)
+        if allow_copy and spans and len(kf) < 2:
+            # x265 leaves its keyframes open unless told otherwise, so most home-made rips are such films.
+            report["not_copied"] = ("the film's own stretches cannot be joined, so all of it is re-encoded: %s" % (
+                "at none of its keyframes but the first can a copy begin or end" if kf
+                else "its keyframes could not be read"))
+        if report.get("not_copied"):
+            _say("copy: %s" % report["not_copied"])
         plan = plan_render(spans, kf, cut_frames, total_frames, rate, seg_seconds, allow_copy)
         copied = copy_frames_planned(plan)
         _say("keyframes: %d %s" % (len(kf), "kept from an earlier render of this file" if kf_kept

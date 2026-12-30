@@ -224,6 +224,7 @@ def build_rpu_inject_command(dovi_tool, hevc, rpu, out_hevc):
 # makes the first open-keyframe film a refusal with a reason instead of a wrong edition.
 KEYFRAME_NALS = frozenset(range(16, 22))      # BLA, IDR, CRA
 LEADING_NALS = frozenset((6, 7, 8, 9))        # RADL, RASL
+KEY = 19                                      # IDR: nothing behind it is shown before it
 # Far enough into a stretch to meet its next keyframes too (about half a minute of a UHD disc).
 STRUCTURE_SCAN_BYTES = 256 * 1024 * 1024
 _START_CODE = b"\x00\x00\x01"
@@ -243,94 +244,67 @@ def picture_nal_types(data):
     return out
 
 
-def structure_verdict(kinds):
-    """PURE. None when a copied stretch whose pictures are `kinds` (picture_nal_types) can be
-    joined: it begins with a keyframe and holds no leading picture. Else why not."""
+def structure_verdict(kinds, whole=False):
+    """PURE. None when a copied stretch whose pictures are `kinds` (picture_nal_types) can be joined: it
+    begins with a keyframe no picture behind which is shown before it, and (`whole`: `kinds` goes to its
+    end) does not break off among the pictures shown before its last one. An open keyframe inside it
+    does no harm: what its pictures lean on was copied too. Else why not."""
     if not kinds:
         return "no picture could be read in it"
     if kinds[0] not in KEYFRAME_NALS:
         return "it does not begin with a keyframe"
-    lead = sum(1 for k in kinds if k in LEADING_NALS)
+    keys = [i for i, k in enumerate(kinds) if k in KEYFRAME_NALS]
+    lead = sum(1 for k in kinds[:keys[1] if len(keys) > 1 else None] if k in LEADING_NALS)
     if lead:
         return ("the source has open keyframes (%d picture(s) stored after a keyframe are "
                 "shown before it), and a copy cannot be joined at one" % lead)
+    last = kinds[keys[-1] + 1:]
+    if whole and last and all(k in LEADING_NALS for k in last):
+        return "it ends at an open keyframe: pictures shown before that one are missing"
     return None
 
 
 def copied_structure(path, limit=STRUCTURE_SCAN_BYTES, chunk=16 * 1024 * 1024):
-    """structure_verdict of the first `limit` bytes of a raw HEVC file, read a piece at a time."""
-    kinds, carry, done = [], b"", 0
+    """structure_verdict of a raw HEVC file's first `limit` bytes, and of how its last ones end, read a piece
+    at a time."""
+    def kinds(f, much):
+        out, carry, done = [], b"", 0
+        while done < much:
+            piece = f.read(min(chunk, much - done))
+            if not piece:
+                break
+            done += len(piece)
+            data = carry + piece
+            out.extend(picture_nal_types(data))
+            carry = data[-5:]
+        return out
     try:
         with open(path, "rb") as f:
-            while done < limit:
-                piece = f.read(min(chunk, limit - done))
-                if not piece:
-                    break
-                done += len(piece)
-                data = carry + piece
-                kinds.extend(picture_nal_types(data))
-                carry = data[-5:]
+            size = os.fstat(f.fileno()).st_size
+            begins = kinds(f, limit)
+            bad = structure_verdict(begins, whole=size <= limit)
+            if bad or size <= limit:
+                return bad
+            f.seek(size - limit)
+            ends = kinds(f, limit)
     except OSError as e:
         return "it could not be read (%s)" % e
-    return structure_verdict(kinds)
+    while ends and ends[0] not in KEYFRAME_NALS:
+        ends.pop(0)
+    # its first keyframe here is one inside the stretch: only where it breaks off is asked
+    return structure_verdict([KEY] + ends, whole=True) if ends else None
 
 
-def _kinds_of(cmd, limit, abort):
-    """The kinds of picture in the first `limit` bytes `cmd` writes, or None when it cannot start.
-    Read anew when a local AI session ended it (procs.KEEP_MIB)."""
-    while True:
-        try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except OSError:
-            return None
-        stop = procs.watchdog(p, abort, again=True)
-        kinds, carry, done = [], b"", 0
-        try:
-            while done < limit and not (abort is not None and abort.is_set()):
-                piece = p.stdout.read(min(4 * 1024 * 1024, limit - done))
-                if not piece:
-                    break
-                done += len(piece)
-                data = carry + piece
-                kinds.extend(picture_nal_types(data))
-                carry = data[-5:]
-        finally:
-            p.kill()
-            p.stdout.close()
-            p.wait()
-            stop()
-        if not procs.gave_way(p) or done >= limit:
-            return kinds
-
-
-# How much of a film is read, at each place, to learn whether its keyframes are closed.
-JOIN_SCAN_BYTES = 64 * 1024 * 1024
-
-
-def unjoinable(src, seconds=0.0, ffmpeg=None, abort=None, limit=JOIN_SCAN_BYTES, opening=0):
-    """Why this film's own stretches cannot be joined to re-encoded ones, or None when nothing
-    says so. Read from its start and from its middle, before anything is encoded.
-
-    x265 leaves its keyframes open unless told otherwise, so a home-made rip usually has them.
-    Such a film was given up on at its first copied stretch (copied_structure, which still
-    checks every one); it is re-encoded whole instead, which is slower and always possible.
-
-    `opening`: how many pictures it opens with that nothing can decode (probe.lead_of). They are
-    left out of the copy, so they say nothing about its other keyframes."""
-    for at in (None, seconds / 2.0) if seconds and seconds > 60 else (None,):
-        cmd = build_es_command(ffmpeg or FFMPEG, src)
-        if at is not None:
-            i = cmd.index("-i")
-            cmd = cmd[:i] + ["-ss", "%.3f" % at] + cmd[i:]
-        kinds = _kinds_of(cmd, limit, abort)
-        if kinds is None or (abort is not None and abort.is_set()):
-            return None
-        if at is None and opening:
-            kinds = kinds[:1] + kinds[1 + opening:]
-        bad = structure_verdict(kinds) if kinds else None
-        if bad:
-            return bad
-    return None
+def headers_change(src, ffmpeg=None, abort=None):
+    """Whether a film's stream headers (VPS, SPS) are not the same from end to end, the file's own copy of
+    them included. ffmpeg puts that copy before every keyframe it hands on; where the film's own differ,
+    a decoder starts anew there and drops the pictures behind an open keyframe that lean on what came
+    before (2026-12-30: 720 packets, 712 pictures). Only read, nothing decoded; True when unreadable."""
+    r = procs.run_capture([ffmpeg or FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", src, "-map", "0:v:0",
+                           "-c", "copy", "-bsf:v", "hevc_mp4toannexb,filter_units=pass_types=32|33", "-f", "hevc", "-"],
+                          abort=abort, text=False)
+    units = {u.rstrip(b"\x00") for u in (r.stdout or b"").split(_START_CODE)} - {b""}
+    return r.aborted or r.returncode != 0 or [sum(u[0] >> 1 & 63 == k for u in units) for k in (32, 33)] != [1, 1]
 
 
 # Small enough to hash in no time, large enough that two different pictures never agree.

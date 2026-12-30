@@ -799,9 +799,10 @@ class EveryStepGivesWayTests(unittest.TestCase):
         self.assertTrue(report.get("cancelled"), report)
 
     def test_and_so_do_the_readers_that_count_and_look_for_keyframes(self):
+        import probe
         import render
         self.assertEqual(self.during(lambda: render.source_frame_count(self.src)), 50)
-        self.during(lambda: render.unjoinable(self.src))
+        self.during(lambda: probe.keyframes(self.src, "25/1", "1/1000"))
 
     def begun(self, log):
         """The first helper is at work: its "x" is IN the file. The file alone is there a moment earlier, and a helper
@@ -839,14 +840,13 @@ class EveryStepGivesWayTests(unittest.TestCase):
             t.join(30)
         return got[0]
 
-    def test_a_count_and_a_look_that_were_ended_are_made_anew(self):
+    def test_a_count_that_was_ended_is_made_anew(self):
         """Half a stream has fewer pictures, and a film would be taken for that much shorter."""
         import render
         raw = os.path.join(self.d, "raw.hevc")
         with open(raw, "wb") as f:
             subprocess.run(render.build_es_command(render.FFMPEG, self.src), stdout=f, check=True)
-        for name, ask, want in (("count", lambda: render.source_frame_count(self.src), 50),
-                                ("look", lambda: len(render._kinds_of(["x"], 1 << 30, None)), 50)):
+        for name, ask, want in (("count", lambda: render.source_frame_count(self.src), 50),):
             log, go = os.path.join(self.d, name), os.path.join(self.d, "go")
             if os.path.exists(go):
                 os.unlink(go)
