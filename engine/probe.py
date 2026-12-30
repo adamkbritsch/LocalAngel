@@ -603,6 +603,23 @@ def build_first_picture_command(ffmpeg, path):
             "-vf", "showinfo", "-fps_mode", "passthrough", "-frames:v", "1", "-f", "null", "-"]
 
 
+def build_places_command(ffprobe, path, of):
+    """PURE. Where in the file the opening packets lie (`of` "packet=pos"), or the packets of the
+    pictures decoded from them ("frame=pkt_pos")."""
+    return [ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", "%%+#%d" % LEAD_PACKETS,
+            "-show_entries", of, "-of", "csv=p=0", path]
+
+
+def lost_by_place(packets, pictures):
+    """PURE. How many opening packets became no picture, by where they lie in the file: those before the
+    first one behind the keyframe that did. None when that cannot be said."""
+    known = set(pictures)
+    for i, at in enumerate(packets):
+        if i and at in known:
+            return sum(1 for x in packets[:i] if x not in known)
+    return None
+
+
 def lead_of(path, ffprobe=FFPROBE):
     """How many opening pictures of a file nothing can decode. ffprobe's start_time is already that
     of the first that can (MEASURED on 8.1.4 and 9.0.2)."""
@@ -613,7 +630,15 @@ def lead_of(path, ffprobe=FFPROBE):
             times = parse_times(out)
             if not times:
                 return None
-            if times[0] is None or all(t is not None and t >= times[0] for t in times):
+            said = [t for t in times if t is not None]
+            if times[0] is None or len(set(said)) < len(said):
+                # ITS TIMES DO NOT TELL (2026-12-30): VC-1 has hardly any, and a copy of the middle of an
+                # MPEG-2 disc gives the pictures nothing can decode the first one's own.
+                places = [[int(x) for x in re.findall(r"^\d+", subprocess.run(
+                    build_places_command(ffprobe, path, of), capture_output=True, text=True,
+                    timeout=120).stdout or "", re.M)] for of in ("packet=pos", "frame=pkt_pos")]
+                return lost_by_place(*places)
+            if all(t is not None and t >= times[0] for t in times):
                 return 0                             # it opens with the picture shown first
             err = subprocess.run(build_first_picture_command(versions.FFMPEG, path), capture_output=True,
                                  text=True, timeout=120).stderr

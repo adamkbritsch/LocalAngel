@@ -862,6 +862,10 @@ edition each counted from another moment.
 - **A film may open with pictures nothing can decode** (about 8 of the 790: Shrek 2, Baby Driver): it
   begins at an open keyframe, and the pictures shown before that lean on ones that are gone.
   `probe.lead_of` knows how many; they are in no count, and their metadata and packets are left out.
+  Where the packets' times do not tell (VC-1 has hardly any; a copied MPEG-2 disc repeats the first one's), it goes
+  by which opening packets became a picture, by their place in the file (2026-12-30).
+- **dovi_tool opens a raw stream or an .mkv, nothing else.** An .mp4's Dolby Vision is read through a pipe
+  (`render.extract_rpu`). Until 2026-12-30 such a film was scanned whole and then refused; the library has some.
 - **A film may misname its rate** (8 of the 790: 500/21, 42 whole milliseconds a frame, for one that runs
   at 24000/1001). `probe.true_rate` reads every packet's time and answers with the true rate only
   when every single frame sits where that rate puts it; else the film is declined. So is one with pictures

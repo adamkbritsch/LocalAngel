@@ -1352,12 +1352,11 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             part = rpu + ".part"
             # Atomic: a truncated rpu.bin is reused verbatim by resume and yields wrong DV slices for
             # every segment after the truncation point, silently.
-            r = procs.run_capture(render.build_rpu_extract_command(versions.DOVI_TOOL, source, part,
-                                                                   rpu_mode), abort=abort)
-            if r.aborted:
+            ok, why = render.extract_rpu(source, part, rpu_mode, abort=abort)
+            if cancel.stopped(abort):
                 return None, {"error": cancel.REASON, "cancelled": True}
-            if r.returncode != 0 or not os.path.exists(part):
-                return None, {"error": "RPU extract failed: %s" % (r.stderr or "").strip()[:300]}
+            if not ok:
+                return None, {"error": "RPU extract failed: %s" % why}
             if opening:
                 entries = render.rpu_frame_count(part)
                 ok, why = slice_rpu(part, opening, entries, entries, part + "2", abort=abort)

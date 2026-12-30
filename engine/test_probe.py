@@ -251,6 +251,17 @@ class LeadTests(unittest.TestCase):
         self.assertEqual(probe.leading([0.083, 0.042, 0.0], None), 0)
         self.assertEqual(probe.lead_of("/not/there.mkv"), 0)
 
+    def test_opening_packets_are_told_by_their_place_where_their_times_do_not(self):
+        """MEASURED on ninety seconds out of the middle of a VC-1 and of an MPEG-2 disc."""
+        vc1 = [5114, 174560, 252964, 370862, 461532], [5114, 370862, 252964, 589283, 461532]
+        mpeg2 = [1202, 131153, 204836, 283087, 424752], [1202, 424752, 539990, 283087, 813549]
+        self.assertEqual(probe.lost_by_place(*vc1), 1)
+        self.assertEqual(probe.lost_by_place(*mpeg2), 2)
+        self.assertEqual(probe.lost_by_place([553, 10477, 19340], [553, 19340, 24255, 10477]), 0)
+        self.assertEqual(probe.lost_by_place([9, 20, 30, 40], [30, 40]), 2, "nor did the keyframe")
+        self.assertIsNone(probe.lost_by_place([553, 10477], [553]), "nobody can say")
+        self.assertIsNone(probe.lost_by_place([], []))
+
     def test_an_ffprobe_that_gave_nothing_is_asked_again(self):
         """It was kept as "none" for as long as the engine ran, and the film refused for a wrong count at
         every Start (2026-12-29)."""

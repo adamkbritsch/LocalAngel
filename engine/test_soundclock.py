@@ -589,6 +589,15 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(probe.dv_info(probe.video_stream(probe.probe(src)))[:3], (8, 6, False))
         self.one_layer(self.same_pictures(src, (100, 130))["output"])
 
+    def test_dolby_vision_in_an_mp4_is_made(self):
+        """dovi_tool reads a raw stream or an .mkv, nothing else: a film in an .mp4 was scanned whole and
+        then refused, "Invalid input file type" (2026-12-30, an episode's ninety seconds)."""
+        film, src = self.layered(dual=False), os.path.join(self.d, "Film.mp4")
+        ffmpeg("-i", film, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-strict", "unofficial",
+               "-tag:v", "hvc1", src)
+        self.assertEqual(probe.dv_info(probe.video_stream(probe.probe(src)))[:3], (8, 6, False))
+        self.one_layer(self.same_pictures(src, (100, 130))["output"])
+
     def test_a_film_that_misnames_its_rate_is_worked_at_the_one_it_runs_at(self):
         """8 of 790 films say 500/21 (42 ms a frame) and run at 24000/1001: declined until now."""
         long = os.path.join(self.d, "l.mkv")
@@ -614,6 +623,20 @@ class ClockTests(unittest.TestCase):
                "veryfast", "-x264-params", "keyint=48:min-keyint=48:scenecut=0:open-gop=1:bframes=4", whole)
         subprocess.run([versions.MKVMERGE, "-q", "-o", cut, "--split", "parts:2.01s-", whole], check=True)
         self.assertEqual(probe.packet_frame_count(cut), len(self.every_picture(cut)))
+
+    def test_the_same_opening_where_the_packets_times_do_not_tell(self):
+        """ffmpeg copied an MPEG-2 disc's middle: the pictures that lean on ones that are gone got the
+        first one's time, so nothing seemed to be shown before it ("the decoder produced 2164 frames,
+        expected 2166", 2026-12-30). A VC-1 film's packets have hardly any times at all."""
+        whole, cut = os.path.join(self.d, "w.mkv"), os.path.join(self.d, "c.mkv")
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=%dx%d:r=%s:d=14" % (W, H, RATE), "-c:v", "mpeg2video", "-g", 24,
+               "-bf", 2, "-b:v", "3M", whole)
+        ffmpeg("-ss", 2.5, "-i", whole, "-c", "copy", cut)
+        said = probe.parse_times(subprocess.run(probe.build_opening_command(probe.FFPROBE, cut),
+                                                stdout=subprocess.PIPE, universal_newlines=True).stdout)
+        self.assertEqual(said[0], said[1], "the film this test is about")
+        self.assertEqual(probe.packet_frame_count(cut), len(self.every_picture(cut)))
+        self.same_pictures(self.film(of=cut, codec=("ac3",)), (100, 130))
 
     def test_the_whole_film_check_reads_a_late_picture_right(self):
         src = self.film(picture=1.9)

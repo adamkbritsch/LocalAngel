@@ -1668,7 +1668,7 @@ class AudioGateTests(unittest.TestCase):
         src = inspect.getsource(pass2.run)
         pre = src.index("render.audio_preflight")
         enc = src.index("encode_segment(")
-        rpu = src.index("build_rpu_extract_command")
+        rpu = src.index("render.extract_rpu(")
         self.assertLess(pre, rpu, "the audio precondition must precede the RPU extract")
         self.assertLess(pre, enc, "the audio precondition must precede any segment encode")
 

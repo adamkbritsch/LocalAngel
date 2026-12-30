@@ -28,7 +28,9 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 
+import cancel
 import procs
 import versions
 
@@ -939,6 +941,48 @@ def build_es_command(ffmpeg, src):
     """PURE. A film's first video stream on stdout as a raw Annex B HEVC stream, copied."""
     return [ffmpeg, "-hide_banner", "-v", "error", "-i", src, "-map", "0:v:0", "-c", "copy",
             "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", "-"]
+
+
+def extract_rpu(source, out, mode=None, abort=None):
+    """A film's Dolby Vision metadata into `out`, an entry a picture (build_rpu_extract_command).
+    (ok, why); why is cancel.REASON when `abort` ended it.
+
+    dovi_tool opens a raw stream or an .mkv and nothing else. A film in another container (an .mp4)
+    is handed to it as its raw stream through a pipe: nothing of it lies on the disk twice."""
+    if source.lower().endswith(".mkv"):
+        r = procs.run_capture(build_rpu_extract_command(DOVI_TOOL, source, out, mode), abort=abort)
+        if r.aborted:
+            return False, cancel.REASON
+        return (True, "") if r.returncode == 0 and os.path.exists(out) else (False, (r.stderr or "").strip()[:300])
+    while True:
+        with tempfile.TemporaryFile() as e1, tempfile.TemporaryFile() as e2:
+            film = subprocess.Popen(build_es_command(FFMPEG, source), stdout=subprocess.PIPE, stderr=e1)
+            try:
+                tool = subprocess.Popen(build_rpu_extract_command(DOVI_TOOL, "-", out, mode), stdin=film.stdout,
+                                        stdout=subprocess.DEVNULL, stderr=e2)
+            except OSError as e:
+                film.kill()
+                film.wait()
+                return False, "dovi_tool could not be started: %s" % e
+            finally:
+                film.stdout.close()                # the tool's alone: ffmpeg must notice when it leaves
+            stop = procs.watchdog([tool, film], abort, again=True)
+            try:
+                tool.wait()
+                film.wait()
+            finally:
+                stop()
+            said = []
+            for f in (e2, e1):
+                f.seek(0)
+                said.append(f.read().decode("utf-8", "replace").strip()[:300])
+        if cancel.stopped(abort):
+            return False, cancel.REASON
+        if procs.gave_way(tool) or procs.gave_way(film):
+            continue                               # a session ended it: read it out anew
+        if tool.returncode == 0 and film.returncode == 0 and os.path.exists(out):
+            return True, ""
+        return False, " ".join(x for x in said if x) or "dovi_tool ended with %s" % tool.returncode
 
 
 def source_frame_count(path, ffmpeg=None, abort=None, chunk=16 * 1024 * 1024):
