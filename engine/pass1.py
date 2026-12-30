@@ -826,7 +826,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         t0, _load0 = time.time(), batch.load_average()
         beside = edges.beyond(seeds, shot_list, rate, lambda asks: seen.answers(
             asks, source, rate, hdr, os.path.join(out_dir, "beside"), fp, abort=abort,
-            on_progress=lambda d, t: progress.progress("structure", d, t, "picture(s) beside a black screen looked at")))
+            on_progress=lambda d, t: progress.progress("structure", d, t, "picture(s) beside a black screen looked at")),
+            sm.get("cuts"))
         if cancel.stopped(abort):
             return _cancelled()
         report["stages"]["beside"] = {"load_start": _load0, "load_end": batch.load_average(),
@@ -1208,7 +1209,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # below only has to say filter or keep.
     film_rating = (sm.get("vidangel") or {}).get("rating")
     # First the cut each of them begins and ends at, because what is said in it hangs on that (edges.py).
-    moved, holes = edges.scraps(raws, sm.get("shots"), rate), []
+    moved, holes = edges.scraps(raws, sm.get("shots"), rate, sm.get("cuts")), []
     dstats = dialogue.annotate(raws, rate, cues, language["words"], rating=film_rating)
     report["dialogue"] = dict(dstats, rating=film_rating)
     if dstats["blackout"] or dstats["blackout+mute"]:

@@ -437,9 +437,13 @@ start and of its end, and what was marked could still be seen right beside it: a
 seconds of film between two slots of one fight. A written word is exact and is in neither rule.
 - **Less than 1.5 s of a shot is not shown beside a black screen** (`edges.scraps`): it begins at the cut where the
   shot had just begun and ends at the cut where it is nearly over; of several cuts that near, at the furthest, since a
-  shot of a few pictures left there is a flash. Once, and then only over whole shots under half a second, 2.5 s from
-  its old place at most. In the scan, before `dialogue.annotate` asks what is said in the scene. The range of
-  VidAngel's slots stays beside it (`vidangel.marked`).
+  shot of a few pictures left there is a flash. Once, and then only over whole shots under half a second that begin
+  2.5 s from its old place at most, each of them whole (a hand moving in close-up was seven "shots", and five
+  pictures of the last were left). In the scan, before `dialogue.annotate` asks what is said in the scene. The range
+  of VidAngel's slots stays beside it (`vidangel.marked`).
+- **An end on a cut goes to the strongest score of that cut** (`edges._new_picture`; every picture's score is in the
+  map, `cuts`). `shots.dedupe_cuts` keeps the first of the pictures a cut scores over: right where the black begins,
+  and one picture of the old shot where it ends.
 - **What is still seen right beside one goes black too** (`edges.beyond`, before the rule above). In the same shot, a
   still every half second, 6 s at most and never past a cut, the describing model says yes or no: is what the mark
   is for still there (blood, somebody hurt or threatened, a body, a needle; never a kiss or a neckline)? The black goes

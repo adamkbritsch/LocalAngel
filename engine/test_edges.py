@@ -103,15 +103,57 @@ class ScrapTests(unittest.TestCase):
         self.assertEqual(self.both(30, 7, 20, 7), 37, "never over a longer one")
         self.assertEqual(self.both(40, 5), 0, "where the edge did not reach the cut nothing behind it is looked at")
 
-    def test_two_and_a_half_seconds_from_its_old_place_is_the_end_of_that(self):
-        self.assertEqual(self.both(30, 11, 11, 8, 8), 60)
-        self.assertEqual(self.both(30, 11, 11, 9, 8), 52)
-        self.assertEqual(self.both(30, 11, 11, 8, off=1), 52, "the old place counts, not the cut")
+    def test_a_flash_that_begins_within_two_and_a_half_seconds_goes_whole(self):
+        """Or its last pictures are the flash the rule is there for. So an edge goes under three seconds."""
+        self.assertEqual(self.both(30, 11, 11, 7, 11, 11), 70)
+        self.assertEqual(self.both(30, 11, 11, 8, 11, 11), 71, "it begins on the limit")
+        self.assertEqual(self.both(30, 11, 11, 9, 11, 11), 61, "and this one after it")
+        self.assertEqual(self.both(30, 11, 11, 8, 11, off=1), 60, "the old place counts, not the cut")
         # At 23.976 it is 59.94 pictures, and there are only whole ones.
-        for far, now in ((60, 60), (61, 52)):
+        for far, now in ((60, 65), (61, 61)):
             m = scene("a", 500, 1000)
-            edges.scraps([m], [[0, 1000], [1000, 1030], [1030, 1041], [1041, 1052], [1052, 1000 + far], [1000 + far, 3000]], "24000/1001")
+            edges.scraps([m], [[0, 1000], [1000, 1030], [1030, 1041], [1041, 1052], [1052, 1000 + far],
+                               [1000 + far, 1005 + far], [1005 + far, 3000]], "24000/1001")
             self.assertEqual(m["end_frame"] - 1000, now)
+
+    def test_false_shots_of_a_few_pictures_are_gone_over_to_the_real_cut(self):
+        """Something that moves fast right before the camera is a cut every few pictures to the detector."""
+        m, false = scene("a", 500, 1000), [1030, 1034, 1041, 1046, 1050, 1056, 1061]
+        edges.scraps([m], [[0, 1030]] + [list(x) for x in zip(false, false[1:])] + [[1061, 3000]], "24000/1001")
+        self.assertEqual(m["end_frame"], 1061)
+
+    def test_an_end_on_a_cut_shows_no_picture_of_the_old_shot(self):
+        """A cut that scores over a few pictures is kept at the first of them (shots.dedupe_cuts): right where the black
+        begins. Where it ends the new shot begins at the strongest."""
+        def ends(end, *scores, **kw):
+            m = scene("a", kw.get("start", 300), end)
+            self.said = edges.scraps([m], SHOTS, RATE, [[470, 0.1]] + [list(x) for x in scores] + [[960, 7.0], [961, 0.2]])
+            return m["start_frame"], m["end_frame"]
+        late = (480, 0.9), (481, 9.1), (482, 2.2)
+        real = (490, 0.9), (491, 9.1), (492, 2.2)
+        self.assertEqual(ends(478, *(late + real)), (300, 491))
+        self.assertEqual([(r["edge"], r["was"], r["now"]) for r in self.said], [("end", 478, 491)])
+        self.assertEqual(ends(478, (490, 9.1), (491, 2.0)), (300, 490))
+        self.assertEqual(ends(478, (490, 0.9), (493, 9.1)), (300, 493))
+        self.assertEqual(ends(478, (490, 0.9), (494, 9.1)), (300, 490), "that is another cut")
+        self.assertEqual(ends(478, (490, 5.0), (491, 5.0)), (300, 490))
+        self.assertEqual(ends(960, start=490), (480, 960), "a cut whose first picture is the strongest")
+        self.assertEqual(ends(700, (700, 0.1), (701, 0.4)), (300, 700), "no cut, no matter how the picture moves")
+        for end in (490, 491, 492):
+            m = scene("a", 300, end)
+            edges.scraps([m], [[0, 490], [490, 2400]], RATE, [list(x) for x in ((490, 0.9), (491, 2.0), (492, 9.1))])
+            self.assertEqual(m["end_frame"], 492, "also one that was there already, or between the two")
+
+    def test_a_start_stays_at_the_first_picture_of_a_cut(self):
+        m = scene("a", 485, 700)
+        edges.scraps([m], [[0, 480], [480, 2400]], RATE, [[480, 0.9], [481, 9.1]])
+        self.assertEqual((m["start_frame"], m["end_frame"]), (480, 700))
+
+    def test_scores_that_are_none(self):
+        for scores in (None, [], [[1]], [None], "x", [["a", 1.0]], [[480, None]], 7):
+            m = scene("a", 300, 478)
+            edges.scraps([m], SHOTS, RATE, scores)
+            self.assertEqual(m["end_frame"], 490, scores)
 
     def test_an_edge_on_a_cut_between_two_long_shots_stays(self):
         self.assertEqual(self.moved(960, 1500), (960, 1500))
@@ -158,7 +200,7 @@ class BeyondTests(unittest.TestCase):
             if kw.get("why"):
                 return {}, kw["why"]
             return dict((a, None if a[0] in none else kw.get("yes", "Yes.") if a[0] in there else "No.") for a in asks), ""
-        self.said = edges.beyond(self.moments, kw.get("shots", self.SHOTS), RATE, ask)
+        self.said = edges.beyond(self.moments, kw.get("shots", self.SHOTS), RATE, ask, kw.get("scores"))
         return [(m["start_frame"], m["end_frame"]) for m in self.moments]
 
     def frames(self):
@@ -189,6 +231,12 @@ class BeyondTests(unittest.TestCase):
         self.assertEqual(self.look(scene("a", 2450, 4738), there=range(0, 7200)), [(2400, 4800)])
         self.assertTrue(all(2400 <= f < 4800 for f in self.frames()), self.frames())
         self.assertEqual([r["still"] for r in self.said["rows"]], [False, False], "the shot is over: nothing is left of it")
+
+    def test_an_end_that_reaches_the_cut_shows_no_picture_of_the_old_shot(self):
+        scores = [[2400, 0.9], [2401, 9.1], [4800, 0.9], [4802, 9.1]]
+        self.assertEqual(self.look(scene("a", 2450, 4750), there=range(0, 7200), scores=scores), [(2400, 4802)])
+        self.assertEqual([r["now"] for r in self.said["rows"]], [2400, 4802])
+        self.assertEqual(self.look(scene("a", 2600, 4600), there=range(4600, 4610), scores=scores), [(2600, 4612)])
 
     def test_an_edge_on_a_cut_is_not_looked_beyond(self):
         self.assertEqual(self.look(scene("a", 2400, 4800), there=range(0, 7200)), [(2400, 4800)])
@@ -524,7 +572,11 @@ class FromTheListToTheFilmTests(unittest.TestCase):
         do.setUp()
         self.addCleanup(do.doCleanups)
         mark = test_seen.tag(48, 48, "", leaf=0, tid=903, root="Graphic Violence", mapped_to="violence", seen=False)
-        sm, report = do.scan(do.tags + [mark], ready=(False, "the model is not in its folder"))
+        with mock.patch.object(edges, "scraps", wraps=edges.scraps) as scraps, \
+                mock.patch.object(edges, "beyond", wraps=edges.beyond) as beyond:
+            sm, report = do.scan(do.tags + [mark], ready=(False, "the model is not in its folder"))
+        self.assertTrue(sm["cuts"])
+        self.assertEqual((scraps.call_args[0][3], beyond.call_args[0][4]), (sm["cuts"], sm["cuts"]), "each picture's own score")
         (m,) = [m for m in sm["moments"] if m["category"] == "violence"]
         self.assertEqual(m["end_frame"], do.SIGN[1] + 1)
         self.assertIn("the model is not in its folder", report["edges"]["line"])

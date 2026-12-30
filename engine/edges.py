@@ -9,7 +9,7 @@ film between two slots of one fight. So:
   scraps   less than SCRAP_S of a shot is not shown beside a black screen. It begins at the cut where the
            shot had just begun and ends at the cut where the shot is nearly over; of several cuts that
            near, at the furthest, and a flash behind that goes too. At the scan, before anybody asks what
-           is said in a scene.
+           is said in a scene. An end on a cut goes to the first picture that is the new shot's.
   joined   two black screens of scenes less than a slot apart are one. After plan.decide, because which
            scenes are black hangs on the level.
 
@@ -30,7 +30,7 @@ SCENES = ("nudity", "violence", "sexual")
 BLACK = (dialogue.SOUND_ON, dialogue.SOUND_OFF)
 SCRAP_S = 1.5
 FLASH_S = 0.5                   # a whole shot shorter than this is no shot...
-FLASHES_S = 2.5                 # ...and goes too, but never further than this from where the edge was
+FLASHES_S = 2.5                 # ...and goes too, whole, where it begins no further than this from where the edge was
 
 LOOK_S = 0.5                    # a still every half second...
 FURTHEST_S = 6.0                # ...for a slot at most, whatever is there
@@ -62,17 +62,35 @@ def _begins(a, shots, fps):
     """PURE. The furthest cut before it that is less than SCRAP_S away, or where it is; and over the flashes before that."""
     to = min([a] + [cut for cut, _end in shots if a - SCRAP_S * fps < cut <= a])
     for start, end in reversed(shots):
-        if end == to and end - start < FLASH_S * fps and a - start <= round(FLASHES_S * fps):
+        if end == to and end - start < FLASH_S * fps and a - end <= round(FLASHES_S * fps):
             to = start
     return to
 
 
-def _ends(b, shots, fps):
+def _by_frame(scores):
+    """PURE. The map's "cuts" ([[frame, score]], how much each picture differs from the one before) as a dict."""
+    try:
+        return dict((int(f), float(s)) for f, s in scores or [])
+    except (TypeError, ValueError):
+        return {}
+
+
+def _new_picture(at, shots, scores):
+    """PURE. Where a black screen that ends at a cut has to end for no picture of the old shot to be seen: at the
+    strongest score of the cut. shots.dedupe_cuts keeps the first of the pictures a cut scores over, which is right for a
+    black screen that begins there."""
+    for cut, _end in shots:
+        if 0 < cut <= at < cut + shots_mod.MIN_SHOT_FRAMES:
+            at = max(at, max(range(cut, cut + shots_mod.MIN_SHOT_FRAMES), key=lambda f: (scores.get(f, 0.0), -f)))
+    return at
+
+
+def _ends(b, shots, fps, scores):
     to = max([b] + [cut for _start, cut in shots if b <= cut < b + SCRAP_S * fps])
     for start, end in shots:
-        if start == to and end - start < FLASH_S * fps and end - b <= round(FLASHES_S * fps):
+        if start == to and end - start < FLASH_S * fps and start - b <= round(FLASHES_S * fps):
             to = end
-    return to
+    return _new_picture(to, shots, scores)
 
 
 def looked_for(m):
@@ -131,10 +149,11 @@ def _seen_until(row, said):
     return last, True
 
 
-def beyond(moments, shots, rate, ask):
+def beyond(moments, shots, rate, ask, scores=None):
     """Mutates the scenes whose mark is still seen right outside them, in the same shot. `ask([(frame, question)])`
     gives ({(frame, question): what the model says, or None}, what stood in the way). Returns {"rows": [a row an
     edge that moved: "edge", "was", "now", "label", "still": it was there to the last look], "looks", "why"}.
+    `scores`: the map's "cuts".
     Never raises: a look that fails leaves the edge where it is."""
     fps, record = _fps(rate), {"rows": [], "looks": 0, "why": ""}
     if not shots or fps <= 0:
@@ -153,14 +172,14 @@ def beyond(moments, shots, rate, ask):
     except Exception as e:                      # noqa: BLE001 - never what stops a film
         record["why"] = "it could not be looked at: %s" % e
         return record
-    half = int(round(LOOK_S * fps))
+    half, scores = int(round(LOOK_S * fps)), _by_frame(scores)
     for r in rows:
         last, _over = _seen_until(r, said)
         if not last:
             continue
         m, at, at_end = r["m"], r["frames"][last - 1], r["edge"] == "end"
         key, was = ("end_frame" if at_end else "start_frame"), _span(r["m"])
-        to = min(r["cut"], at + half) if at_end else max(r["cut"], at + 1 - half)
+        to = _new_picture(min(r["cut"], at + half), shots, scores) if at_end else max(r["cut"], at + 1 - half)
         if isinstance(m.get("vidangel"), dict):
             m["vidangel"].setdefault("marked", list(was))
         record["rows"].append({"edge": r["edge"], "was": m[key], "now": to, "label": m.get("label"),
@@ -169,19 +188,20 @@ def beyond(moments, shots, rate, ask):
     return record
 
 
-def scraps(moments, shots, rate):
+def scraps(moments, shots, rate, scores=None):
     """Mutates the scenes among `moments`; returns [{"edge", "was", "now", "label"}], a row an edge that moved.
     What VidAngel's slots allow stays beside it (`vidangel.marked`). An edge moves once, to the furthest cut
     that near, and on over whole shots under FLASH_S: a shot of a few pictures left beside a black screen is a
-    flash. Without an end to that a black screen would eat its way through a fight that is cut fast."""
-    fps, moved = _fps(rate), []
+    flash. Without an end to that a black screen would eat its way through a fight that is cut fast.
+    `scores`: the map's "cuts"; without them an end stays at the first picture of its cut."""
+    fps, moved, scores = _fps(rate), [], _by_frame(scores)
     if not shots or fps <= 0:
         return moved
     for m in moments or []:
         span = _span(m) if isinstance(m, dict) and m.get("category") in SCENES else None
         if span is None:
             continue
-        now = _begins(span[0], shots, fps), _ends(span[1], shots, fps)
+        now = _begins(span[0], shots, fps), _ends(span[1], shots, fps, scores)
         if now == span:
             continue
         m["start_frame"], m["end_frame"] = now
