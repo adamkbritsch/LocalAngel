@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Tests for engine/debugreel.py — a finished edition cut down to what was changed (2026-12-27).
 Only the planning is tested: the encode is ffmpeg's."""
+import os
+import subprocess
 import tempfile
 import unittest
 
@@ -573,14 +575,35 @@ class CommandTests(unittest.TestCase):
 
     def test_the_joined_picture_is_stamped_at_the_frame_rate_never_appended(self):
         """MEASURED 2026-12-27: `a.mkv + b.mkv` left a stalled frame at every join."""
-        cmd = debugreel.build_join_command("/p.hevc", "/j.mkv", RATE, mkvmerge="mkvmerge")
+        cmd = debugreel.build_join_command(["/p.hevc", "/q.hevc"], "/j.mkv", RATE, mkvmerge="mkvmerge")
         self.assertEqual(cmd[cmd.index("-o") + 1], "/j.mkv")
         self.assertEqual(cmd[cmd.index("--default-duration") + 1], "0:24/1fps")
-        self.assertEqual(cmd[-1], "/p.hevc")
+        self.assertEqual(cmd[-4:], ["(", "/p.hevc", "/q.hevc", ")"])       # one picture, never a second copy of it on the disk
         self.assertNotIn("+", cmd)
         self.assertNotIn("--chapters", cmd)
-        film = debugreel.build_join_command("/p.hevc", "/j.mkv", "24000/1001")
+        film = debugreel.build_join_command(["/p.hevc"], "/j.mkv", "24000/1001")
         self.assertEqual(film[film.index("--default-duration") + 1], "0:24000/1001fps")
+
+    @unittest.skipUnless(os.path.exists(debugreel.FFMPEG) and os.path.exists(debugreel.MKVMERGE), "ffmpeg and mkvmerge")
+    def test_the_clips_are_the_same_file_as_one_joined_picture(self):
+        with tempfile.TemporaryDirectory() as d:
+            clips = [os.path.join(d, "%d.hevc" % i) for i in range(3)]
+            for i, c in enumerate(clips):
+                subprocess.run([debugreel.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=24:d=%d" % (i + 1),
+                                "-c:v", "libx265", "-x265-params", "log-level=none:repeat-headers=1", c], check=True)
+            whole = os.path.join(d, "whole.hevc")
+            with open(whole, "wb") as out:
+                for c in clips:
+                    with open(c, "rb") as f:
+                        out.write(f.read())
+            made = []
+            for name, given in (("a.mkv", clips), ("b.mkv", [whole])):
+                cmd = debugreel.build_join_command(given, os.path.join(d, name), RATE)
+                subprocess.run(cmd[:1] + ["--deterministic", "1"] + cmd[1:], check=True, capture_output=True)
+                with open(os.path.join(d, name), "rb") as f:
+                    made.append(f.read())
+            self.assertGreater(len(made[0]), 1000)
+            self.assertEqual(made[0], made[1])
 
     def test_the_sound_is_joined_sample_for_sample_and_encoded_once(self):
         self.assertEqual(debugreel.sound_list_text(["/w/a.wav", "/it's/b.wav"]),

@@ -67,6 +67,7 @@ import sys
 import tempfile
 import textwrap
 
+import procs
 import starred
 import timing
 import versions
@@ -617,13 +618,13 @@ def build_clip_command(edition, clip, rate, out, encoder, pq, ffmpeg=None, size=
     return cmd
 
 
-def build_join_command(picture, out, rate, mkvmerge=None):
-    """PURE. The joined picture stream put in a container with every frame stamped at the
-    frame rate. Chapters, labels and sound go on afterwards (build_finish_command): where each
+def build_join_command(clips, out, rate, mkvmerge=None):
+    """PURE. The clips' pictures, read as the one stream they are together (render.build_mux_command
+    does the same), put in a container with every frame stamped at the frame rate. Chapters, labels and sound go on afterwards (build_finish_command): where each
     part lands is read from this file, not predicted."""
     num, den = _rate(rate)
     return [mkvmerge or MKVMERGE, "-q", "-o", out, "--default-duration",
-            "0:%d/%dfps" % (num, den), picture]
+            "0:%d/%dfps" % (num, den), "("] + list(clips) + [")"]
 
 
 def sound_list_text(paths):
@@ -867,9 +868,10 @@ def build(films, out, work=None, encoder=None, say=print):
         parts.append(part)
         counts.append((card["frames"], frames))
         say("  %d/%d  %s" % (i, len(plan), chapter_name(c, rate)))
-    picture = pass2.concat_segments(parts, os.path.join(work, "picture.hevc"))
+    if not procs.allow_files(len(parts) + pass2.SPARE_FILES):
+        return False, "%d clips are more files than this machine lets LocalAngel open at once" % len(parts)
     joined = os.path.join(work, "joined.mkv")
-    r = subprocess.run(build_join_command(picture, joined, rate), capture_output=True, text=True)
+    r = subprocess.run(build_join_command(parts, joined, rate), capture_output=True, text=True)
     # mkvmerge exits 1 on a warning and still writes the file; 2 is a failure.
     if r.returncode not in (0, 1) or not os.path.isfile(joined):
         return False, "the clips did not join: %s" % ((r.stdout or r.stderr or "").strip()[-300:])
