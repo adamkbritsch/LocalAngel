@@ -271,7 +271,7 @@ def ftp_walk_files(ftp, base, depth=3, strict=False):
     base = base.rstrip("/")
     entries = None
     try:
-        entries = [ (n, f) for n, f in ftp.mlsd(base) if n not in (".", "..") ]
+        entries = [ (n, f) for n, f in transfer.mlsd(ftp, base) if n not in (".", "..") ]
     except ftplib.error_perm:
         entries = None
     except ftplib.all_errors:
@@ -287,7 +287,7 @@ def ftp_walk_files(ftp, base, depth=3, strict=False):
                 out.append((base, name))
     else:
         try:
-            names = ftp.nlst(base)
+            names = transfer.nlst(ftp, base)
         except ftplib.error_perm:
             return out            # empty or missing folder: [] from the caller's view
         for name in names:

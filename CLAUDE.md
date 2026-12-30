@@ -2438,6 +2438,9 @@ each a list, and so is the one folder every finished film goes to instead of bes
   `/api/settings`: a folder is read before it is kept, and the last one of a list stays.
 - **The NAS lists a folder that is not there as an empty one**, without an error. `folders.listed` steps into a folder
   that came back empty, which is refused when it is not there; list a library folder with that.
+- **It reads the path of a listing as a pattern**: a folder with `[ ] * ? { }` in its name was listed as itself, so a
+  show with a question mark had no episodes. `transfer.mlsd` and `transfer.nlst` step into such a folder first; never
+  call ftplib's own on a library folder.
 - **A change counts at once**: a folder just chosen is read on its own (`catalog.library`), one taken off leaves no
   title behind (`series.list_series`), and the page asks again for everything that says what is on the NAS. Films in
   the list keep their paths.

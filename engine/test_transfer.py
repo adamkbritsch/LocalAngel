@@ -1146,5 +1146,58 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(os.path.getsize(local), 100)
 
 
+class PatternNameTests(unittest.TestCase):
+    """The NAS reads the path of a listing as a pattern, and one it steps into as it is."""
+
+    class NAS:
+        TREE = {"/": ["TV"], "/TV": ["What Now? (2001)", "Plain (2002)"], "/TV/What Now? (2001)": ["Season 1", "a.mkv"],
+                "/TV/What Now? (2001)/Season 1": ["What Now S01E01.mkv", "What Now S01E02.mkv"], "/TV/Plain (2002)": ["b.mkv"]}
+
+        def __init__(self, mlsd=True):
+            self.at, self.speaks, self.steps = "/", mlsd, []
+
+        def _names(self, path):
+            if path and any(c in path for c in "[]*?{}"):
+                return [path.rsplit("/", 1)[-1]]
+            return self.TREE.get(path or self.at, [])
+
+        def mlsd(self, path=""):
+            if not self.speaks:
+                raise ftplib.error_perm("500 unknown command")
+            for n in self._names(path):
+                yield n, {"type": "file" if n.endswith(".mkv") else "dir", "size": "9"}
+
+        def nlst(self, *path):
+            return self._names(*path or ("",))
+
+        def cwd(self, path):
+            self.steps.append(path)
+            if path not in self.TREE:
+                raise ftplib.error_perm("550 no such folder")
+            self.at = path
+
+    SHOW = "/TV/What Now? (2001)"
+
+    def test_every_listing_shows_what_is_in_it(self):
+        for speaks in (True, False):
+            ftp = self.NAS(speaks)
+            self.assertEqual(transfer.ftp_listdir(ftp, self.SHOW), ["Season 1", "a.mkv"])
+            self.assertEqual([n for n, _s in transfer.ftp_listdir_sized(ftp, self.SHOW)], ["Season 1", "a.mkv"])
+            self.assertEqual([n for n, _s, _d in transfer.ftp_listdir_typed(ftp, self.SHOW)], ["Season 1", "a.mkv"])
+            self.assertEqual(ftp.at, "/", "and it stands at the top again")
+
+    def test_a_shows_episodes_are_found_in_it(self):
+        import series
+        self.assertEqual([n for _d, n in series.ftp_walk_files(self.NAS(), self.SHOW, strict=True)], ["What Now S01E01.mkv", "What Now S01E02.mkv", "a.mkv"])
+
+    def test_one_that_is_not_there_is_refused_and_a_plain_name_costs_no_step(self):
+        ftp = self.NAS()
+        with self.assertRaises(ftplib.error_perm):
+            transfer.ftp_listdir_typed(ftp, "/TV/Gone? (2003)")
+        ftp.steps = []
+        self.assertEqual(transfer.ftp_listdir(ftp, "/TV/Plain (2002)"), ["b.mkv"])
+        self.assertEqual(ftp.steps, [])
+
+
 if __name__ == "__main__":
     unittest.main()

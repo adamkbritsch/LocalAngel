@@ -16,6 +16,7 @@ import ftplib
 import hashlib
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -561,13 +562,36 @@ def _film_size(ftp, path):
     return n
 
 
+# THE NAS READS A LISTING'S PATH AS A PATTERN (measured 2026-12-30): a folder with one of these in its name was
+# listed as itself, one entry, and a show called "What?" had no episodes. Stepping into it takes the name as it is.
+_PATTERN = re.compile(r"[][*?{}]")
+
+
+def _within(ftp, path, listing):
+    ftp.cwd(path)
+    try:
+        return list(listing())
+    finally:
+        ftp.cwd("/")
+
+
+def mlsd(ftp, path):
+    """[(name, facts)]: ftp.mlsd of a folder, whatever its name. List a folder with this and nlst, never ftp's own."""
+    return _within(ftp, path, ftp.mlsd) if _PATTERN.search(path) else list(ftp.mlsd(path))
+
+
+def nlst(ftp, path):
+    """ftp.nlst of a folder, whatever its name."""
+    return _within(ftp, path, ftp.nlst) if _PATTERN.search(path) else ftp.nlst(path)
+
+
 def ftp_listdir(ftp, path):
     """Entry basenames in one FTP dir (MLSD preferred, NLST fallback)."""
     try:
-        return [n for n, _f in ftp.mlsd(path) if n not in (".", "..")]
+        return [n for n, _f in mlsd(ftp, path) if n not in (".", "..")]
     except ftplib.all_errors:
         try:
-            return [p.rsplit("/", 1)[-1] for p in ftp.nlst(path)]
+            return [p.rsplit("/", 1)[-1] for p in nlst(ftp, path)]
         except ftplib.all_errors:
             return []
 
@@ -577,7 +601,7 @@ def ftp_listdir_sized(ftp, path):
     anyway also answers "how big is it" with no extra round trip."""
     try:
         out = []
-        for name, facts in ftp.mlsd(path):
+        for name, facts in mlsd(ftp, path):
             if name in (".", ".."):
                 continue
             try:
@@ -602,7 +626,7 @@ def ftp_listdir_typed(ftp, path):
     2026-12-29 it was handed an empty one (a volume that timed out had no films on it)."""
     try:
         out = []
-        for name, facts in ftp.mlsd(path):
+        for name, facts in mlsd(ftp, path):
             if name in (".", ".."):
                 continue
             kind = (facts.get("type") or "").lower()
@@ -613,7 +637,7 @@ def ftp_listdir_typed(ftp, path):
             out.append((name, size, kind == "dir"))
         return out
     except ftplib.all_errors:
-        return [(p.rsplit("/", 1)[-1], 0, False) for p in ftp.nlst(path)]
+        return [(p.rsplit("/", 1)[-1], 0, False) for p in nlst(ftp, path)]
 
 
 SIDECAR_MAX_BYTES = 5000000      # a subtitle file is kilobytes; anything this big is not one
