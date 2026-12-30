@@ -183,6 +183,29 @@ class TrustTests(unittest.TestCase):
         self.assertEqual([b[:2] for b in got["box"]], [["Shown", "false"], ["Censored PG-13", "true"], ["Censored", "false"]])
         self.assertEqual([[w in b[2].split() for w in ("trust", "some")] for b in got["none"]], [[False, True], [True, True], [False, False]])
 
+    def test_a_scene_is_not_decided_before_the_film_is_processed(self):
+        """The rating decides then. Until then: no side chosen, and an estimate. By hand it can be set before and after (2026-12-30)."""
+        got = run(GROUPS + """const v = { key: "scene:f", kind: "scene", actions: ["keep", "filter"], default: "filter", tags: [
+            { id: "a", start: 1, default: "keep", judged: true, open: true, set: "fight" }, { id: "b", start: 2, default: "filter", judged: true, open: true, set: "fight" }, { id: "c", start: 3, default: "filter", judged: true, set: "fight" }] };
+          const [a, b, c] = v.tags, all = [v, G[0]], fight = { key: "fight", starts: { PG: "trust" }, without: { PG: false } };
+          const at = (p, g = v) => [g.tags.map((t) => (pick.undecided(p, g, t) ? null : pick.isOn(p, g, t))), pick.settingOf(p, all, fight, "PG")];
+          out.before = [at(none), pick.openIn(none, all), pick.openIn(none, [G[0]]), pick.openIn(none, all, "mild"), pick.rowOf(none, v)];
+          const same = pick.pressEntry(none, v, b, true), other = pick.pressEntry(same, v, a, true), both = pick.pressEntry(pick.pressEntry(none, v, a, false), v, b, true);
+          out.hand = [same.singles, at(same), other.singles, pick.pressEntry(other, v, a, false).singles, [both.singles, at(both)[1].about]];
+          out.again = [pick.pressEntry(same, v, b, true), pick.pressEntry(none, v, c, true), pick.pressEntry(pick.pressEntry(none, v, c, false), v, c, false)].map((p) => pick.equal(p, none));
+          const off = pick.setKind(none, v, false); out.off = [at(off), pick.pressEntry(off, v, a, true).singles, pick.equal(pick.pressEntry(pick.pressEntry(off, v, a, true), v, a, true), off)];
+          const g = { ...v, tags: [{ ...a, open: undefined, default: "filter", why: "He is tied up." }, { ...b, open: undefined, default: "keep", why: "A game." }, { ...c, why: "A child." }] }, read = (p) => [at(p, g)[0], g.tags.map((t) => pick.byRating(p, g, t))];
+          out.after = [read(none), pick.openIn(none, [g]), read(same), read(pick.pressEntry(none, g, g.tags[0], false)), pick.equal(pick.pressEntry(none, g, g.tags[0], true), none), pick.equal(pick.pressEntry(pick.pressEntry(none, g, g.tags[0], false), g, g.tags[0], false), none)];
+          out.says = [words.censored({ on: 19, all: 1112, about: true }, "PG-13"), words.censored({ on: 19, all: 112 }, "PG-13"), words.censored({ on: 3, all: 5, about: true }), words.sides(false), words.sides(true), words.LATER];""")
+        trust = {"all": 3, "on": 2, "about": True, "is": "trust"}
+        self.assertEqual(got["before"], [[[None, None, True], trust], True, False, False, "trust"], "a hard rule has settled the third")
+        self.assertEqual(got["hand"], [{"b": "filter"}, [[None, True, True], trust], {"a": "filter", "b": "filter"}, {"a": "keep", "b": "filter"}, [{"a": "keep", "b": "filter"}, False]],
+                         "set by hand is set, also where the estimate says the same")
+        self.assertEqual(got["again"], [True, True, True], "the side it was put on, pressed again, gives it back")
+        self.assertEqual(got["off"], [[[False] * 3, {"all": 3, "on": 0, "about": False, "is": False}], {"a": "filter"}, True], "off the middle position nothing is open")
+        self.assertEqual(got["after"], [[[True, False, True], [True] * 3], False, [[True, True, True], [True, False, True]], [[False, False, True], [False, True, True]], True, True])
+        self.assertEqual(got["says"], ["Censored PG-13: about 19 of 1,112", "Censored PG-13: 19 of 112", "about 3 of 5 censored", [[False, "Shown"], [True, "Censored"]], [[False, "Heard"], [True, "Censored"]], "Decided during processing"])
+
     def test_a_switch_says_what_happens_to_the_thing(self):
         """Shown or heard, censored by the rating, censored (2026-12-30); True, False and "trust" stay in the code."""
         got = run(GROUPS + """G[0].tags.forEach((t) => { t.set = "w"; }); G[1].tags.forEach((t) => { t.set = "v"; });

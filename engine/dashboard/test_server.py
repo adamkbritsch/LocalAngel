@@ -2158,66 +2158,47 @@ class DecideFirstTests(_Maps):
         self.assertEqual((step["status"], step["detail"]), ("done", "every default kept"))
 
 
-    def _reads(self, answers):
-        """The list and a reader for it: `answers` says of each round what he answers."""
+    def _scenes(self, answers=None, mark="a reader"):
+        """A list with two fights and one with a hard rule. `answers`: the reading that is kept of the film "f1"."""
         tags = [dict(self.TAGS[2], tag_id=n, leaf_id=14, root="Non-graphic Violence", mapped_to="violence", type="visual",
-                     description="A man punches a guard.", start=900 + n, end=905 + n) for n in (7, 8)]
-        for p in (mock.patch.object(server.reading, "MARK", "a reader"), mock.patch.object(server.vidangel, "DEFAULT_CACHE", self.d + "/lists"),
-                  mock.patch.dict(server.DECIDE_LOOKUPS, on=True), mock.patch.dict(server._UNREAD, clear=True),
-                  mock.patch.object(server.reading, "read", side_effect=answers)):
+                     description=said, start=900 + n, end=905 + n) for n, said in ((7, "A man punches a guard."), (8, "A man punches a guard."), (9, "A man beats a young child."))]
+
+        def kept(tags, lx=None, folder=None, of=None):
+            return server.reading.attached(tags, answers, lx) if answers is not None and of == "f1" else None
+        for p in (mock.patch.object(server.reading, "MARK", mark), mock.patch.object(server.reading, "kept", side_effect=kept),
+                  mock.patch.object(server.reading, "film"), mock.patch.object(server.reading, "read"), mock.patch.object(server.plan_mod, "_graded", return_value="PG")):
             p.start()
             self.addCleanup(p.stop)
-        return lambda path, runtime: ({"tags": tags}, {"title": "A Film", "year": 2001, "reason": None})
 
-    def _violence(self, view):
-        return [t["choice"] for g in view["groups"] for t in g["tags"]]
+        def view(**kw):
+            got = server.plan_view(self.PATH, fetch=lambda path, runtime: ({"tags": tags}, {"title": "A Film", "year": 2001, "reason": None}), **kw)
+            return [(t["choice"], t.get("open"), t.get("why")) for g in got["groups"] for t in g["tags"]]
+        return view
 
-    def test_the_counts_are_the_sentences_until_the_film_is_read_and_then_the_readings(self):
+    def test_before_a_film_is_processed_nothing_is_decided_and_nobody_is_asked(self):
+        """The counts are the sentences' estimate. What stands under a hard rule is censored whatever comes (2026-12-30)."""
+        view = self._scenes({"7": {"stays": "G", "why": "A game."}})
         self._queue(decide="needed")
-        go = threading.Event()
+        self.assertEqual(view(), [("keep", True, None), ("keep", True, None), ("filter", None, None)])
+        self.assertEqual(view(tier="G"), [("filter", True, None), ("filter", True, None), ("filter", None, None)])
+        server.reading.kept.assert_not_called()
+        self._queue(decide="needed", fingerprint="another")
+        self.assertEqual(view(), [("keep", True, None), ("keep", True, None), ("filter", None, None)], "a film made before there was a reader has none")
+        for nobody in (server.reading.film, server.reading.read):
+            nobody.assert_not_called()
 
-        def read(parts, abort=None, on_progress=None):
-            go.wait(10)
-            return {"7": {"stays": "PG", "why": "A fight."}, "8": {"stays": None, "why": "He cannot defend himself."}}, ""
-        fetch = self._reads(read)
-        with mock.patch.object(server.plan_mod, "_graded", return_value="PG"):
-            self.assertEqual(self._violence(server.plan_view(self.PATH, fetch=fetch)), ["keep", "keep"])
-            self.assertTrue(server.build_state()["queue"][0]["reading"], "the page says so meanwhile")
-            self.assertEqual(self._violence(server.plan_view(self.PATH, fetch=fetch)), ["keep", "keep"])
-            seen = [t for t in threading.enumerate() if t.name == "reading"]
-            self.assertEqual(len(seen), 1, "asked for twice and read once")
-            go.set()
-            seen[0].join(10)
-            self.assertFalse(server.build_state()["queue"][0]["reading"])
-            self.assertEqual(self._violence(server.plan_view(self.PATH, fetch=fetch)), ["keep", "filter"])
-            self.assertEqual(self._violence(server.plan_view(self.PATH, fetch=fetch, tier="G")), ["filter", "filter"])
-            self.assertEqual(server.reading.read.call_count, 1, "another level asks nobody again")
+    def test_after_it_every_scene_has_what_was_decided_and_why_at_every_level(self):
+        view = self._scenes({"7": {"stays": "PG", "why": "A fair fight."}, "8": {"stays": None, "why": "He cannot defend himself."}, "9": {"stays": None, "why": "A child."}})
+        self._queue(decide="needed", fingerprint="f1")
+        self.assertEqual(view(), [("keep", None, "A fair fight."), ("filter", None, "He cannot defend himself."), ("filter", None, "A child.")])
+        self.assertEqual([c for c, _open, _why in view(tier="G")], ["filter"] * 3)
+        self.assertEqual({c.kwargs["of"] for c in server.reading.kept.call_args_list}, {"f1"})
 
-    def test_a_film_that_could_not_be_read_goes_by_its_sentences_and_is_not_asked_all_the_time(self):
-        self._queue(decide="needed")
-        fetch = self._reads(lambda *a, **k: (None, "no room on the card"))
-        with mock.patch.object(server.plan_mod, "_graded", return_value="PG"):
-            t = server.read_soon(self.PATH, fetch(None, None)[0]["tags"])
-            t.join(10)
-            self.assertEqual(self._violence(server.plan_view(self.PATH, fetch=fetch)), ["keep", "keep"])
-            self.assertEqual(server.reading.read.call_count, 1)
-            self.assertFalse(server._READING)
-            server._UNREAD[self.PATH] -= server.READ_AGAIN_S
-            t = server.read_soon(self.PATH, fetch(None, None)[0]["tags"])
-            t.join(10)
-            self.assertEqual(server.reading.read.call_count, 2)
-
-    def test_only_a_film_on_the_list_is_read_and_only_by_somebody(self):
-        fetch = self._reads(lambda *a, **k: ({}, ""))
-        self.assertIsNone(server.read_soon("/M/Another (1999).mkv", fetch(None, None)[0]["tags"]))
-        self._queue(decide="needed")
-        with mock.patch.object(server.reading, "MARK", None):
-            self.assertIsNone(server.read_soon(self.PATH, fetch(None, None)[0]["tags"]))
-            self.assertIsNone(server.read_the_list())
-        with mock.patch.object(server, "plan_view") as view:
-            server.read_the_list().join(10)
-        view.assert_called_once_with(self.PATH)
-        server.reading.read.assert_not_called()
+    def test_with_nobody_to_read_no_reading_is_asked_for(self):
+        view = self._scenes({}, mark=None)
+        self._queue(decide="needed", fingerprint="f1")
+        self.assertEqual(view()[0], ("keep", True, None))
+        server.reading.kept.assert_not_called()
 
     def test_a_film_queued_before_the_choices_existed_is_asked_at_start(self):
         """Live 2026-12-27: Pulp Fiction was scanned the day before the choices existed, so its

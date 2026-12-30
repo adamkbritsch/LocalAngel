@@ -162,8 +162,12 @@ the switches START; the page shows every one.
     for the kinds of `plan.READ` on Trust and nowhere else, so nothing moves with Trust off. Without an answer it is filtered. A reading may be as strict as it
     likes and one level milder than the sentence at most, never where a hard rule stands (`reading.limited`), and what is on
     the floor (`plan.hard`) is filtered whatever anybody says. `plan.unjudged` is what is done without Trust.
-  - A film is read in the background once it is on the list (`server.read_soon`, one after the other); its page counts by
-    the sentences until then and says so beside the toggle. The scan has it as a step of its own, before anything is decided
+  - **NOTHING IS DECIDED BEFORE THE FILM IS PROCESSED** (decided 2026-12-30). For the page nobody reads: until the film's own reading is
+    kept (`reading.kept(..., of=` the queue record's `fingerprint`)) a scene a reading answers for is `open` (`plan.summary`), has no side chosen and
+    says "Decided during processing", and the counts of its row, setting and shelf say "about": the sentences' estimate and what is set by hand.
+    What a hard rule holds is censored at once. After it each has its `why`. An entry set by hand there is kept also where it agrees
+    (`picks.given`); its side pressed again gives it back. A film made before has no reading: open, and as finished as it was.
+    The scan has the reading as a step of its own, before anything is decided
     ("Read the scenes", only where something is on Trust: `plan.weighs`): no reading, no decision, and the film says why.
   - **NOBODY READS YET** (`reading.MARK` None): `read` is a stand-in with the sentences' answers, and page and scan go by the
     sentences; the step is in no film's list (`server._pipeline_view`). Whoever writes the real one replaces its body and sets MARK.

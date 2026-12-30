@@ -142,8 +142,9 @@ export const SETTING_SAYS = {
 };
 export const sillySays = (on) => `A muted swear word becomes ${on ? "a silly one instead of a plain one" : "a plain one instead of a silly one"}.`;
 
-/// Beside the Trust toggle while the film's scenes are read (reading.py): until then every sentence is judged by itself.
-export const READING = "Reading the scenes in their order. The counts can still change.";
+/// What stands beside a scene the rating decides on, until the film is processed, and beside one he decided himself.
+export const LATER = "Decided during processing";
+export const BY_HAND = "Set by hand";
 
 /// A gunshot behind a black screen (plan.no_shots). Sounds to choose from, not on and off: "Gunshots, on" would say that
 /// they are heard.
@@ -155,14 +156,18 @@ export const shotsSay = (is) => (is === true ? "Behind a black screen, a gunshot
 export const WORDINGS = [["G", "Gentle", "A man hurts another man."], ["PG", "Plain", "A man stabs another man."], ["PG-13", "Exact", "A man stabs another man in the chest."]];
 
 export const EVERY_LEVEL = "Censored at every level: slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; nudity and sex.";
-export const modeSays = (level) => `Where a switch stands on ${byRating(level).replace("-", "-\u2060")}, LocalAngel weighs each one for that rating and censors what is too much for it, and what it is not sure of.`;
+export const modeSays = (level) => `Where a switch stands on ${byRating(level).replace("-", "-\u2060")}, LocalAngel weighs each one for that rating and censors what is too much for it, and what it is not sure of. Violence, gore, drugs and medical scenes are decided while the film is processed; until then their numbers are an estimate.`;
 
 /// The positions of a filter's switch are called by what happens to the thing (decided 2026-12-30): left in, it is seen or
 /// heard, and the one where the rating decides is "Censored" with the rating's name. In the code they stay false, "trust" and true.
 export const leftIn = (heard) => (heard ? "Heard" : "Shown");
+export const sides = (heard) => [[false, leftIn(heard)], [true, "Censored"]];
 export const positions = (heard, level) => [[false, leftIn(heard)], ["trust", byRating(level)], [true, "Censored"]];
 /// The toggle beside the levels, which puts the switches there that start there.
 export const selective = (level) => `Selective AI Censoring - ${level}`;
 export const byRating = (level) => `Censored ${level}`;
-export const censored = (x, level) => (level ? `${byRating(level)}: ${x.on} of ${x.all}` : `${x.on} of ${x.all} censored`);
+export function censored(x, level) {
+  const n = `${x.about ? "about " : ""}${x.on.toLocaleString("en-US")} of ${x.all.toLocaleString("en-US")}`;
+  return level ? `${byRating(level)}: ${n}` : `${n} censored`;
+}
 export const SILLY = [[false, "Plain"], [true, "Silly"]];

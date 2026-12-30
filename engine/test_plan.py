@@ -895,6 +895,18 @@ class TrustTests(unittest.TestCase):
         self.assertIs(plan.renewed(new, MARKED, LX, "PG"), new)
         self.assertEqual(old["tags"], {}, "the old one is not written over")
 
+    def test_the_page_is_told_which_scenes_are_not_decided_yet_and_why_the_others_were(self):
+        """Open is what a reading answers for and no hard rule has settled (2026-12-30)."""
+        rows = lambda tags: {t["id"]: t for g in plan.summary(tags, "PG", LX) for t in g["tags"]}
+        asked = {str(t["tag_id"]) for t in MARKED if plan.read_for(plan.group_of(t))}
+        hard = {str(t["tag_id"]) for t in MARKED if plan.hard(t, plan.group_of(t))}
+        before = rows(MARKED)
+        self.assertEqual({k for k, t in before.items() if t.get("open")}, asked - hard)
+        self.assertTrue(asked - hard and asked < set(before), "the list here has both")
+        self.assertFalse([k for k, t in before.items() if "why" in t])
+        after = rows([dict(t, read={"stays": "PG", "why": "A game."}) if str(t["tag_id"]) in asked else t for t in MARKED])
+        self.assertEqual(({k for k, t in after.items() if "why" in t}, [k for k, t in after.items() if t.get("open")]), (asked, []))
+
     def test_the_page_is_told_what_trust_does_and_what_is_done_without(self):
         with mock.patch.object(plan, "_graded", return_value="PG"):
             rows = {l: {t["id"]: t for g in plan.summary(MARKED, l, LX) for t in g["tags"]} for l in LEVELS}

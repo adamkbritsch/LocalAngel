@@ -709,7 +709,8 @@ def summary(tags, tier, lx):
     default, "set": the setting it stands under (setting_of), "judged": True where the level starts it on Trust, "trust"
     and "plain": what Trust does with it at this level and what is done without, each only where it is not the default,
     and "seen": True on such an entry, "said": True where it is in the sound too, "symbol": True where it
-    is a flag or a costume and no word} (VidAngel's seconds: each is the start of a 6-second slot; `description` is what a person
+    is a flag or a costume and no word, "open": True where a reading of the film has to decide it on Trust and there is none, "why": the
+    reading's one sentence where there is one} (VidAngel's seconds: each is the start of a 6-second slot; `description` is what a person
     there wrote of it, "" when nothing; `default` is where this level starts it). The row's own
     `default` is on where any of its entries is. `locked` is always False now and is kept only so an older app
     still reads the row: every filter has a switch (user-dictated 2026-12-27), and the scan cards
@@ -739,6 +740,11 @@ def summary(tags, tier, lx):
             entry = row["tags"][-1]
             if _weighed(g) and _start(_weighed(g), tier) == TRUST:
                 entry["judged"] = True
+            if read_for(g):
+                if isinstance(t.get("read"), dict):
+                    entry["why"] = str(t["read"].get("why") or "")
+                elif not hard(t, g):
+                    entry["open"] = True
             for name, does in (("trust", _does(g, judged(t, g, lx, tier))), ("plain", starts(t, g, lx, tier, False))):
                 if does != entry["default"]:
                     entry[name] = does

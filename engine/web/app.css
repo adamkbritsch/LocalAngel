@@ -193,7 +193,6 @@ input[type="search"]::-webkit-search-decoration { display: none; }
 .level > span { font-size: 15px; color: var(--soft); }
 .level > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 26px; }
 .level .labelled { white-space: nowrap; }
-.level .in-order { display: flex; align-items: center; gap: 9px; font-size: 14px; color: var(--soft); }
 /* What a level changes: a switch each. */
 .moves { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 28px; align-content: start; }
 .moves > * { grid-column: 1 / -1; }
@@ -231,6 +230,13 @@ input[type="search"]::-webkit-search-decoration { display: none; }
 .entries.told { grid-template-columns: minmax(0, 1fr); }
 .entries.told > * { grid-template-columns: minmax(0, 1fr) auto; align-items: center; justify-items: start; gap: 12px; padding: 8px 12px; text-align: left; line-height: 1.35; }
 .entries small { font-size: 13px; white-space: nowrap; }
+/* Scenes the rating decides on: what happens, what was decided and why, and the two sides. */
+.entries.sided > * { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.entries.sided > * > div:first-child { flex: 999 1 200px; min-width: 0; display: grid; gap: 2px; }
+.entries.sided .three { flex: 1 0 auto; }
+.entries.sided small { white-space: normal; color: var(--dim); }
+.entries.sided small.gold { color: var(--trust); }
+.entries.sided .fixed { font-size: 13px; }
 .entries > .seen { grid-column: 1 / -1; }
 .entries.told > .seen { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .entries > .on, .entries > [aria-pressed="true"] { background: var(--chosen); border-color: var(--dim); color: var(--lit); }

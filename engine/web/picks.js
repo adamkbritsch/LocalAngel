@@ -11,6 +11,14 @@ export const TRUST = "trust";
 export const total = (g) => Math.max((g.tags || []).length, g.count || 0);
 export const onAction = (g) => (g.actions || []).find((a) => a !== "keep") || "filter";
 
+/// Is an entry the rating's own to decide: a scene the film's reading answers for (`open` before, `why` after it), standing on
+/// Trust? What he sets there by hand is kept even where the estimate says the same.
+const given = (p, g, t) => (!!t.open || t.why !== undefined) && (g.key in p.kinds ? p.kinds[g.key] === TRUST : weighed(p, t));
+export const byRating = (p, g, t) => given(p, g, t) && !(t.id in p.singles);
+/// Not decided yet: that happens while the film is processed, and what its switches say until then is an estimate.
+export const undecided = (p, g, t) => !!t.open && byRating(p, g, t);
+export const openIn = (p, groups, key) => groups.some((g) => (g.tags || []).some((t) => (key === undefined || t.set === key) && undecided(p, g, t)));
+
 /// As the engine has them (plan_view's `plan`).
 export const fromPlan = (plan) => ({ kinds: { ...((plan || {}).groups || {}) }, singles: { ...((plan || {}).tags || {}) }, set: { ...((plan || {}).set || {}) } });
 
@@ -66,7 +74,7 @@ export function rowOf(p, g) {
 function tidy(p, g) {
   const tags = g.tags || [];
   if (g.key in p.kinds && (p.kinds[g.key] === TRUST) !== starting(p, g)) return p;
-  if (!(tags.length ? tags.every((t) => entryOf(p, g, t) === starts(p, g, t)) : p.kinds[g.key] === (g.default || "keep"))) return p;
+  if (!(tags.length ? tags.every((t) => entryOf(p, g, t) === starts(p, g, t) && !(t.id in p.singles && given(p, g, t))) : p.kinds[g.key] === (g.default || "keep"))) return p;
   const next = { ...p, kinds: { ...p.kinds }, singles: { ...p.singles } };
   delete next.kinds[g.key];
   for (const t of tags) delete next.singles[t.id];
@@ -90,14 +98,23 @@ export function shelfOf(p, rows) {
 export function setEntry(p, g, t, on) {
   const want = on ? onAction(g) : "keep";
   const singles = { ...p.singles };
-  if (want === (kindOf(p, g, t) || starts(p, g, t))) delete singles[t.id]; else singles[t.id] = want;
+  if (!given(p, g, t) && want === (kindOf(p, g, t) || starts(p, g, t))) delete singles[t.id]; else singles[t.id] = want;
+  return tidy({ ...p, kinds: { ...p.kinds }, singles }, g);
+}
+
+/// A press on one of an entry's two sides puts it there by hand. The side it was put on, pressed again, gives it back.
+export function pressEntry(p, g, t, on) {
+  if (undecided(p, g, t) || isOn(p, g, t) !== on) return setEntry(p, g, t, on);
+  if (!(t.id in p.singles)) return p;
+  const singles = { ...p.singles };
+  delete singles[t.id];
   return tidy({ ...p, kinds: { ...p.kinds }, singles }, g);
 }
 
 /// Where `level` starts a setting `s` ({key, starts, without: {level: true, false, "trust"}}, plan.started), by the toggle.
 const startOf = (p, s, level) => ((p.set.trust === false ? s.without : s.starts) || {})[level];
 
-/// How one setting stands: {all, on, is: true, false or "trust"}. It is where it was put, whatever single entries were
+/// How one setting stands: {all, on, about: `on` is an estimate, is: true, false or "trust"}. It is where it was put, whatever single entries were
 /// switched under it: `on` of `all` says the rest. Only where the kinds it is made of were all switched whole, and alike,
 /// does it stand as they do.
 export function settingOf(p, groups, s, level) {
@@ -105,7 +122,7 @@ export function settingOf(p, groups, s, level) {
   const whole = new Set();
   for (const g of groups) for (const t of g.tags || []) if (t.set === s.key) { all += 1; if (isOn(p, g, t)) on += 1; whole.add(g.key in p.kinds && !(t.id in p.singles) ? rowOf(p, g) : null); }
   const [alike] = whole;
-  return { all, on, is: whole.size === 1 && alike !== null ? alike : p.set[s.key] ?? startOf(p, s, level) ?? false };
+  return { all, on, about: openIn(p, groups, s.key), is: whole.size === 1 && alike !== null ? alike : p.set[s.key] ?? startOf(p, s, level) ?? false };
 }
 
 /// Moves every entry under the setting, and takes back what he had switched there singly. A kind he had switched
