@@ -6,7 +6,7 @@
 
 :root {
   --bg: #0a0a0a; --card: #1a1a1a; --well: #262626; --chosen: #333; --line: #3a3a3a; --edge: #555;
-  --ink: #f5f5f5; --soft: #c0c0c0; --dim: #a0a0a0; --lit: #fff; --bad: #ff7a70;
+  --ink: #f5f5f5; --soft: #c0c0c0; --dim: #a0a0a0; --lit: #fff; --bad: #ff7a70; --trust: #f6d046;
   --r: 6px; --press: 44px; --side: 16px; --tabs: 56px;
   --safe-t: env(safe-area-inset-top); --safe-b: env(safe-area-inset-bottom);
   --safe-l: env(safe-area-inset-left); --safe-r: env(safe-area-inset-right);
@@ -99,6 +99,14 @@ main { min-width: 0; padding: 0 var(--side); }
 .switch[aria-checked="mixed"] span { border-color: var(--lit); display: grid; place-items: center; }
 .switch[aria-checked="mixed"] span::before { background: var(--lit); height: 6px; border-radius: 3px; }
 
+/* TRUST IS GOLD, the one state that is a hue (decided 2026-12-30): the position itself, and what stands on it. The word is always there too. */
+.switch.gold span { border-color: var(--trust); }
+.switch.gold[aria-checked="true"] span { background: var(--trust); }
+.switch.gold[aria-checked="mixed"] span::before { background: var(--trust); }
+.switch.labelled { width: auto; display: flex; align-items: center; gap: 9px; padding: 0 2px; }
+.switch b { font-size: 15px; font-weight: 600; color: var(--soft); }
+.switch.gold b, .moves .count.gold, .shelf-head .count.gold, .kind .opens .count.gold, .kind.on .fixed.gold { color: var(--trust); }
+
 .choice { display: inline-flex; border: 1px solid var(--edge); border-radius: var(--r); background: var(--well); overflow: hidden; max-width: 100%; }
 .choice button { min-height: 42px; padding: 0 14px; font-size: 14px; font-weight: 550; color: var(--soft); white-space: nowrap; flex: 1 1 auto; text-align: center; }
 .choice button + button { border-left: 1px solid var(--edge); }
@@ -106,6 +114,11 @@ main { min-width: 0; padding: 0 var(--side); }
 .choice button[aria-checked="true"], .choice button[aria-pressed="true"] { background: var(--lit); color: #000; }
 .choice button:focus-visible { outline-offset: -4px; }
 .choice button[aria-checked="true"]:focus-visible, .choice button[aria-pressed="true"]:focus-visible { outline-color: #000; }
+.choice.three { flex: none; }
+.choice.three button { min-width: 44px; min-height: 44px; padding: 0 10px; }
+.choice .some { box-shadow: inset 0 -3px 0 var(--lit); color: var(--lit); }
+.choice .trust.some { box-shadow: inset 0 -3px 0 var(--trust); color: var(--trust); }
+.choice .trust[aria-checked="true"] { background: var(--trust); }
 .choice.pill { border-radius: 22px; }
 .choice.pill button { padding: 0 18px; }
 
@@ -177,6 +190,7 @@ input[type="search"]::-webkit-search-decoration { display: none; }
 .card:has(> .card-head:only-child) { padding-bottom: 8px; }
 .level { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-bottom: 4px; }
 .level > span { font-size: 15px; color: var(--soft); }
+.level > div { display: flex; align-items: center; gap: 26px; }
 /* What a level changes: a switch each. */
 .moves { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 28px; align-content: start; }
 .moves > * { grid-column: 1 / -1; }
@@ -424,8 +438,8 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
   .card { margin: 0; border-width: 1px; }
   .shelf { background: var(--bg); border: 1px solid var(--line); padding: 10px 14px 14px; }
   .moves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .shelves { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto 1fr; align-items: start; }
-  .shelf:nth-child(-n + 2) { grid-row: span 2; }
+  .shelves { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto 1fr; align-items: start; }  /* three beside each other leave a name 90 px next to its three positions */
+  .shelf:first-child { grid-row: span 3; }
   .entries { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); font-size: 13px; }
   .entries.scenes { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); }
   .entries.words { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
@@ -460,7 +474,7 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
   .switch span { width: 38px; height: 22px; border-radius: 11px; padding: 2px; }
   .switch span::before { width: 16px; height: 16px; }
   .switch[aria-checked="true"] span::before { transform: translateX(16px); }
-  .choice button { min-height: 32px; }
+  .choice button, .choice.three button { min-height: 32px; }
   .entries > * { min-height: 30px; }
   .genres a { min-height: 32px; }
   .files button { min-height: 38px; }

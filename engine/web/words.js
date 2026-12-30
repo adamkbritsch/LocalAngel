@@ -113,13 +113,13 @@ export function madeAt(levels) {
   return l.length ? `Filtered at ${l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0]}` : "Filtered edition written";
 }
 
-/// What each level starts the switches at (plan.starts). Read off engine/lexicon.TIERS, engine/levels.py and
-/// plan.SCENES_OFF_BY_DEFAULT / ROWS_OFF_BY_DEFAULT: move one and move the other.
+/// What each level starts the switches at (plan.starts). Read off engine/lexicon.TIERS, engine/levels.py, plan.SETTINGS
+/// and plan.SCENES_OFF_BY_DEFAULT / ROWS_OFF_BY_DEFAULT: move one and move the other.
 export const LEVELS = ["G", "PG", "PG-13"];
 export const LEVEL_SAYS = {
   "G": "Every listed word is muted, and every marked scene is a black screen, kisses included. Violence that is only heard or talked about stays where it is no more than a threat, a gunshot or a fall.",
-  "PG": "Mutes slurs, God, Jesus, godd**n, sexual words, b***h, s**t and stronger; d**n, h**l, a*s, p**s and c**p stay. Every marked scene is a black screen except a kiss described as nothing more. Violence that is only heard or talked about stays, and so does other marked talk unless it is crude or tells how somebody took their own life.",
-  "PG-13": "Mutes slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; God, d**n, s**t, b***h, a*s, p**s, c**p and h**l stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence, immodesty and kissing stay where nothing worse is described.",
+  "PG": "Mutes slurs, God, Jesus, godd**n, sexual words, b***h, s**t and stronger; d**n, h**l, a*s, p**s and c**p stay. Every marked scene is a black screen except a kiss described as nothing more and, with Trust on, the violence, drugs and medical scenes that are mild enough for PG. Violence that is only heard or talked about stays, and so does other marked talk unless it is crude or tells how somebody took their own life.",
+  "PG-13": "Mutes slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; God, d**n, s**t, b***h, a*s, p**s, c**p and h**l stay. Nudity, sex and gore are black screens, and so are violence, drugs and medical scenes, except with Trust on for those that are mild enough for PG-13; immodesty and kissing stay where nothing worse is described.",
 };
 
 /// One line for each setting under the level (plan.SETTINGS): what stands under it.
@@ -130,19 +130,25 @@ export const SETTING_SAYS = {
   childish: "Name-calling and the like: stupid, butt, geez.",
   kissing: "A kiss that is described as nothing more.",
   clothes: "Cleavage, underwear and the like, with nobody naked.",
-  violence: "Fights and shootings with no blood or wounds described.",
+  violence: "Fights, threats and shootings with little or no blood.",
+  graphic: "Fights, stabbings and shootings with blood or wounds.",
+  gore: "Open wounds, severed parts and mangled bodies.",
+  drugs: "Drinking, smoking and drugs.",
+  medical: "Needles, operations, births, vomiting.",
+  marked: "Scenes that are marked under no heading.",
   heard_violence: "Threats to kill, and killings somebody speaks of.",
   crude_talk: "Crude remarks without a swear word.",
   talk: "Suicide, drugs and the like, only spoken of.",
 };
 export const sillySays = (on) => `A muted swear word becomes ${on ? "a silly one instead of a plain one" : "a plain one instead of a silly one"}.`;
 
-/// A gunshot behind a black screen (plan.no_shots). Two sounds to choose from, not on and off: "Gunshots, on" would say
-/// that they are heard.
-export const SHOTS = [["on", "Another sound"], ["off", "Soft"]];
-export const shotsSay = (on) => (on ? "Behind a black screen, a gunshot becomes another sound that fits what happens." : "Behind a black screen, a gunshot stays one, soft and far off.");
+/// A gunshot behind a black screen (plan.no_shots). Sounds to choose from, not on and off: "Gunshots, on" would say that
+/// they are heard.
+export const SHOTS = [[true, "Another sound"], ["trust", "Trust"], [false, "Soft"]];
+export const shotsSay = (is) => (is === "trust" ? "Behind a black screen, each gunshot sounds as it suits the level: as it is, soft and far off, or as another sound."
+  : is ? "Behind a black screen, a gunshot becomes another sound that fits what happens." : "Behind a black screen, a gunshot stays one, soft and far off.");
 
 /// How plainly a black screen says what happened (plan.wording): the same moment three times.
 export const WORDINGS = [["G", "Gentle", "A man hurts another man."], ["PG", "Plain", "A man stabs another man."], ["PG-13", "Exact", "A man stabs another man in the chest."]];
 
-export const EVERY_LEVEL = "Filtered at every level: slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; graphic violence, nudity, sex, drug use and medical scenes.";
+export const EVERY_LEVEL = "Filtered at every level: slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; nudity and sex. On Trust, LocalAngel weighs each one for the level and filters what is too much for it, and what it is not sure of.";

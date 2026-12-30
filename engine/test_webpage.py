@@ -33,7 +33,13 @@ GROUPS = """const G = [
 
 # The same with a setting on two of the entries: "2" stays at PG, "5" goes.
 SET = """G[0].tags[1].set = "mild"; G[1].tags[1].set = "fight";
-  const mild = { key: "mild", at: ["G"] }, fight = { key: "fight", at: ["G", "PG"] }, silly = { key: "silly", at: ["G"] };"""
+  const at = (...on) => ({ G: on.includes("G"), PG: on.includes("PG") }), setting = (key, starts, without = starts) => ({ key, starts, without });
+  const mild = setting("mild", at("G")), fight = setting("fight", at("G", "PG")), silly = setting("silly", at("G"));"""
+
+# "5" starts on Trust at PG, which keeps it; without Trust it is filtered.
+TRUST = SET + """Object.assign(G[1].tags[1], { default: "keep", judged: true, plain: "filter" }); Object.assign(G[0].tags[1], { trust: "mute" });
+  const cut = setting("fight", { G: true, PG: "trust" }, { G: true, PG: true }), shots = setting("shots", { G: true, PG: "trust" }, { G: true, PG: false }), all = [mild, cut, silly, shots];
+  const set = (p, x, l = "PG") => { const y = pick.settingOf(p, G, x, l); return [y.is, y.on, y.all]; };"""
 
 COMMON = ["damn", "shit", "bitch", "ass", "piss", "crap", "hell"]
 
@@ -91,7 +97,7 @@ class PicksTests(unittest.TestCase):
         self.assertEqual(got["none"], {"kinds": {}, "singles": {}, "set": {}}, "what was saved is not changed by moving a switch")
 
     def test_a_setting_shows_how_its_entries_stand_and_moves_them_all(self):
-        got = run(GROUPS + SET + """const is = (p, s, l) => { const x = { ...s, ...pick.settingOf(p, G, s, l) }; if (x.at !== s.at) throw "its levels are gone"; return [x.on, x.all, x.is]; };
+        got = run(GROUPS + SET + """const is = (p, s, l) => { const x = { ...s, ...pick.settingOf(p, G, s, l) }; if (x.starts !== s.starts) throw "its levels are gone"; return [x.on, x.all, x.is]; };
           out.none = [is(none, mild, "PG"), is(none, fight, "PG"), is(none, silly, "G"), is(none, silly, "PG")];
           const on = pick.moveSetting(none, G, mild, true, "PG"); out.on = [on, is(on, mild, "PG"), pick.onCount(on, G[0])];
           out.back = pick.moveSetting(on, G, mild, false, "PG");
@@ -100,7 +106,7 @@ class PicksTests(unittest.TestCase):
         self.assertEqual(got["none"], [[0, 1, False], [1, 1, True], [0, 0, True], [0, 0, False]])
         self.assertEqual(got["on"], [{"kinds": {}, "singles": {}, "set": {"mild": True}}, [1, 1, True], 3])
         self.assertEqual(got["back"], {"kinds": {}, "singles": {}, "set": {}}, "back where the level has it, it is one nobody moved")
-        self.assertEqual(got["one"], [{"2": "keep"}, [0, 1, False]], "one switched singly stands above its setting")
+        self.assertEqual(got["one"], [{"2": "keep"}, [0, 1, True]], "one switched singly stands above its setting, which stays where it was put")
         self.assertEqual(got["again"], got["on"][0], "and the setting's own press takes it back")
         self.assertEqual(got["silly"], [{"kinds": {}, "singles": {}, "set": {"silly": True}}, [0, 0, True], {"kinds": {}, "singles": {}, "set": {}}])
 
@@ -124,6 +130,58 @@ class PicksTests(unittest.TestCase):
         self.assertEqual((got["told"], got["own"]), (["G", "PG", "G"], {"silly": True}))
         self.assertEqual(got["level"], {"kinds": {}, "singles": {"4": "keep"}, "set": {}})
         self.assertEqual(got["same"], [False, True], "a moved setting is a change, and what is sent comes back the same")
+
+
+@unittest.skipUnless(NODE, "no node on this machine")
+class TrustTests(unittest.TestCase):
+    """Off, Trust and On (user-dictated 2026-12-30): what plan.py decides, before anything is sent."""
+
+    def test_a_setting_has_three_positions_and_trust_goes_by_the_engines_answers(self):
+        got = run(GROUPS + TRUST + """out.start = [set(none, cut), set(none, cut, "G"), set(none, shots)];
+          out.moved = [true, false, "trust"].map((v) => { const p = pick.moveSetting(none, G, cut, v, "PG"); return [p.set, set(p, cut), pick.rowOf(p, G[1])]; });
+          const m = pick.moveSetting(none, G, mild, "trust", "PG"); out.word = [m.set, set(m, mild), set(none, mild)];""")
+        self.assertEqual(got["start"], [["trust", 0, 1], [True, 0, 1], ["trust", 0, 0]])
+        self.assertEqual(got["moved"], [[{"fight": True}, [True, 1, 1], True], [{"fight": False}, [False, 0, 1], None], [{}, ["trust", 0, 1], "trust"]])
+        self.assertEqual(got["word"], [{"mild": "trust"}, ["trust", 1, 1], [False, 0, 1]], "one the level starts off can be put there")
+
+    def test_the_toggle_puts_the_five_on_trust_and_takes_everything_off_it(self):
+        got = run(GROUPS + TRUST + """const is = (p, l = "PG") => pick.trustIs(p, G, all, l), to = (p, on, l = "PG") => pick.trustAll(p, G, all, on, l);
+          const off = to(none, false), one = pick.moveSetting(none, G, cut, true, "PG"), hand = pick.setKind(pick.moveSetting(none, G, mild, "trust", "PG"), G[0], "trust");
+          out.none = [is(none), is(none, "G"), pick.trustIs(none, G, [mild, silly], "PG")];
+          out.off = [off, is(off), set(off, cut), set(off, shots)]; out.on = to(off, true); out.one = [is(one), to(one, true)];
+          out.hand = to(hand, false); const g = to(none, true, "G"); out.g = [g.set, is(g, "G"), to(g, false, "G").set];
+          out.keeps = to(pick.setEntry(pick.setKind(none, G[2], true), G[1], G[1].tags[0], false), false);""")
+        empty = {"kinds": {}, "singles": {}, "set": {}}
+        self.assertEqual(got["none"], [True, False, None], "on at PG, off at G, and not there where nothing stands under it")
+        self.assertEqual(got["off"], [dict(empty, set={"trust": False}), False, [True, 1, 1], [False, 0, 0]], "where the level has them without it")
+        self.assertEqual(got["on"], empty)
+        self.assertEqual(got["one"], ["part", empty], "partly on goes on for all of them")
+        self.assertEqual(got["hand"], dict(empty, set={"trust": False}), "what was put on Trust by hand goes back too")
+        self.assertEqual(got["g"], [{"fight": "trust", "shots": "trust"}, True, {}])
+        self.assertEqual(got["keeps"], {"kinds": {"sound:s": "mute"}, "singles": {"4": "keep"}, "set": {"trust": False}}, "what he switched otherwise stays")
+
+    def test_a_row_and_a_shelf_have_the_same_three_and_a_single_entry_is_stronger(self):
+        got = run(GROUPS + TRUST + """const row = (p, i) => [pick.rowOf(p, G[i]), pick.onCount(p, G[i])];
+          out.start = [0, 1, 2].map((i) => row(none, i)); const w = pick.setKind(none, G[0], "trust"); out.word = [w.kinds, row(w, 0)];
+          const one = pick.setEntry(w, G[0], G[0].tags[1], false); out.one = [one, row(one, 0)]; out.back = pick.setEntry(one, G[0], G[0].tags[1], true);
+          const all3 = (to) => { const p = pick.setShelf(none, G, to); return [pick.shelfOf(p, G), p.kinds]; }; out.shelf = [pick.shelfOf(none, G), all3("trust"), all3(true), all3(false)];
+          out.same = pick.setKind(none, G[1], "trust"); G[1].tags[1].default = "filter"; delete G[1].tags[1].plain; out.on = pick.setKind(none, G[1], true);""")
+        self.assertEqual(got["start"], [[None, 2], ["trust", 1], [False, 0]])
+        self.assertEqual(got["word"], [{"word:x": "trust"}, ["trust", 3]])
+        self.assertEqual(got["one"], [{"kinds": {"word:x": "trust"}, "singles": {"2": "keep"}, "set": {}}, ["trust", 2]])
+        self.assertEqual(got["back"], {"kinds": {"word:x": "trust"}, "singles": {}, "set": {}})
+        self.assertEqual(got["shelf"][0], {"is": None, "some": [True, "trust", False]}, "none of its own, and which there are")
+        self.assertEqual([s[0]["is"] for s in got["shelf"][1:]], ["trust", True, False])
+        self.assertEqual(got["same"], {"kinds": {}, "singles": {}, "set": {}}, "it stood there")
+        self.assertEqual(got["on"]["kinds"], {"scene:v": "filter"}, "On is another position than a Trust that happens to filter all")
+
+    def test_the_control_has_three_and_the_chosen_one_answers_too(self):
+        got = run(PAGE + """const said = [], box = dom.three("x", "trust", (v) => said.push(v)), none = dom.three("x", null, () => {}, { some: [false, "trust"] });
+          const of = (b) => b.kids.map((k) => [k.kids.join(""), k.at["aria-checked"], k.className || k.at.class || ""]);
+          for (const b of box.kids) b.onclick({ detail: 1 }); out.said = said; out.box = of(box); out.none = of(none);""")
+        self.assertEqual(got["said"], [False, "trust", True])
+        self.assertEqual([b[:2] for b in got["box"]], [["Off", "false"], ["Trust", "true"], ["On", "false"]])
+        self.assertEqual([[w in b[2].split() for w in ("trust", "some")] for b in got["none"]], [[False, True], [True, True], [False, False]])
 
 
 @unittest.skipUnless(NODE, "no node on this machine")
@@ -206,9 +264,9 @@ class WordsTests(unittest.TestCase):
                   "out.shown = Object.fromEntries(%s.map((w) => [w, words.starred(w)]));" % json.dumps(COMMON + ["goddamn", "fuck", "jesus", "christ"]))
         lx, says = lexicon.Lexicon(), got["says"]
         self.assertEqual(set(says), set(plan.SETTINGS) - {"silly", "shots"}, "every setting has its line, and no line is left over")
-        two = run("out.two = [[true, false].map(words.sillySays), [true, false].map(words.shotsSay)]; out.shots = words.SHOTS;")
-        self.assertEqual([len(set(t)) for t in two["two"]], [2, 2], "these two say what they do, on and off")
-        self.assertEqual(two["shots"], [["on", "Another sound"], ["off", "Soft"]])
+        two = run('''out.two = [[true, false].map(words.sillySays), [true, "trust", false].map(words.shotsSay)]; out.shots = words.SHOTS;''')
+        self.assertEqual([len(set(t)) for t in two["two"]], [2, 3], "these two say what they do, in each position")
+        self.assertEqual(two["shots"], [[True, "Another sound"], ["trust", "Trust"], [False, "Soft"]])
         self.assertEqual(got["again"], list(says.values()) + [got["every"]], "none names a swear word plainly")
         self.assertEqual(got["told"], ["G", "PG", "PG-13"])
         for word, shown in got["shown"].items():

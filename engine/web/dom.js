@@ -129,20 +129,26 @@ export function toggle(on, label, change) {
     onclick: (e) => { e.stopPropagation(); change(!on); } }, h("span"));
 }
 
-/// One over many: true, false or "part". Only a checkbox can say "mixed" to a screen reader.
-export function toggleMany(on, label, change) {
-  return h("button", { type: "button", role: "checkbox", class: "switch", "aria-checked": on === "part" ? "mixed" : String(!!on), "aria-label": label,
-    onclick: (e) => { e.stopPropagation(); change(on !== true); } }, h("span"));
+/// One over many: true, false or "part". Only a checkbox can say "mixed" to a screen reader. `gold`: what it switches
+/// stands on Trust. `named`: its label stands beside it.
+export function toggleMany(on, label, change, { gold, named } = {}) {
+  return h("button", { type: "button", role: "checkbox", class: "switch" + (gold ? " gold" : "") + (named ? " labelled" : ""), "aria-checked": on === "part" ? "mixed" : String(!!on),
+    "aria-label": label, onclick: (e) => { e.stopPropagation(); change(on !== true); } }, h("span"), named && h("b", null, label));
 }
 
 /// One of a few, all of them in sight. `again`: what a press on the one already picked does, where it does anything;
-/// the second click of a double click is none, nor is a key held down.
+/// the second click of a double click is none, nor is a key held down. An option's third is a class of its own.
 export function choice(label, options, now, pick, cls, again, going) {
-  return h("div", { class: "choice" + (cls ? " " + cls : ""), role: "radiogroup", "aria-label": label }, options.map(([value, name]) =>
-    h("button", { type: "button", role: "radio", "aria-checked": String(value === now), "aria-busy": going === value ? "true" : null,
+  return h("div", { class: "choice" + (cls ? " " + cls : ""), role: "radiogroup", "aria-label": label }, options.map(([value, name, own]) =>
+    h("button", { type: "button", role: "radio", class: own || null, "aria-checked": String(value === now), "aria-busy": going === value ? "true" : null,
       onkeydown: again && ((e) => { if (e.repeat && e.key !== "Tab") e.preventDefault(); }),
       onclick: (e) => { if (value !== now) pick(value); else if (again && !(e && e.detail > 1)) again(value); } }, name)));
 }
+
+/// The three positions of a setting that offers Trust. The one it stands on, pressed again, takes back what was
+/// switched under it. `some`: the positions there are where it stands on none of its own.
+export const three = (label, now, pick, { positions = [[false, "Off"], ["trust", "Trust"], [true, "On"]], some = [] } = {}) =>
+  choice(label, positions.map(([v, name]) => [v, name, [v === "trust" && "trust", some.includes(v) && "some"].filter(Boolean).join(" ")]), now, pick, "three", pick);
 
 export const button = (name, press, { lit, glyph, busy, cls, label } = {}) =>
   h("button", { type: "button", class: "btn" + (lit ? " lit" : "") + (cls ? " " + cls : ""), onclick: press, "aria-busy": busy ? "true" : null, "aria-label": label },

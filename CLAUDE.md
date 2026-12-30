@@ -126,15 +126,27 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   new one; everything else in it he moved, and it is kept (`plan.by_hand`; every function converts by itself).
   A level moves only what he did not switch.
 - **What a level changes is a list of settings, and each can be moved alone** (user-dictated 2026-12-29;
-  `plan.SETTINGS`): ten filters (strong, mild and childish swear words, God's name, kissing, revealing clothes,
-  milder violence, violence only heard, crude talk, talk about hard subjects), "Silly words", and the wording,
-  which is a level of its own (`plan.wording`: how plainly a line says what happened; it opens no filter).
+  `plan.SETTINGS`): the filters (strong, mild and childish swear words, God's name, kissing, revealing clothes, crude
+  talk, talk about hard subjects, violence only heard, and six that are a whole heading: non-graphic and graphic
+  violence, gore, drugs, medical, other marked scenes), "Silly words", gunshots, and the wording, which is a level of
+  its own (`plan.wording`: how plainly a line says what happened; it opens no filter).
+  - **Off, Trust, On** (decided 2026-12-30). On filters everything under it, Off nothing, and on TRUST the app decides
+    for each entry by how bad it is for the level that is set, and filters what it is not sure of. FIVE START THERE, at
+    PG and PG-13: both kinds of violence, drugs, medical, gunshots. Every other filter and every row can be put there
+    by hand; a single entry is on or off. Nudity and sex never start there.
+  - `plan.judged` is THE ONE CALL to the judge (`levels.grade`, against the level). What is on the floor
+    (`levels.FLOOR`: anybody who may be under 18, an assault, abuse and the rest) is filtered before the judge is asked.
+    A word, and what is only heard, goes by the level's own table. `plan.unjudged` is what is done without Trust.
+  - **The toggle beside the level** (`plan.trusts`; `set.trust` False where he turned it off) takes everything off Trust:
+    the five stand where the level had them before (`plan._WITHOUT`), to the last entry. A picked level puts it back.
+  - `plan.RULE` is 3 since then. An older plan whose non-graphic violence was off kept what is on the floor filtered;
+    `plan.renewed` says that in today's positions, and until the film's list is at hand the plan keeps its number.
   - A plan keeps the moved ones in `set`, and `plan.setting` is the one place that knows. Strongest first: the single
     entry, its row, the setting, the level. A picked level takes them all back (`plan.leveled`).
   - `plan.setting_of` tells an entry's setting from its heading and the levels it is on at, so an entry all three
     levels treat alike has none. **A heading that gets a new step in `levels.py` needs a line in `_SETTING_OF`**:
     without one its entries follow the level alone and `plan.unnamed` names them.
-  - One level with every setting moved to where another has it decides everything as that one does. MEASURED
+  - Without Trust, one level with every setting moved to where another has it decides everything as that one does. MEASURED
     on all 4,220 lists (745,414 entries, all six pairs, nothing unnamed); `test_plan.SettingsTests` keeps it.
   - "Is this word muted?" is asked of `plan.decide`, never of `lexicon.TIERS`: heard words follow the settings too.
   - The map carries what a render needs: `tier`, `silly`, `wording`, and `mutes` where the edition mutes other kinds
@@ -148,7 +160,7 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   level: Kissing is left in at PG and PG-13, Non-graphic Violence at PG-13 (the violence a
   PG-13 film has; the same line as `dialogue.MILD_VIOLENCE_LABELS`). One ROW of a heading can
   start off too (`plan.ROWS_OFF_BY_DEFAULT`): immodesty at PG-13 (below). Nudity, sex,
-  graphic violence, drugs, medical and unnamed scenes are black at every level.
+  graphic violence, drugs, medical and unnamed scenes are black at every level where Trust is off.
 - **Immodesty is not nudity** (LOOKED AT 2026-12-28, every tag of "Nudity & Immodesty" in
   both films; the list is in `vidangel.py` above `IMMODESTY_LEAVES`). Leaf 46 is a T-shirt, a
   shirtless man, diner costumes: 10 tags and 138 s of Pulp Fiction, the scene where the
@@ -1525,7 +1537,8 @@ what is worth keeping of the voices and the background is picked out, everything
   `soundfill.story` too, and the talk that went with it in the scene's `"unheard"`.
 - **WHERE NO SHOT MAY BE HEARD, NOT EVEN A SOFT ONE, ANOTHER SOUND TELLS WHAT HAPPENED** (2026-12-29: what
   replaces it has to make the plot make sense). A setting, `plan.no_shots` (key `shots`, "Gunshots"; on at G where
-  nobody moved it), in the map as `no_shots` (`shots` there is the film's camera shots), read by `pass2.no_shots`.
+  nobody moved it; on Trust a shot is soft and far off until each scene has an answer of its own), in the map as
+  `no_shots` (`shots` there is the film's camera shots), read by `pass2.no_shots`.
   `engine/shotsound.py` reads off VidAngel's sentence what happened: somebody drops, a door, glass, a car, people
   run. READ on 4,220 lists: 27,140 entries tell of a shot or an explosion, 97 % of them of somebody who is hit. The
   names go with each row of `remade_scenes` to the worker (`instead` in the spec). There a burst (`BURST_S`) has one
@@ -2416,8 +2429,8 @@ nobody says it, and the word itself stayed on the screen, at G too.
 - Atomic publish everywhere: write `x.part`, then `os.replace`. A hard kill must never leave a
   truncated artifact that resume would bless.
 - UI (universal, user-dictated): no emojis anywhere; no left accent bars; hide inert controls rather
-  than disabling them; state is brightness on the steel ramp, never hue. Decisions are distinguished
-  by glyph plus brightness.
+  than disabling them; state is brightness on the steel ramp, never hue, but for Trust's gold. Decisions are
+  distinguished by glyph plus brightness.
 
 ## Architecture
 
@@ -2516,11 +2529,15 @@ each a list, and so is the one folder every finished film goes to instead of bes
 - **What a level changes stands right under it, a switch each** (`films.moves`; user-dictated 2026-12-29), also
   while the list is folded: first what is filtered, then how it is told. The engine says which settings there are,
   at which levels each is on and which entries stand under it (`plan_view`: `settings`, a tag's `set`); the page has
-  one line for each (`words.SETTING_SAYS`; a test holds it to the word list). A setting shows how its entries
-  stand, "partly" too; its press moves them all and takes back single switches there (`picks.moveSetting`). One the
+  one line for each (`words.SETTING_SAYS`; a test holds it to the word list). A setting stands on Off, Trust or On
+  (`dom.three`) and says "7 of 18 filtered" where the position does not; its press moves all its entries and takes back
+  single switches there, also the press on the one it stands on (`picks.moveSetting`). Rows and shelves have the same
+  three (`picks.setKind`, `setShelf`); a shelf whose rows differ has none chosen and the ones there are underlined. The
+  Trust toggle stands right of the level, set apart (`picks.trustIs`, `trustAll`). What the judge says of an entry comes
+  with it (`trust`, `plain`, `judged`), so nothing is asked of the engine between two presses. One the
   film has nothing under is not shown, except the swear words and God's name, which are also heard unmarked.
   Two filter nothing and stand under "How it is told" with the wording, only while sounds are made
-  (`settings.sound_fill`): silly words, and gunshots, a choice of two sounds (`words.SHOTS`), where the list has a
+  (`settings.sound_fill`): silly words, and gunshots, a choice of sounds and Trust (`words.SHOTS`), where the list has a
   black screen for violence (`plan.has_violent_scene`).
   A level, its settings and the list change on the page in ONE draw, when the engine has answered for the new
   level; until then the level pressed is only marked (`p.going`). A setting moved in between is moved again at the
@@ -2544,8 +2561,9 @@ each a list, and so is the one folder every finished film goes to instead of bes
   page asks nothing: tell it `document.hidden` is false).
 - Black and white, taken from the thing LocalAngel makes: a black box with white text on it
   (user-dictated 2026-09-24). There is no accent hue: state is brightness only, and red `--bad`
-  is the single exception. Flat: no gradients, no shadows, no glass. Resting surfaces are black
-  with white on them; a LIT surface inverts.
+  is one of two exceptions. The other is TRUST'S GOLD, `--trust` (decided 2026-12-30): the position itself, the toggle
+  and the count of what stands on it, always beside the word Trust, and nothing else. Flat: no gradients, no
+  shadows, no glass. Resting surfaces are black with white on them; a LIT surface inverts.
 - **The icon is a gold halo on black** (decided 2026-12-30), traced as `engine/web/icon.svg`; the three PNGs are made from
   it, and the file says how. In the page's header it is the halo alone,
   with no rim and no tile around it. A new drawing needs another word after the `?` in its addresses.

@@ -94,7 +94,7 @@ def section_of(group):
 # (default_for, the tables above) is what is left where they wrote nothing, or nothing anybody can read.
 # So a row is on, off or partly on, and `starts` is the one place that is asked: the page, the scan and
 # the edition's name would disagree if any of them went by the row.
-RULE = 2
+RULE = 3
 
 
 @functools.lru_cache(maxsize=65536)
@@ -103,13 +103,15 @@ def _graded(mapped_to, root, leaf, kind, assault, description):
                          "assault": assault, "description": description})
 
 
-def _above(tag, tier):
-    """PURE. Is the moment more than this level lets in? None where nobody can say."""
-    said = _graded(tag.get("mapped_to"), tag.get("root"), tag.get("leaf_id"), tag.get("type"),
-                   bool(tag.get("assault")), str(tag.get("description") or ""))
-    if said not in levels.LEVELS or tier not in levels.LEVELS:
-        return None
-    return levels.LEVELS.index(said) > levels.LEVELS.index(tier)
+def _seen(tag):
+    """PURE. What of an entry a judge is asked about."""
+    return (tag.get("mapped_to"), tag.get("root"), tag.get("leaf_id"), tag.get("type"), bool(tag.get("assault")), str(tag.get("description") or ""))
+
+
+@functools.lru_cache(maxsize=65536)
+def _on_the_floor(mapped_to, root, leaf, kind, assault, description):
+    return mapped_to in vidalign.VISUAL_CATS and bool(levels.floor({"mapped_to": mapped_to, "root": root, "leaf_id": leaf, "type": kind,
+                                                                    "assault": assault, "description": description}))
 
 
 @functools.lru_cache(maxsize=4096)
@@ -122,9 +124,10 @@ def _spelled(description):
     return tuple(sorted(found)), whole
 
 
-def starts(tag, group, lx, tier):
+def starts(tag, group, lx, tier, trusting=True):
     """PURE. What this film's level does with ONE entry: "filter", "mute" or "keep". A word that is
-    seen starts where the same word starts when it is said; its "mute" is a cover in the picture."""
+    seen starts where the same word starts when it is said; its "mute" is a cover in the picture.
+    `trusting`: the toggle beside the level (trusts). Off, no entry is judged."""
     on = "filter" if group["kind"] == "scene" else "mute"
     if group["kind"] == "word":
         if tag.get("symbol"):                 # a flag of its time is no swear word (written.symbol)
@@ -148,10 +151,27 @@ def starts(tag, group, lx, tier):
         if least is None or tier not in levels.LEVELS:
             return default_for(group, lx, tier)
         return on if levels.LEVELS.index(least) > levels.LEVELS.index(tier) else "keep"
-    above = _above(tag, tier)
-    if above is None:
-        return default_for(group, lx, tier)
-    return on if above else "keep"
+    asks = judged if trusting and _weighed(group) and _start(_weighed(group), tier) == TRUST else unjudged
+    return on if asks(tag, group, lx, tier) else "keep"
+
+
+def judged(tag, group, lx, tier):
+    """PURE. THE ONE CALL TO THE JUDGE: does Trust filter this entry at this level, by how bad it is? What stands on the
+    floor always is, whatever a judge says of it: anybody who may be under 18 in a scene of a body, sexual violence, abuse
+    and the rest of levels.FLOOR. In doubt it is filtered: where the judge cannot say (levels.grade: None) and at a level
+    nobody knows. A word, and what is only heard, goes by the level's own table until something reads its sentence."""
+    if group["kind"] == "word" or group.get("root") in vidangel.HEARD.values():
+        return starts(tag, group, lx, tier, False) != "keep"
+    if _on_the_floor(*_seen(tag)):
+        return True
+    said = _graded(*_seen(tag))
+    return said not in levels.LEVELS or tier not in levels.LEVELS or levels.LEVELS.index(said) > levels.LEVELS.index(tier)
+
+
+def unjudged(tag, group, lx, tier):
+    """PURE. The same without any judge: what stands on the floor (levels.floor: too much for every level) is filtered,
+    the rest goes by its heading's own rule. Every scene that is not on Trust goes by this where nobody moved it."""
+    return _on_the_floor(*_seen(tag)) or default_for(group, lx, tier) != "keep"
 
 
 def default_for(group, lx, tier):
@@ -171,31 +191,51 @@ def default_for(group, lx, tier):
 
 
 # WHAT A LEVEL CHANGES IS A SETTING (user-dictated 2026-12-29): each stands under the level on the film's page, a level
-# moves them all, and each can be moved alone. Counted over 4,220 lists: every entry the three levels do not treat alike
-# falls under one of the ten filters below, by its heading and by the levels it is on at. {key: (on at, name)}.
-# A heading that gets a new step (levels.py) needs a line here and one in _SETTING_OF; until then its entries follow
-# the level alone and `unnamed` finds them. For others: silly, no_shots, wording, setting, setting_of; which words are muted is asked of plan.decide.
+# moves them all, and each can be moved alone. {key: (where G, PG and PG-13 start it, name)}. For others: silly, no_shots,
+# wording, setting, setting_of; which words are muted is asked of plan.decide.
+#
+# THREE POSITIONS (user-dictated 2026-12-30). On filters everything under the setting, Off nothing, and TRUST leaves it to
+# the app: `judged` decides for each entry by how bad it is for the level that is set, and in doubt it is filtered. Every
+# setting and every row can be put on it by hand, a single entry has On and Off alone. FIVE START THERE, at PG and PG-13:
+# both kinds of violence, drugs, medical scenes, gunshots. NUDITY AND SEX NEVER START THERE.
+# THE TOGGLE BESIDE THE LEVEL (`trusts`; plan["set"]["trust"] False where it was turned off) takes everything off Trust: the
+# five stand where the level had them before there was any (_WITHOUT), to the last entry.
+# Six settings are a whole heading (_WEIGHED). Of the other headings every entry the three levels do not treat alike falls
+# under one setting, by the levels it is on at (_SETTING_OF; counted over 4,220 lists). One that gets a new step
+# (levels.py) needs a line in both; until then its entries follow the level alone and `unnamed` finds them.
+TRUST = "trust"
 SETTINGS = {
-    "strong": (("G", "PG"), "Strong swear words"),
-    "mild": (("G",), "Mild swear words"),
-    "god": (("G", "PG"), "God's name"),
-    "childish": (("G",), "Childish words"),
-    "kissing": (("G",), "Kissing"),
-    "clothes": (("G", "PG"), "Revealing clothes"),
-    "violence": (("G", "PG"), "Milder violence"),
-    "heard_violence": (("G",), "Violence only heard or talked about"),
-    "crude_talk": (("G", "PG"), "Crude talk"),
-    "talk": (("G",), "Talk about hard subjects"),
-    "silly": (("G",), "Silly words"),
-    "shots": (("G",), "Gunshots"),        # on: another sound stands for each; off: it stays one, soft and far off
+    "strong": ((True, True, False), "Strong swear words"),
+    "mild": ((True, False, False), "Mild swear words"),
+    "god": ((True, True, False), "God's name"),
+    "childish": ((True, False, False), "Childish words"),
+    "kissing": ((True, False, False), "Kissing"),
+    "clothes": ((True, True, False), "Revealing clothes"),
+    "violence": ((True, TRUST, TRUST), "Non-graphic violence"),
+    "graphic": ((True, TRUST, TRUST), "Graphic violence"),
+    "gore": ((True, True, True), "Gore"),
+    "drugs": ((True, TRUST, TRUST), "Drugs and alcohol"),
+    "medical": ((True, TRUST, TRUST), "Medical and body"),
+    "marked": ((True, True, True), UNNAMED_TITLE),
+    "heard_violence": ((True, False, False), "Violence only heard or talked about"),
+    "crude_talk": ((True, True, False), "Crude talk"),
+    "talk": ((True, False, False), "Talk about hard subjects"),
+    "silly": ((True, False, False), "Silly words"),
+    "shots": ((True, TRUST, TRUST), "Gunshots"),       # on: never a shot, another sound; off: a shot, soft and far off
 }
+_WEIGHED = {"Non-graphic Violence": "violence", "Graphic Violence": "graphic", "Gore": "gore", "Drugs & Alcohol": "drugs",
+            "Medical & Body Process": "medical", UNNAMED_TITLE: "marked"}
+TRUSTED = tuple(k for k in SETTINGS if k != "silly")    # the settings that offer Trust: which word stands in is no filter
+# Where a level has the ones that start on Trust while the toggle is off: on, but for these. None: off, except for what is
+# too much for every level. Off by hand is off for all of them.
+_WITHOUT = {"violence": {"PG-13": None}, "shots": {"PG": False, "PG-13": False}}
 WORDING = "wording"                       # the last: a level instead of on and off
 # These reach the words that are heard and that nobody marked, too: they mean something in a film whose list has none.
 OF_WORDS_HEARD = ("strong", "mild", "god")
 OF_WORDS = OF_WORDS_HEARD + ("childish",)
 _THREE = levels.LEVELS[:3]
 _SETTING_OF = {("Kissing", ("G",)): "kissing", ("Nudity & Immodesty", ("G", "PG")): "clothes",
-               ("Non-graphic Violence", ("G", "PG")): "violence", (vidangel.HEARD_VIOLENCE, ("G",)): "heard_violence",
+               (vidangel.HEARD_VIOLENCE, ("G",)): "heard_violence",
                (vidangel.HEARD_TALK, ("G", "PG")): "crude_talk", (vidangel.HEARD_TALK, ("G",)): "talk"}
 _TOLD_AS = {"G": "gentle wording", "PG": "plain wording", "PG-13": "exact wording"}
 
@@ -206,13 +246,52 @@ def _moved(plan):
     return own if isinstance(own, dict) else {}
 
 
+def _position(key, own):
+    """PURE. Is `own` a position this setting has?"""
+    return isinstance(own, bool) or own == TRUST and key in TRUSTED
+
+
+def trusts(plan):
+    """PURE. Does the toggle beside the level stand on? It does until he turns it off."""
+    return _moved(plan).get(TRUST) is not False
+
+
+def _start(key, tier, trusting=True):
+    """PURE. Where a level starts a setting. At a level nobody knows a scene is filtered and nothing else is on."""
+    at = dict(zip(_THREE, SETTINGS[key][0])).get(tier, key in _WEIGHED.values())
+    return _WITHOUT.get(key, {}).get(tier, True) if at == TRUST and not trusting else at
+
+
+def started(key, trusting=True):
+    """PURE. {level: where it starts this setting}, for the page."""
+    return {l: _start(key, l, trusting) for l in _THREE}
+
+
+def _filters(plan, tier, key):
+    """PURE. Is a kind of words (OF_WORDS) muted where nobody marked one? On Trust the level's own table says it."""
+    own = setting(plan, tier, key)
+    return bool(_start(key, tier) if own == TRUST else own)
+
+
+def _weighed(group):
+    """PURE. The setting that is a scene's whole heading, else None."""
+    return None if group["kind"] == "word" else _WEIGHED.get(group.get("root"))
+
+
+def _older(plan):
+    """PURE. Was it saved before there were three positions (rule 3), with its non-graphic violence switched off? That left
+    filtered what was too much for every level."""
+    rule = plan.get("rule") if isinstance(plan, dict) else None
+    return isinstance(rule, int) and 0 < rule < 3 and _moved(plan).get("violence") is False
+
+
 def setting(plan, tier, key):
     """PURE. Where one setting stands: where he moved it (plan["set"]), else where the level has it. THE ONE PLACE THAT
-    KNOWS. True or False; for WORDING the level whose wording counts."""
+    KNOWS. True, False (or None, _WITHOUT) or, for one of TRUSTED, TRUST; for WORDING the level whose wording counts."""
     own = _moved(plan).get(key)
     if key == WORDING:
         return own if own in _THREE else tier
-    return own if isinstance(own, bool) else tier in SETTINGS[key][0]
+    return own if _position(key, own) else _start(key, tier, trusts(plan))
 
 
 def silly(plan, tier):
@@ -223,8 +302,9 @@ def silly(plan, tier):
 
 def no_shots(plan, tier):
     """PURE. Is no gunshot heard behind a black screen, not even a soft one, but another sound that tells what happened
-    (shotsound.py)?"""
-    return setting(plan, tier, "shots")
+    (shotsound.py)? On says so for the whole film. Off is a shot, soft and far off, and so is Trust until each scene has
+    an answer of its own."""
+    return setting(plan, tier, "shots") is True
 
 
 def has_violent_scene(tags):
@@ -263,16 +343,19 @@ def _on_at(tag, group, lx):
 
 
 def setting_of(tag, lx=None):
-    """PURE. The key of the setting an entry stands under. None where the three levels treat it alike."""
+    """PURE. The key of the setting an entry stands under: its heading's where that has Trust. Elsewhere None where the
+    three levels treat it alike."""
     group = group_of(tag)
-    return None if group is None else _named(group["kind"], group.get("root"), _on_at(tag, group, lx or _word_list()))
+    if group is None:
+        return None
+    return _weighed(group) or _named(group["kind"], group.get("root"), _on_at(tag, group, lx or _word_list()))
 
 
 def unnamed(tag, lx=None):
     """PURE. (heading, levels it is on at) of an entry the levels treat differently and no setting stands for, else
     None. There must be none: test_plan asks it, and it was asked of all 4,220 lists."""
     group = group_of(tag)
-    on = () if group is None else _on_at(tag, group, lx or _word_list())
+    on = () if group is None or _weighed(group) else _on_at(tag, group, lx or _word_list())
     return (group["root"], on) if 0 < len(on) < 3 and _named(group["kind"], group.get("root"), on) is None else None
 
 
@@ -281,10 +364,35 @@ def stands(plan, tag, group, lx, tier):
     what the level does."""
     moved = _moved(plan)
     if moved:
-        own = moved.get(setting_of(tag, lx))
-        if isinstance(own, bool):
-            return ("filter" if group["kind"] == "scene" else "mute") if own else "keep"
-    return starts(tag, group, lx, tier)
+        key = setting_of(tag, lx)
+        own = moved.get(key)
+        if key and _position(key, own):
+            if own == TRUST:
+                own = judged(tag, group, lx, tier)
+            elif key == "violence" and _older(plan):
+                own = unjudged(tag, group, lx, "PG-13")
+            return _does(group, own)
+    return starts(tag, group, lx, tier, trusts(plan))
+
+
+def renewed(plan, tags, lx, tier):
+    """PURE. An older plan (_older) in today's positions, for a list of entries: each stands as it stood, and one that its
+    setting would move now has a switch of its own."""
+    if not _older(plan):
+        return plan
+    out = dict(plan, groups=dict(plan.get("groups") or {}), tags=dict(plan.get("tags") or {}), rule=RULE)
+    for t in tags or []:
+        a = action_for(plan, t, lx, tier)
+        if a is not None and t.get("tag_id") is not None and a != action_for(out, t, lx, tier):
+            out["tags"][str(t["tag_id"])] = a
+    return out
+
+
+def saved(plan, lx, tier):
+    """PURE. A plan as it is kept: by_hand, under today's rule. An older one keeps its number, for it takes the film's list
+    to say it anew (renewed)."""
+    plan = by_hand(plan, lx, tier)
+    return plan if _older(plan) else dict(plan, rule=RULE)
 
 
 def mutes(tags, plan, lx, tier):
@@ -292,12 +400,12 @@ def mutes(tags, plan, lx, tier):
     it was switched on by hand. None where that is just what the level mutes. For whoever writes a line for the black
     screen (describe.words_muted): a kind too many only makes a line milder, one too few prints a muted word."""
     plan = by_hand(plan, lx, tier) or {}
-    out = set(k for k in OF_WORDS if setting(plan, tier, k))
+    out = set(k for k in OF_WORDS if _filters(plan, tier, k))
     for t in tags or []:
         g = group_of(t)
         if g is not None and g["kind"] == "word" and action_for(plan, t, lx, tier) != "keep":
             out.add(setting_of(t, lx))
-    return None if out & set(OF_WORDS) == set(k for k in OF_WORDS if setting(None, tier, k)) else [k for k in OF_WORDS if k in out]
+    return None if out & set(OF_WORDS) == set(k for k in OF_WORDS if _filters(None, tier, k)) else [k for k in OF_WORDS if k in out]
 
 
 def filtered_tags(tags, plan, lx, tier):
@@ -528,7 +636,7 @@ def by_hand(plan, lx, tier):
 
 def leveled(plan):
     """PURE. `plan` once a level is picked for it: every setting stands where that level has it, moved by hand or not
-    (decided 2026-12-29). The rows and the single entries he switched stay switched."""
+    (decided 2026-12-29), the Trust toggle too. The rows and the single entries he switched stay switched."""
     return {k: v for k, v in plan.items() if k != "set"} if isinstance(plan, dict) else plan
 
 
@@ -539,7 +647,9 @@ def summary(tags, tier, lx):
 
     `seen` is how many of a word row's `count` are in the picture.
     `tags` is every single entry under the row, in film order, as {id, start, end, description,
-    default, "set": the setting it stands under (setting_of), and "seen": True on such an entry, "said": True where it is in the sound too, "symbol": True where it
+    default, "set": the setting it stands under (setting_of), "judged": True where the level starts it on Trust, "trust"
+    and "plain": what Trust does with it at this level and what is done without, each only where it is not the default,
+    and "seen": True on such an entry, "said": True where it is in the sound too, "symbol": True where it
     is a flag or a costume and no word} (VidAngel's seconds: each is the start of a 6-second slot; `description` is what a person
     there wrote of it, "" when nothing; `default` is where this level starts it). The row's own
     `default` is on where any of its entries is. `locked` is always False now and is kept only so an older app
@@ -567,6 +677,12 @@ def summary(tags, tier, lx):
             row["tags"].append({"id": str(t["tag_id"]), "start": min(a, b), "end": max(a, b),
                                 "description": t.get("description") or "",
                                 "default": starts(t, g, lx, tier), "set": setting_of(t, lx)})
+            entry = row["tags"][-1]
+            if _weighed(g) and _start(_weighed(g), tier) == TRUST:
+                entry["judged"] = True
+            for name, does in (("trust", _does(g, judged(t, g, lx, tier))), ("plain", starts(t, g, lx, tier, False))):
+                if does != entry["default"]:
+                    entry[name] = does
             row["tags"][-1].update({k: True for k in ("seen", "said", "symbol") if t.get(k)})
     out = []
     for key in order:
@@ -595,13 +711,17 @@ def _name_in_a_title(g):
     return title.replace(", ", " ")
 
 
+def _does(group, on):
+    return ("filter" if group["kind"] == "scene" else "mute") if on else "keep"
+
+
 def custom(tags, plan, lx, tier):
     """PURE. The CUSTOM filters: how the chosen switches differ from where this film's tier
     starts them, as {"also": [name], "keeps": [name]} in the filter screen's order. `also` is
     filtered although the tier would leave it; `keeps` is left in although the tier would
     filter it. A setting he moved is said once, by its own name, and only where the film has something under it; what
     he switched in the list differs from that, counted entry by entry (`stands`): the whole row by its name, fewer
-    as "2 of Kissing". "told", there only where he moved one of the two: which words and which wording.
+    as "2 of Kissing". "told", there only where he moved one of them: which words, which wording, and what he put on Trust.
 
     Decided 2026-12-27, on the first edition to reach Plex: the edition's name says the level and then
     whatever was switched by hand. The tier alone told two editions of
@@ -609,24 +729,41 @@ def custom(tags, plan, lx, tier):
     out, were the same name and the second replaced the first.
 
     Total: no plan, or one that is not a plan, is "every default" and gives two empty lists."""
-    p = by_hand(normalize(plan), lx, tier) or {"groups": {}, "tags": {}}
+    p = renewed(by_hand(normalize(plan), lx, tier), tags, lx, tier) or {"groups": {}, "tags": {}}
     out, rows = {"also": [], "keeps": []}, summary(tags, tier, lx)
     under = {t["set"] for g in rows for t in g["tags"]} | set(OF_WORDS_HEARD)
-    for key, (_on, name) in SETTINGS.items():
-        now = setting(p, tier, key)
-        if key != "silly" and key in under and now != setting(None, tier, key):
-            out["also" if now else "keeps"].append(name if key == "god" else name[0].lower() + name[1:])
     told = [] if silly(p, tier) == silly(None, tier) else ["silly words" if silly(p, tier) else "plain words"]
-    told += [] if no_shots(p, tier) == no_shots(None, tier) else ["no gunshots" if no_shots(p, tier) else "soft gunshots"]
     told += [] if wording(p, tier) == tier else [_TOLD_AS[wording(p, tier)]]
+    # The toggle beside the level is said once: off where the level starts on it, on where it does not.
+    five = [k for k, (at, _name) in SETTINGS.items() if TRUST in at]
+    here = [k for k in five if k in under]
+    toggled = bool(here) and _start(here[0], tier) != TRUST and all(setting(p, tier, k) == TRUST for k in here)
+    if toggled or here and _start(here[0], tier) == TRUST and not trusts(p):
+        told.append("with trust" if toggled else "without trust")
+    for key, (_starts, name) in SETTINGS.items():
+        now, name = setting(p, tier, key), name if key == "god" else name[0].lower() + name[1:]
+        if key == "silly" or key not in under and key != "shots" or now == _start(key, tier, trusts(p)) \
+                or toggled and key in five and now == TRUST:
+            continue
+        if now == TRUST:
+            told.append(name + " on trust")
+        elif key == "shots" and now:
+            told.append("no gunshots")
+        elif key == "shots":
+            told.append("soft gunshots")
+        else:
+            out["also" if now else "keeps"].append(name)
     if told:
         out["told"] = told
     for g in rows:
-        name, base = _name_in_a_title(g), {}
+        name, base, weighs = _name_in_a_title(g), {}, p["groups"].get(g["key"]) == TRUST
+        if weighs and not all(t["set"] and setting(p, tier, t["set"]) == TRUST for t in g["tags"]):
+            out.setdefault("told", []).append(name + " on trust")
         for t in g["tags"]:
-            own = _moved(p).get(t["set"])
-            base[t["id"]] = t["default"] if not isinstance(own, bool) else g["actions"][0 if own else 1]
-        moved = [a for a, was in ((chosen(p, g, t["id"]) or base[t["id"]], base[t["id"]]) for t in g["tags"]) if a != was]
+            own = TRUST if weighs else _moved(p).get(t["set"])
+            base[t["id"]] = g["actions"][0 if own else 1] if isinstance(own, bool) else \
+                t.get("trust" if own == TRUST else "" if trusts(p) else "plain") or t["default"]
+        moved = [a for a, was in ((_by_hand(p, g, t["id"]) or base[t["id"]], base[t["id"]]) for t in g["tags"]) if a != was]
         off = moved.count("keep")
         for n, where in ((len(moved) - off, "also"), (off, "keeps")):
             if n:
@@ -635,7 +772,7 @@ def custom(tags, plan, lx, tier):
 
 
 def normalize(raw):
-    """PURE. A plan as stored: {"groups": {key: action}, "tags": {tag_id: action}}, "rule" where
+    """PURE. A plan as stored: {"groups": {key: action, or TRUST}, "tags": {tag_id: action}}, "rule" where
     they are only what he switched himself (by_hand), "set" where he moved settings (setting), with anything that is not a known action dropped. None when `raw` is not a plan at all — "no
     plan" and "an empty plan" are different: the first is a film nobody has chosen for yet, the
     second means "every default". NOTHING IS LEFT OUT FOR BEING TOO MUCH: only the first 400 switches were kept
@@ -648,11 +785,11 @@ def normalize(raw):
         if not isinstance(src, dict):
             continue
         for k, v in src.items():
-            if isinstance(k, (str, int)) and v in ACTIONS:
+            if isinstance(k, (str, int)) and (v in ACTIONS or v == TRUST and field == "groups"):
                 out[field][str(k)[:120]] = v
     if isinstance(raw.get("rule"), int) and raw["rule"] > 0:
         out["rule"] = raw["rule"]
-    own = {k: v for k, v in _moved(raw).items() if (v in _THREE if k == WORDING else k in SETTINGS and isinstance(v, bool))}
+    own = {k: v for k, v in _moved(raw).items() if (v in _THREE if k == WORDING else v is False if k == TRUST else k in SETTINGS and _position(k, v))}
     if own:
         out["set"] = own
     return out
@@ -666,9 +803,16 @@ def _allowed(group, action):
 
 
 def chosen(plan, group, tag_id=None):
-    """PURE. What he set for one entry himself: its own switch, else its row's, else None."""
+    """PURE. What he set for one entry himself: its own switch, else its row's, which can be TRUST, else None."""
     a = _allowed(group, (plan.get("tags") or {}).get(str(tag_id)))
-    return a if a is not None else _allowed(group, (plan.get("groups") or {}).get(group["key"]))
+    row = (plan.get("groups") or {}).get(group["key"])
+    return a if a is not None else row if row == TRUST else _allowed(group, row)
+
+
+def _by_hand(plan, group, tag_id):
+    """PURE. The same where it is On or Off, else None."""
+    a = chosen(plan, group, tag_id)
+    return None if a == TRUST else a
 
 
 def action_for(plan, tag, lx, tier):
@@ -678,7 +822,8 @@ def action_for(plan, tag, lx, tier):
     if g is None:
         return None
     plan = by_hand(plan, lx, tier) or {}
-    return chosen(plan, g, tag.get("tag_id")) or stands(plan, tag, g, lx, tier)
+    own = chosen(plan, g, tag.get("tag_id"))
+    return _does(g, judged(tag, g, lx, tier)) if own == TRUST else own or stands(plan, tag, g, lx, tier)
 
 
 def _of_a_word(plan, base, category, lx, tier, under=()):
@@ -689,11 +834,13 @@ def _of_a_word(plan, base, category, lx, tier, under=()):
     for key, _title, kinds in FAMILIES.values():
         if base in kinds and groups.get(key) in WORD_ACTIONS:
             return groups[key]
+        if base in kinds and groups.get(key) == TRUST:
+            return "mute" if vidalign._would_mute((base,), lx, tier) else "keep"
     if _moved(plan):
         key = _named("word", "Blasphemy" if category == "deity" else "", tuple(l for l in _THREE if vidalign._would_mute((base,), lx, l)))
         if key:
             its = [k for k in under if k and SETTINGS[k][0] == SETTINGS[key][0]] or [key]
-            return "mute" if any(setting(plan, tier, k) for k in its) else "keep"
+            return "mute" if any(_filters(plan, tier, k) for k in its) else "keep"
     return "mute" if vidalign._would_mute((base,), lx, tier) else "keep"
 
 
@@ -767,7 +914,7 @@ def decide(moments, tags, plan, lx, tier):
             a = action_for(plan, t, lx, tier) if t else None
             if a is not None:
                 acts.append(a)
-                his = his or chosen(plan, group_of(t), tid) is not None
+                his = his or _by_hand(plan, group_of(t), tid) is not None
                 under += [setting_of(t, lx)] if _moved(plan) else []
         language = m.get("category") == "language"
         if language and acts and not his:

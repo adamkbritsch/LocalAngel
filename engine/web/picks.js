@@ -1,7 +1,12 @@
-// What he switched himself on one film's page: a whole kind, a single entry, or one of the settings a level
-// changes (`set`, plan.SETTINGS). Every other entry stands where its setting was moved to, else where the film's
-// level starts it (`default`, plan.starts), which a level's change moves and he need not have touched. Plain values
-// and pure functions.
+// What he switched himself on one film's page: a whole kind, a single entry, one of the settings a level changes
+// (`set`, plan.SETTINGS), or the Trust toggle beside the level (`set.trust`, there only where it is off). Every other
+// entry stands where its setting was moved to, else where the film's level starts it (`default`, plan.starts), which a
+// level's change moves and he need not have touched. Plain values and pure functions.
+
+/// The third position of a switch: the engine decides for each entry by how bad it is for the level (plan.judged). Its
+/// answers are on the entries: `judged` where the level starts one there, `trust` with it and `plain` without, each only
+/// where it is not the default.
+export const TRUST = "trust";
 
 export const total = (g) => Math.max((g.tags || []).length, g.count || 0);
 export const onAction = (g) => (g.actions || []).find((a) => a !== "keep") || "filter";
@@ -9,17 +14,25 @@ export const onAction = (g) => (g.actions || []).find((a) => a !== "keep") || "f
 /// As the engine has them (plan_view's `plan`).
 export const fromPlan = (plan) => ({ kinds: { ...((plan || {}).groups || {}) }, singles: { ...((plan || {}).tags || {}) }, set: { ...((plan || {}).set || {}) } });
 
+/// Does an entry stand on Trust by its setting?
+function weighed(p, t) {
+  const own = t.set ? p.set[t.set] : undefined;
+  return own === TRUST || (own === undefined && !!t.judged && p.set.trust !== false);
+}
+
 /// Where an entry stands that he did not switch itself (plan.stands).
 function starts(p, g, t) {
-  const own = t.set ? p.set[t.set] : null;
-  return typeof own === "boolean" ? (own ? onAction(g) : "keep") : t.default || g.default || "keep";
+  const own = t.set ? p.set[t.set] : undefined;
+  if (typeof own === "boolean") return own ? onAction(g) : "keep";
+  return (own === TRUST ? t.trust : t.judged && !weighed(p, t) ? t.plain : null) || t.default || g.default || "keep";
 }
-const entryOf = (p, g, t) => p.singles[t.id] || p.kinds[g.key] || starts(p, g, t);
+const kindOf = (p, g, t) => (p.kinds[g.key] === TRUST ? (t && t.trust) || (t || g).default || "keep" : p.kinds[g.key]);
+const entryOf = (p, g, t) => p.singles[t.id] || kindOf(p, g, t) || starts(p, g, t);
 export const isOn = (p, g, t) => entryOf(p, g, t) !== "keep";
 
 export function onCount(p, g) {
   const tags = g.tags || [];
-  if (!tags.length) return (p.kinds[g.key] || g.default || "keep") !== "keep" ? g.count || 0 : 0;
+  if (!tags.length) return (kindOf(p, g) || g.default || "keep") !== "keep" ? g.count || 0 : 0;
   return tags.reduce((n, t) => n + (isOn(p, g, t) ? 1 : 0), 0);
 }
 
@@ -27,9 +40,20 @@ export function onCount(p, g) {
 /// partly on goes on whole, and the next press takes it all off.
 export const stands = (on, all) => (on === 0 ? false : on < all ? "part" : true);
 
-/// A kind that stands where the level starts it is one he did not switch.
+/// Does a kind stand on Trust by the settings its entries are under?
+const starting = (p, g) => { const under = (g.tags || []).filter((t) => t.set); return under.length > 0 && under.every((t) => weighed(p, t)); };
+
+/// The position of a kind: true, false or "trust", as he put it or as all its entries stand. Null where they differ.
+export function rowOf(p, g) {
+  if (g.key in p.kinds) return p.kinds[g.key] === TRUST ? TRUST : p.kinds[g.key] !== "keep";
+  const on = onCount(p, g);
+  return starting(p, g) ? TRUST : on === 0 ? false : on === total(g) ? true : null;
+}
+
+/// A kind that stands where the level starts it is one he did not switch. On where Trust filters all of it is not that.
 function tidy(p, g) {
   const tags = g.tags || [];
+  if (g.key in p.kinds && (p.kinds[g.key] === TRUST) !== starting(p, g)) return p;
   if (!(tags.length ? tags.every((t) => entryOf(p, g, t) === starts(p, g, t)) : p.kinds[g.key] === (g.default || "keep"))) return p;
   const next = { ...p, kinds: { ...p.kinds }, singles: { ...p.singles } };
   delete next.kinds[g.key];
@@ -37,33 +61,46 @@ function tidy(p, g) {
   return next;
 }
 
-/// A kind's own switch sets every entry under it, as VidAngel's does.
-export function setKind(p, g, on) {
+/// A kind's own switch sets every entry under it, as VidAngel's does. `to`: true, false or "trust".
+export function setKind(p, g, to) {
   const singles = { ...p.singles };
   for (const t of g.tags || []) delete singles[t.id];
-  return tidy({ ...p, kinds: { ...p.kinds, [g.key]: on ? onAction(g) : "keep" }, singles }, g);
+  return tidy({ ...p, kinds: { ...p.kinds, [g.key]: to === TRUST ? TRUST : to ? onAction(g) : "keep" }, singles }, g);
+}
+
+/// A shelf's: every kind on it. Where they differ `is` is null and `some` has the positions there are.
+export const setShelf = (p, rows, to) => rows.reduce((x, g) => setKind(x, g, to), p);
+export function shelfOf(p, rows) {
+  const at = rows.map((g) => rowOf(p, g)), some = [...new Set(at)];
+  return some.length === 1 && some[0] !== null ? { is: some[0], some: [] } : { is: null, some: some.map((x) => x ?? true) };
 }
 
 export function setEntry(p, g, t, on) {
   const want = on ? onAction(g) : "keep";
   const singles = { ...p.singles };
-  if (want === (p.kinds[g.key] || starts(p, g, t))) delete singles[t.id]; else singles[t.id] = want;
+  if (want === (kindOf(p, g, t) || starts(p, g, t))) delete singles[t.id]; else singles[t.id] = want;
   return tidy({ ...p, kinds: { ...p.kinds }, singles }, g);
 }
 
-/// How one setting `s` ({key, at: the levels it is on at}) stands: as its entries do, and where the film has none, as it was put
-/// itself or as `level` has it. {all, on, is: true, false or "part"}.
+/// Where `level` starts a setting `s` ({key, starts, without: {level: true, false, "trust"}}, plan.started), by the toggle.
+const startOf = (p, s, level) => ((p.set.trust === false ? s.without : s.starts) || {})[level];
+
+/// How one setting stands: {all, on, is: true, false or "trust"}. It is where it was put, whatever single entries were
+/// switched under it: `on` of `all` says the rest. Only where the kinds it is made of were all switched whole, and alike,
+/// does it stand as they do.
 export function settingOf(p, groups, s, level) {
   let all = 0, on = 0;
-  for (const g of groups) for (const t of g.tags || []) if (t.set === s.key) { all += 1; if (isOn(p, g, t)) on += 1; }
-  return { all, on, is: all ? stands(on, all) : p.set[s.key] ?? s.at.includes(level) };
+  const whole = new Set();
+  for (const g of groups) for (const t of g.tags || []) if (t.set === s.key) { all += 1; if (isOn(p, g, t)) on += 1; whole.add(g.key in p.kinds && !(t.id in p.singles) ? rowOf(p, g) : null); }
+  const [alike] = whole;
+  return { all, on, is: whole.size === 1 && alike !== null ? alike : p.set[s.key] ?? startOf(p, s, level) ?? false };
 }
 
 /// Moves every entry under the setting, and takes back what he had switched there singly. A kind he had switched
 /// whole keeps its other entries as they stood.
 export function moveSetting(p, groups, s, on, level) {
   const next = { kinds: { ...p.kinds }, singles: { ...p.singles }, set: { ...p.set } };
-  if (on === s.at.includes(level)) delete next.set[s.key]; else next.set[s.key] = on;
+  if (on === startOf(p, s, level)) delete next.set[s.key]; else next.set[s.key] = on;
   for (const g of groups) {
     const tags = g.tags || [];
     if (!tags.some((t) => t.set === s.key)) continue;
@@ -77,6 +114,23 @@ export function moveSetting(p, groups, s, on, level) {
   return next;
 }
 
+/// The toggle beside the level, over the settings that start on Trust at any level: true, false or "part". Null in a film
+/// that has nothing under them.
+const five = (settings) => settings.filter((s) => Object.values(s.starts || {}).includes(TRUST));
+export function trustIs(p, groups, settings, level) {
+  const at = five(settings).map((s) => settingOf(p, groups, s, level).is === TRUST);
+  return at.length ? stands(at.filter(Boolean).length, at.length) : null;
+}
+
+/// On: each of them goes to Trust. Off: nothing is judged any more, so what was put on Trust by hand goes back as well.
+/// Every other switch stays.
+export function trustAll(p, groups, settings, on, level) {
+  const { trust: _, ...set } = p.set;
+  if (on) return five(settings).reduce((x, s) => (settingOf(x, groups, s, level).is === TRUST ? x : moveSetting(x, groups, s, TRUST, level)), { ...p, set });
+  const rest = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== TRUST));
+  return { ...p, kinds: rest(p.kinds), set: { ...rest(set), ...(settings.some((s) => (s.starts || {})[level] === TRUST) && { trust: false }) } };
+}
+
 /// The level whose wording a line gets (plan.wording).
 export const wording = (p, level) => p.set.wording ?? level;
 export function setWording(p, to, level) {
@@ -84,7 +138,8 @@ export function setWording(p, to, level) {
   return { ...p, set: to === level ? set : { ...set, wording: to } };
 }
 
-/// Once a level is picked: every setting stands where that level has it (plan.leveled). The list's switches stay.
+/// Once a level is picked: every setting stands where that level has it, the Trust toggle too (plan.leveled). The list's
+/// switches stay.
 export const leveled = (p) => ({ ...p, set: {} });
 
 const flat = (o) => Object.keys(o).sort().map((k) => k + "=" + o[k]).join("|");

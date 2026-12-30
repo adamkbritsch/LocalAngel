@@ -580,15 +580,17 @@ def plan_view(remote_path, fetch=None, tier=None):
     reason}. `unreachable`: VidAngel did not answer, so not matched says nothing about whether it
     carries the title. `plan` is what he switched himself (plan.by_hand). Each entry in a group's `tags`
     has its `default`, where the level starts it, and its `choice`, how it stands now; a group's own two
-    say "on" where any entry of it is.
+    say "on" where any entry of it is, or "trust" where he put it on Trust.
 
     `tier` asks a different question, and changes nothing: where would THAT level start every
     switch? It is what a finished film's page shows when its level menu is moved, before Start
     makes another edition (save_plan). What he switched himself stays switched (2026-12-29); a level
     nobody offers is answered as the film's own.
 
-    `settings` is what a level changes (plan.SETTINGS), in the page's order: {key, name, at: the levels it is on at,
-    heard: it means something in a film whose list has no entry under it}. A tag says in `set` which one it is under.
+    `settings` is what a level changes (plan.SETTINGS), in the page's order: {key, name, starts: where each level has it
+    (true, false or "trust"), without: the same with the Trust toggle off, trust: it can be put on Trust, heard: it means something in a film whose list has no entry
+    under it; at: the levels it is on at, for a page still open from before}. A tag says in `set` which one it is under,
+    and in `trust` and `plain` what is done with it with Trust and without, where that is not its default.
 
     `rule` goes back with the switches at Start. `as_made` False: the levels have changed since these
     choices were saved, so the edition made of them is not what the switches show."""
@@ -603,19 +605,21 @@ def plan_view(remote_path, fetch=None, tier=None):
     timeline, info = (fetch or vidalign.fetch_timeline)(remote_path, None)
     out = {"ok": True, "matched": timeline is not None, "remote_path": remote_path,
            "title": info.get("title"), "year": info.get("year"), "tier": tier,
-           "queued": bool(item), "plan": stored, "groups": [], "reason": info.get("reason"),
+           "queued": bool(item), "plan": plan_mod.renewed(stored, (timeline or {}).get("tags"), lx, own_tier), "groups": [], "reason": info.get("reason"),
            "rule": plan_mod.RULE, "as_made": saved is None or saved.get("rule") == plan_mod.RULE,
            "refused": info.get("refused"),
-           "settings": [{"key": k, "name": name, "at": list(on), "heard": k in plan_mod.OF_WORDS_HEARD
+           "settings": [{"key": k, "name": name, "starts": plan_mod.started(k), "without": plan_mod.started(k, False),
+                         "trust": k in plan_mod.TRUSTED, "at": [l for l, on in plan_mod.started(k, False).items() if on], "heard": k in plan_mod.OF_WORDS_HEARD
                          or (k == "shots" and timeline is not None and plan_mod.has_violent_scene(timeline.get("tags")))}
-                        for k, (on, name) in plan_mod.SETTINGS.items()],
+                        for k, (_at, name) in plan_mod.SETTINGS.items()],
            "unreachable": timeline is None and vidangel.unreachable(info.get("reason")),
            "work": _work_view(timeline)}
     if timeline is None:
         return out
     for g in plan_mod.summary(timeline.get("tags"), tier, lx):
         for t in g["tags"]:
-            t["choice"] = plan_mod.chosen(stored or {}, g, t["id"]) or t["default"]
+            own = plan_mod.chosen(stored or {}, g, t["id"])
+            t["choice"] = t.get("trust") or t["default"] if own == plan_mod.TRUST else own or t["default"]
         g["choice"] = plan_mod.chosen(stored or {}, g) or next(
             (t["choice"] for t in g["tags"] if t["choice"] != "keep"), "keep" if g["tags"] else g["default"])
         out["groups"].append(g)
@@ -851,8 +855,7 @@ def save_plan(remote_path, raw, restart=False, tier=None):
         if item is None:
             return False, "not queued"
         # A page from before 2026-12-29 sends every row it shows; ours only what he moved.
-        plan = dict(plan_mod.by_hand(plan, lx, tier if tier in segmap.TIERS else item.get("tier") or "PG"),
-                    rule=plan_mod.RULE)
+        plan = plan_mod.saved(plan, lx, tier if tier in segmap.TIERS else item.get("tier") or "PG")
         if restart and _working_on(remote_path) and not worklist.active(item):
             return False, "it is still being stopped; try again in a moment"
         if restart and item.get("plan") is None and item.get("decide") in ("none", "checking"):
