@@ -1,5 +1,6 @@
 """filehead: what a film on the NAS is, from its first megabytes, so that one the app cannot make is refused before its download."""
 import os
+import random
 import shutil
 import subprocess
 import tempfile
@@ -90,7 +91,18 @@ class WhyNotTests(unittest.TestCase):
         self.assertIsNone(filehead.why_not(away, 10 ** 9, "a.mkv", self.work))
         self.assertIsNone(filehead.why_not(lambda o, n: b"\0" * n, 10 ** 6, "a.mkv", self.work))
         self.assertIsNone(filehead.why_not(lambda o, n: b"", 10 ** 6, "a.mp4", self.work))
-        self.assertIsNone(filehead.why_not(lambda o, n: os.urandom(n), 10 ** 6, "a.mp4", self.work))
+        noise = random.Random(5).getrandbits(8 * 10 ** 6).to_bytes(10 ** 6, "big")
+        self.assertIsNone(filehead.why_not(lambda o, n: noise[o:o + n], 10 ** 6, "a.mp4", self.work))
+
+    def test_letters_that_are_no_box_do_not_make_a_film_cut_short(self):
+        noise = b"\x7f\xff\xff\xffAb3d" + b"\x99" * 4000
+        self.assertIsNone(filehead.why_not(lambda o, n: noise[o:o + n], len(noise), "a.mp4", self.work))
+        film = b"".join((8 + n).to_bytes(4, "big") + kind + b"\0" * n for kind, n in ((b"ftyp", 16), (b"moov", 200), (b"mdat", 5000)))
+        for whole, kinds in ((film, 3), (film + b"Somebody wrote a line behind it.", 3)):
+            boxes = filehead._boxes(lambda o, n, whole=whole: whole[o:o + n], whole[:64], len(whole))
+            self.assertEqual((len(boxes), boxes[-1][1] + boxes[-1][2]), (kinds, len(film)))
+        cut = film[:4000]
+        self.assertIn("cut short", filehead.why_not(lambda o, n: cut[o:o + n], len(cut), "a.mp4", self.work))
 
     def test_nothing_is_left_behind_and_the_stand_in_ends_where_the_head_does(self):
         """As long as the film it was a hole of 25 GB, and ffprobe read through all of it when the head was not enough for it:

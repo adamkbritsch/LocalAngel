@@ -24,6 +24,9 @@ BOXES_MOST = 50
 TAIL = 8 << 20                                  # the last cluster, up to 5 s of film, begins in here
 GONE_S = 60                                     # so much missing from a film that names no length of its own is a break
 MP4 = (".mp4", ".m4v", ".mov")
+# The outermost boxes such a file has. Only one of these is believed when it says it goes on past the file's end: one piece of
+# noise in 290 has four letters where a box has its name, and was "cut short"; so was a film with a line of text behind it.
+KINDS = frozenset(b"ftyp styp moov mdat moof mfra sidx free skip wide pnot uuid meta udta pdin".split())
 
 
 def _boxes(read, head, size):
@@ -33,7 +36,7 @@ def _boxes(read, head, size):
         h = head[at:at + 16] if at + 16 <= len(head) else read(at, 16)
         n, kind = int.from_bytes(h[:4], "big"), bytes(h[4:8])
         n = int.from_bytes(h[8:16], "big") if n == 1 else size - at if n == 0 else n
-        if n < 8 or not kind.isalnum():
+        if n < 8 or not kind.isalnum() or (at + n > size and kind not in KINDS):
             break
         out.append((kind, at, n))
         at += n
