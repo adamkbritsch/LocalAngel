@@ -1151,6 +1151,7 @@ class Pass2Tests(Harness):
         self.assertTrue([d for k, d in self.events if k == "cleanup_failed" and "busy" in d["error"]])
         sm, _ = segmap.load(segmap.map_path(self.maps_dir, "f1"))
         self.assertEqual(sm["state"], "done")
+        self.assertEqual(sm["delivered"], "/Media/Movies/a.mkv", "the page asks later whether it is still there")
 
     def test_a_failed_render_keeps_its_source_for_the_retry(self):
         """Same reasoning as Pass 1's failed scan (2026-12-26): a failed render's source used to be

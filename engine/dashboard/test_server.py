@@ -224,6 +224,36 @@ class EditionsTests(_Maps):
         self._look()
         self.assertEqual(self._row("unscanned", ""), [], "never made")
 
+    def _gone(self, **more):
+        row = dict({"fingerprint": "fp1", "state": "done", "state_detail": "rendered " + self.G}, **more)
+        server._BESIDE.clear()
+        for _ in range(2):
+            with mock.patch.object(server, "_maps", return_value=[{"fingerprint": "fp1"}]), mock.patch.object(server, "_film_row", return_value=dict(row)):
+                out = server.build_state()["queue"][0]
+            self._look()
+        return out["gone"], out["editions"]
+
+    def test_a_finished_file_that_is_not_there_any_more_is_said_to_be_gone(self):
+        film = "A Film (2011) [2160p].mkv"
+        for self.names, says in (([film, self.G], (False, ["G"])), ([film], (True, [])), ([film, self.PG], (True, ["PG"])),
+                                 (None, (False, ["G"])), ([], (False, ["G"])), (OSError("away"), (False, ["G"]))):
+            self.assertEqual(self._gone(), says, self.names)
+        self.names = [film]
+        self.assertEqual(self._gone(state="pass1_queued", state_detail=""), (False, []), "it waits to be made again")
+
+    def test_where_it_was_put_is_asked_and_not_where_films_go_today(self):
+        """Finished films went to a folder of their own, and the choice was changed since."""
+        film, held = [("A Film (2011) [2160p].mkv", False)], {"/Out": [(self.G, False)], "/New": [("x.mkv", False)]}
+        with mock.patch.object(server, "_list_folders", lambda of: {f: held.get(f, film) for f in of}):
+            self.assertEqual(self._gone(delivered="/Out/" + self.G)[0], False)
+            server.settings_mod.set_settings({"deliver_to": "/New"}, server.settings_path())
+            self.assertEqual(self._gone(delivered="/Out/" + self.G)[0], False)
+            self.assertEqual(self._gone()[0], False, "an old map does not say where it was put")
+            held["/Out"] = [("y.mkv", False)]
+            self.assertEqual(self._gone(delivered="/Out/" + self.G)[0], True)
+            held["/Out"] = None
+            self.assertEqual(self._gone(delivered="/Out/" + self.G)[0], False, "that folder does not answer")
+
     def test_a_film_that_is_being_made_has_none_and_nothing_is_asked(self):
         self.assertIsNone(self._row("pass2_running", ""))
         self.assertEqual(self.waiting, [])

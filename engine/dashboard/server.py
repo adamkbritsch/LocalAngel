@@ -344,6 +344,7 @@ def _film_row(sm):
         "title": vidangel.spelled(sm.get("source_name")) or None,
         "state": sm.get("state"),
         "state_detail": sm.get("state_detail"),
+        "delivered": sm.get("delivered"),
         "tier": sm.get("tier"),
         "duration_s": media.get("duration_s"),
         "total_frames": media.get("total_frames"),
@@ -1157,23 +1158,29 @@ def arm_pipeline(why, get=None):
 # AT WHICH LEVELS A FILM WAS MADE (2026-12-29). Its map knows the last edition alone, and one can come
 # from beside the queue or be taken away by hand, so the film's own folder on the NAS says it. A poll never waits
 # for that: it is told what is held, and a look that is due starts behind it.
-_BESIDE = {}                    # {remote_path: {"made": the map's note then, "tried": when, "levels": [...]}}
+_BESIDE = {}                    # {remote_path: {"made": the map's note then, "tried": when, "levels": [...], "gone": bool}}
 _BESIDE_LOCK = threading.Lock()
 
 
 def _look_beside(due):
-    """{remote_path: where the file is today}: one listing of their folders, and of the one finished films go to when
-    one is chosen. What did not answer keeps what it had."""
+    """{remote_path: (where the file is today, its last edition's name, where that was put or None)}: one listing of their
+    folders, and of the one finished films go to when one is chosen. What did not answer keeps what it had."""
     also = folders.chosen("finished", settings_path())
     try:
-        got = _list_folders(sorted({os.path.dirname(p) for p in due.values()} | set(also)))
+        got = _list_folders(sorted({os.path.dirname(p) for path, _last, put in due.values() for p in (path, put) if p} | set(also)))
     except Exception:  # noqa: BLE001 — no NAS now; the next look is due as always
         return
     with _BESIDE_LOCK:
-        for name, path in due.items():
+        for name, (path, last, put) in due.items():
             seen = [got.get(f) for f in dict.fromkeys([os.path.dirname(path)] + also)]
-            if None not in seen and name in _BESIDE:
-                _BESIDE[name]["levels"] = catalog.editions([n for rows in seen for n, is_dir in rows if not is_dir], os.path.basename(path))
+            if None in seen or name not in _BESIDE:
+                continue
+            there = [n for rows in seen for n, is_dir in rows if not is_dir]
+            _BESIDE[name]["levels"] = catalog.editions(there, os.path.basename(path))
+            # GONE (2026-12-31): deleted, moved or renamed since. Said only where the folder it was put in answers and holds something;
+            # a map from before `delivered` was kept is taken for beside the film, unless finished films go elsewhere.
+            its = got.get(os.path.dirname(put or path)) if put or not also else None
+            _BESIDE[name]["gone"] = bool(last and its) and last not in there + [n for n, _dir in its]
 
 
 def _name_editions(rows, items):
@@ -1186,15 +1193,16 @@ def _name_editions(rows, items):
             if not done and (r.get("active") or str(r.get("state")).endswith("_running")):
                 continue
             made, path = (r.get("state_detail") or "") if done else "", where.get(r.get("remote_path"))
+            last = made[len("rendered "):] if made.startswith("rendered ") else ""
             held = _BESIDE.get(r.get("remote_path"))
             if path and DECIDE_LOOKUPS["on"]:
                 if held is None or held["made"] != made:         # another edition since: what was seen is older
-                    held = _BESIDE[r["remote_path"]] = {"made": made, "tried": None, "levels": []}
+                    held = _BESIDE[r["remote_path"]] = {"made": made, "tried": None, "levels": [], "gone": False}
                 if held["tried"] is None or not 0 <= now - held["tried"] <= catalog.LIBRARY_S:
                     held["tried"] = now
-                    due[r["remote_path"]] = path
-            last = made[len("rendered "):] if made.startswith("rendered ") else ""
-            r["editions"] = list((held or {}).get("levels") or catalog.level_of(last))
+                    due[r["remote_path"]] = (path, last, r.get("delivered"))
+            r["gone"] = bool(held and held["gone"])
+            r["editions"] = list((held or {}).get("levels") or ([] if r["gone"] else catalog.level_of(last)))
         for gone in set(_BESIDE) - set(where):
             del _BESIDE[gone]
     if due:

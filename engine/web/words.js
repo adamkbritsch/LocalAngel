@@ -150,6 +150,10 @@ export const BY_HAND = "Set by hand";
 /// One no switch moves (plan.locked).
 export const LOCKED = "Always censored";
 
+/// A finished film whose file is not in its folder any more (server._look_beside): on its page, and in the list.
+export const GONE = "The finished file was deleted, moved or renamed.";
+export const NOT_FOUND = "Finished file not found";
+
 /// A gunshot behind a black screen (plan.no_shots). The ratings are the soft shot everywhere until the sound is chosen scene by
 /// scene: then each gets a sentence of its own.
 export const shotsSay = (is) => (is === true ? "Behind a black screen, a gunshot becomes another sound that fits what happens." : "Behind a black screen, a gunshot stays one, soft and far off.");

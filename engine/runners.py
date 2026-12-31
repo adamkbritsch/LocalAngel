@@ -1559,6 +1559,7 @@ class Supervisor(object):
             if not ok:
                 return "pass2", "rendered %s but the state machine refused done: %s" % (out, swhy)
             sm["output"] = out
+            sm["delivered"] = ((report.get("stages") or {}).get("upload") or {}).get("remote")
             segmap.save(sm, mpath, self._now())
             self._on_event("pass2_done", {"path": path, "output": out})
             self._cleanup_render(out, report)

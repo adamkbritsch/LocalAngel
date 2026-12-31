@@ -4,7 +4,7 @@
 
 import { h, icon, pulse, spinner, bar, toggleMany, choice, three, button, note, picture, still } from "./dom.js";
 import { store, draw, films, auto, isCurrent, phase, since, act, press, choices, forget, linkLine, onBack, settings } from "./store.js";
-import { filmKey, shortTitle, failure, made, madeAt, sentence, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SILLY, shotsSay, WORDINGS, EVERY_LEVEL, MODE_SAYS, selective, positions, leftIn, censored, sides, LATER, BY_HAND, LOCKED, starred, starredTag } from "./words.js";
+import { filmKey, shortTitle, failure, made, madeAt, sentence, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, GONE, NOT_FOUND, sillySays, SILLY, shotsSay, WORDINGS, EVERY_LEVEL, MODE_SAYS, selective, positions, leftIn, censored, sides, LATER, BY_HAND, LOCKED, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
 import { go, link } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
@@ -29,7 +29,7 @@ export function lineOf(f) {
     case "unavailable": return f.refused ? "More than one episode in this file" : "There are no filters for this title";
     case "ready": return begun(f) ? "Stopped; it carries on from there" : (f.editions || []).length ? `${madeAt(f.editions)}. Not active` : `Not active. ${!pick.equal(mine && moved(mine) ? mine.picks : pick.fromPlan(f.plan), pick.fromPlan(null)) ? "Filters as you set them" : `Filters as ${f.tier || "PG"} sets them`}`;
     case "queued": return afterSay(f);
-    default: return madeAt(f.editions);
+    default: return f.gone && !(f.editions || []).length ? NOT_FOUND : madeAt(f.editions);
   }
 }
 
@@ -137,7 +137,7 @@ function reading(f, p) {
   const picks = editable ? p.picks : p.saved, base = (v && v.tier) || f.tier || "PG", fill = settings().sound_fill ?? true;
   const moves = ((v && v.settings) || []).map((s) => ({ ...s, ...pick.settingOf(picks, groups, s, base) })).filter((s) => (HOW.includes(s.key) ? fill && (s.key === "silly" || s.heard) : s.all || s.heard));
   return { v, groups, cur, ph, editable, dirty, steps, picks, base, moves, trust: pick.trustIs(picks, groups, moves, base),
-    another: ph === "done" && editable && (dirty || v.as_made === false),
+    another: ph === "done" && editable && (dirty || v.as_made === false || !!f.gone),
     begun: begun(f),
     level: p.again || base,
     filtersOpen: p.unfolded ?? (ph === "ready" || ph === "failed") };
@@ -211,8 +211,8 @@ function action(f, p, r) {
       return [[h("p", { class: "bad" }, failedSay(f)), (!r.v || r.v.unreachable) && wait("Getting this film’s filters.")], r.v && r.v.matched && foot(outcomeLine(p, r))];
     default: {
       const m = made(f.state_detail);
-      return [[h("p", { class: "good" }, icon("done"), m.said), m.file && h("p", { class: "file" }, starredTag(m.file)),
-        r.another && h("p", null, (r.dirty ? "" : "What this level filters has changed since the edition was made. ") + "Activate makes another edition.")], r.another && foot(outcomeLine(p, r))];
+      return [[f.gone ? h("p", null, GONE) : h("p", { class: "good" }, icon("done"), m.said), m.file && !f.gone && h("p", { class: "file" }, starredTag(m.file)),
+        r.another && h("p", null, (r.dirty || f.gone ? "" : "What this level filters has changed since the edition was made. ") + "Activate makes another edition.")], r.another && foot(outcomeLine(p, r))];
     }
   }
 }
