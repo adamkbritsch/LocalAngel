@@ -21,6 +21,7 @@ address (url_tag_set). The match is by title+year+runtime and nothing stronger e
 index has no IMDB/TMDB ids), so the scan holds the list against the file's own words (slotfit).
 """
 import difflib
+import functools
 import json
 import os
 import re
@@ -30,6 +31,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import levels
 import written
 
 BASE = "https://api.vidangel.com/api/"
@@ -453,6 +455,31 @@ def _mark_assaults(tags):
             t["assault"] = True
 
 
+# WHAT A PERSON WROTE OF IT TELLS MORE (2026-12-31). In 459 of 3,011 films' lists a scene was headed "A sex scene", "A kissing
+# scene" at G, whose sentence tells of an attack: nearly all of them under leaf 40, the list's drawer for attacks and for talk of
+# them. Only what a black screen is CALLED goes by this. What a level does with the entry the judge says, who reads the sentence
+# himself and gets "assault" as before.
+_FORCED = re.compile(
+    r"\b(?:forc(?:es?|ed|ing) (?:[\w']+ ){0,4}?(?:down|onto|against|to (?:kiss|undress|strip|touch))"
+    r"|while (?:she|he|they) (?:cr(?:y|ies)|screams?|struggles?|resists?)|(?:struggl|fight)(?:s|es?|ing) (?:[\w']+ ){0,3}?(?:free|off|away)"
+    r"|(?:attempts?|tr(?:y|ies)|trying) to rape)\b")
+
+
+# Outside that drawer only what can mean nothing else: a dress that is pulled down is an attack in one scene and none in the next.
+_ATTACKS = re.compile(r"\b(?:rap(?:es?|ed|ing)|sexual(?:ly)? (?:assault\w*|abus\w*|attack\w*|violat\w*)|molest\w*|against (?:her|his|their) will)\b")
+_READ_OUT = re.compile(r"\bread(?:s|ing)?\b")
+
+
+@functools.lru_cache(maxsize=4096)
+def _tells_of_attack(sentence, drawer):
+    """PURE. Is an attack SEEN in the scene this sentence is of? `drawer`: it is filed under ASSAULT_LEAVES, where everything is one
+    that is not only talked about or read out."""
+    seen, told = levels.parts(sentence.lower())
+    if not seen.strip() or _READ_OUT.search(seen):
+        return False
+    return bool(_FORCED.search(seen) or _ATTACKS.search(seen) or drawer and (not told.strip() or levels._ASSAULT.search(seen)))
+
+
 # Each leaf only under the heading it was SEEN under.
 _APART = {"Sex": dict([(n, GESTURE_LABEL) for n in GESTURE_LEAVES]
                       + [(n, CONTENT_LABEL) for n in CONTENT_LEAVES]),
@@ -484,13 +511,15 @@ def apart(tag):
         return UNNAMED_LABEL
     if tag.get("assault"):
         return ASSAULT_LABEL
-    leaves = _APART.get(str(tag.get("root") or "").strip())
-    if not leaves:
-        return None
+    root = str(tag.get("root") or "").strip()
     try:
-        return leaves.get(int(tag.get("leaf_id")))
+        leaf = int(tag.get("leaf_id"))
     except (TypeError, ValueError):
-        return None
+        leaf = None
+    called = _APART.get(root, {}).get(leaf)
+    if called or root != "Sex":
+        return called
+    return ASSAULT_LABEL if _tells_of_attack(str(tag.get("description") or ""), leaf in ASSAULT_LEAVES) else None
 
 
 DESCRIPTION_MAX = 300

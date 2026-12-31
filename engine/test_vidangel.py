@@ -972,6 +972,24 @@ class GestureTests(unittest.TestCase):
         self.assertNotIn(vidangel.ASSAULT_LABEL, vidangel.ROOT_MAP)
         self.assertEqual([t["mapped_to"] for t in rows if t["tag_id"] == 1], ["nudity"])
 
+    def test_an_attack_is_called_one_by_its_sentence(self):
+        """The Trial of the Chicago 7 at G called an attack "a kissing scene" (2026-12-31)."""
+        def called(leaf, sentence, root="Sex"):
+            t = {"type": "audiovisual", "root": root, "leaf_id": leaf, "description": sentence}
+            name = vidangel.apart(t)
+            self.assertNotIn("assault", t, "what the judge is told stays as it was")
+            return name
+        for leaf, sentence in ((40, "Two guards hold a prisoner down and pull at her coat."), (40, "A stranger grabs a woman; she gets away."),
+                               (38, "A soldier rapes a villager."), (37, "He forces her down on the bed and kisses her."),
+                               (None, "He tries to rape her until a neighbor comes in.")):
+            self.assertEqual(called(leaf, sentence), vidangel.ASSAULT_LABEL, sentence)
+        for leaf, sentence in ((40, "A woman tells a friend that she was raped."), (40, ""), (38, "A couple has sex in a car."),
+                               (37, "They fall onto the bed and kiss."), (38, "She talks about a man who forced her to undress."),
+                               (37, "He pulls down her dress while they kiss."), (40, "She reads a statement about what was done to her.")):
+            self.assertIsNone(called(leaf, sentence), sentence)
+        self.assertEqual(called(36, "He tries to rape her."), vidangel.CONTENT_LABEL)
+        self.assertEqual(called(46, "He forces her to undress.", "Nudity & Immodesty"), vidangel.IMMODESTY_LABEL)
+
     def test_the_assault_stays_on_vidangels_own_sex_switch(self):
         import plan
         t = dict(self._tag(40), assault=True)
