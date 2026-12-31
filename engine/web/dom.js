@@ -146,10 +146,10 @@ export function choice(label, options, now, pick, cls, again, going, fixed) {
       onclick: (e) => { if (value !== now) pick(value); else if (again && !(e && e.detail > 1)) again(value); } }, name)));
 }
 
-/// The three positions of a filter's switch (words.positions). The one it stands on, pressed again, takes back what was
-/// switched under it. `some`: the positions there are where it stands on none of its own.
+/// The positions of a filter's switch (words.positions, words.sides). The one it stands on, pressed again, takes back what was
+/// switched under it. `some`: the positions there are where it stands on none of its own. A rating's name is its value, and gold.
 export const three = (label, now, pick, { positions, some = [], fixed }) =>
-  choice(label, positions.map(([v, name]) => [v, name, [v === "trust" && "trust", some.includes(v) && "some"].filter(Boolean).join(" ")]), now, pick, "three", pick, undefined, fixed);
+  choice(label, positions.map(([v, name]) => [v, name, [typeof v === "string" && "trust", some.includes(v) && "some"].filter(Boolean).join(" ")]), now, pick, "three", pick, undefined, fixed);
 
 export const button = (name, press, { lit, glyph, busy, cls, label } = {}) =>
   h("button", { type: "button", class: "btn" + (lit ? " lit" : "") + (cls ? " " + cls : ""), onclick: press, "aria-busy": busy ? "true" : null, "aria-label": label },

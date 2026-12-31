@@ -850,6 +850,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     never = edges.unlooked(seeds, (sm.get("vidangel") or {}).get("timeline"), rate) if planned else []
     if planned and seeds:
         t0, _load0 = time.time(), batch.load_average()
+        # A list that was put on another rating than the film's level is measured by that one here too (2026-12-31).
+        plan_mod.measure(seeds, (join or {}).get("tags"), plan_n, lx, sm["tier"])
         beside = edges.beyond(seeds, shot_list, rate, lambda asks: seen.answers(
             asks, source, rate, hdr, os.path.join(out_dir, "beside"), fp, abort=abort,
             on_progress=lambda d, t: progress.progress("structure", d, t, "picture(s) beside a black screen looked at"), never=never),

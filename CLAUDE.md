@@ -128,13 +128,20 @@ the switches START; the page shows every one.
   talk, talk about hard subjects, violence only heard, and six that are a whole heading: non-graphic and graphic
   violence, gore, drugs, medical, other marked scenes), "Silly words", gunshots, and the wording, which is a level of
   its own (`plan.wording`: how plainly a line says what happened; it opens no filter).
-  - **WHAT THE PAGE CALLS THE THREE** (decided 2026-12-30, `words.positions`): "Censored" for True; "Shown" or "Heard" for False, by
-    what most of its entries are (`picks.mostlyHeard`); and for "trust" "Censored PG", by the rating that is set. The toggle is "Selective AI Censoring - PG", by the rating too (`words.selective`). "Trust",
-    "On" and "Off" stand on no filter's switch there (`test_webpage`). In the code, the saved settings and these notes nothing has another name.
-  - **Off, Trust, On** (decided 2026-12-30). On filters everything under it, Off nothing, and on TRUST the app decides
-    for each entry by how bad it is for the level that is set, and filters what it is not sure of. FIVE START THERE, at
-    PG and PG-13: both kinds of violence, drugs, medical, gunshots. Every other filter and every row can be put there
-    by hand; a single entry is on or off. Nudity and sex never start there.
+  - **FOUR POSITIONS** (decided 2026-12-31): Off, PG-13, PG, On. On filters everything under it, Off nothing, and on a RATING
+    (`plan.RATED`) the app decides for each entry by how bad it is for that rating, whatever the film's level is, and filters what it is not
+    sure of. **"Trust" in these notes is a position on either of the two**: until then there was one, called that, and it went by the
+    film's level. A plan that has it saved is read as that level's rating, and at G, which is no rating, as if it had not been
+    moved (`plan._today`, `_rated`). Every setting and every row has all four at every level; a single entry is on or off.
+    A level puts what starts there on its own rating, at PG and PG-13: nudity, sex, suggestive content, both kinds of violence,
+    drugs, medical scenes, gunshots. Nothing starts there at G.
+  - MEASURED when one became two: in 3,469 films' lists (612,276 entries, with and without a reading) every entry does at each level what
+    it did, with the toggle on and off, and so does a plan saved before, but for the old position at G, which is stricter now.
+  - **What the page calls them** (`words.positions`): "Shown" or "Heard" for Off, by what most of its entries are
+    (`picks.mostlyHeard`), "PG-13", "PG", "Censored". The toggle is "Selective AI Censoring - PG", by the level's rating, at G by PG
+    (`picks.ratingOf`). "Trust", "On" and "Off" stand on no filter's switch there (`test_webpage`).
+  - **A black screen is looked at by the strictest rating in it** (`plan.level_of`, `measure`; `edges.beyond` takes a moment's own
+    `level` before the film's): a list on PG in a film at PG-13 has nothing left in sight behind it that PG would not have.
   - **TRUST LOOKS AT THE FILM** (decided 2026-12-30, `reading.py`, the scan's step `read`): how bad a thing is at its place, by the film's
     own pictures. Without Trust a heading's own rule and the floor say it (`plan.unjudged`). `reading.read(parts, places, fps, look, never)` IS
     THE CALL: the whole list in its order (`parts_of`: time, heading, sentence, the kinds of `levels.FLOOR` it has, what its sentence by itself says
@@ -191,11 +198,12 @@ the switches START; the page shows every one.
     ("Decide scene by scene", only where something is on Trust: `plan.weighs`). Where nobody can look, each sentence is judged by itself, nothing of a body stays, and the film says so.
   - `reading.MARK` None would be: nobody reads. Page and scan then go by the sentences, and the step is in no film's list (`server._pipeline_view`).
   - **The toggle beside the level** (`plan.trusts`; `set.trust` False where he turned it off) takes everything off Trust:
-    the five stand where the level had them before (`plan._WITHOUT`), to the last entry. A picked level puts it back.
+    what starts there stands where the level had it before (`plan._WITHOUT`), to the last entry. A picked level puts it back.
   - `plan.RULE` is 3 since then. An older plan whose non-graphic violence was off kept what is on the floor filtered;
     `plan.renewed` says that in today's positions, and until the film's list is at hand the plan keeps its number.
   - A plan keeps the moved ones in `set`, and `plan.setting` is the one place that knows. Strongest first: the single
-    entry, its row, the setting, the level. A picked level takes them all back (`plan.leveled`).
+    entry, its row, the setting, the level. A picked level takes rows and settings back and leaves the single entries
+    (`plan.leveled`; the rows since 2026-12-31).
   - `plan.setting_of` tells an entry's setting from its heading and the levels it is on at, so an entry all three
     levels treat alike has none. **A heading that gets a new step in `levels.py` needs a line in `_SETTING_OF`**:
     without one its entries follow the level alone and `plan.unnamed` names them.
@@ -2615,15 +2623,15 @@ each a list, and so is the one folder every finished film goes to instead of bes
 - **What a level changes stands right under it, a switch each** (`films.moves`; user-dictated 2026-12-29), also
   while the list is folded: first what is filtered, then how it is told. The engine says which settings there are,
   at which levels each is on and which entries stand under it (`plan_view`: `settings`, a tag's `set`); the page has
-  one line for each (`words.SETTING_SAYS`; a test holds it to the word list). A setting stands on Off, Trust or On
-  (`dom.three`) and says "7 of 18 censored" ("Censored PG: 7 of 18") where the position does not; its press moves all its entries and takes back
+  one line for each (`words.SETTING_SAYS`; a test holds it to the word list). A setting stands on one of four
+  (`dom.three`) and says "7 of 18 censored" where the position does not; its press moves all its entries and takes back
   single switches there, also the press on the one it stands on (`picks.moveSetting`). Rows and shelves have the same
-  three (`picks.setKind`, `setShelf`); a shelf whose rows differ has none chosen and the ones there are underlined. The
-  Trust toggle stands right of the level, set apart (`picks.trustIs`, `trustAll`). What the judge says of an entry comes
-  with it (`trust`, `plain`, `judged`), so nothing is asked of the engine between two presses. One the
+  four (`picks.setKind`, `setShelf`); a shelf whose rows differ has none chosen and the ones there are underlined. The
+  toggle stands right of the level, set apart (`picks.trustIs`, `trustAll`). What the judge says of an entry comes
+  with it (`PG-13`, `PG`, `plain`, `judged`), so nothing is asked of the engine between two presses. One the
   film has nothing under is not shown, except the swear words and God's name, which are also heard unmarked.
   Two filter nothing and stand under "How it is told" with the wording, only while sounds are made
-  (`settings.sound_fill`): silly words, and gunshots, a choice of sounds and Trust (`words.SHOTS`), where the list has a
+  (`settings.sound_fill`): silly words, and gunshots, with the same four (`words.shotsSay` says what is heard), where the list has a
   black screen for violence (`plan.has_violent_scene`).
   A level, its settings and the list change on the page in ONE draw, when the engine has answered for the new
   level; until then the level pressed is only marked (`p.going`). A setting moved in between is moved again at the
@@ -2648,7 +2656,7 @@ each a list, and so is the one folder every finished film goes to instead of bes
 - Black and white, taken from the thing LocalAngel makes: a black box with white text on it
   (user-dictated 2026-09-24). There is no accent hue: state is brightness only, and red `--bad`
   is one of two exceptions. The other is TRUST'S GOLD, `--trust` (decided 2026-12-30): the position itself, the toggle
-  and the count of what stands on it, always beside the word Trust, and nothing else. Flat: no gradients, no
+  and the count of what stands on it, always on the names of the two ratings, and nothing else. Flat: no gradients, no
   shadows, no glass. Resting surfaces are black with white on them; a LIT surface inverts.
 - **The icon is a gold halo on black** (decided 2026-12-30), traced as `engine/web/icon.svg`; the three PNGs are made from
   it, and the file says how. In the page's header it is the halo alone,

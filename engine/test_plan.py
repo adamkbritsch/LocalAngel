@@ -754,9 +754,11 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual([plan.wording({"set": {"wording": "PG"}}, l) for l in LEVELS], ["PG"] * 3)
 
     def test_a_shot_stays_one_or_is_another_sound(self):
-        """On Trust, until each scene has an answer of its own, it is the soft one."""
+        """On a rating, until each scene has an answer of its own, it is the soft one."""
         self.assertEqual(plan.SETTINGS["shots"], ((True, plan.TRUST, plan.TRUST), "Gunshots"))
-        self.assertEqual([plan.no_shots({"set": {"shots": plan.TRUST}}, l) for l in LEVELS], [False] * 3)
+        for rating in plan.RATED:
+            self.assertEqual([plan.no_shots({"set": {"shots": rating}}, l) for l in LEVELS], [False] * 3, rating)
+        self.assertEqual([plan.no_shots({"set": {"shots": plan.TRUST}}, l) for l in LEVELS], [True, False, False], "saved before there were two")
         for nothing in (None, {}, {"set": {"shots": "no"}}):
             self.assertEqual([plan.no_shots(nothing, l) for l in LEVELS + (None,)], [True, False, False, False], nothing)
         for own in (True, False):
@@ -778,10 +780,10 @@ class SettingsTests(unittest.TestCase):
         for raw in ({"groups": {}, "tags": {}, "set": kept}, {"groups": {}, "tags": {}, "set": kept, "rule": 2}):
             self.assertEqual(plan.by_hand(raw, LX, "PG")["set"], kept, "an older plan too")
 
-    def test_a_picked_level_takes_the_settings_back_and_nothing_else(self):
-        kept = {"groups": {"word:hell": "keep"}, "tags": {"3": "mute"}, "rule": 2}
-        self.assertEqual(plan.leveled(dict(kept, set={"mild": True, "silly": True, "wording": "G", "gore": "trust", "trust": False})), kept)
-        self.assertEqual((plan.leveled(kept), plan.leveled(None)), (kept, None))
+    def test_a_picked_level_takes_every_switch_back_and_no_single_entry(self):
+        kept = {"groups": {"word:hell": "keep", "scene:Sex": "PG"}, "tags": {"3": "mute"}, "rule": 2}
+        self.assertEqual(plan.leveled(dict(kept, set={"mild": True, "silly": True, "wording": "G", "gore": "PG", "trust": False})), dict(kept, groups={}))
+        self.assertEqual((plan.leveled(kept), plan.leveled(None)), (dict(kept, groups={}), None))
 
     def test_the_page_is_told_which_setting_an_entry_stands_under(self):
         rows = {t["id"]: (t["set"], t["default"]) for g in plan.summary(MARKED, "PG", LX) for t in g["tags"]}
@@ -818,7 +820,7 @@ class SettingsTests(unittest.TestCase):
 
 
 class TrustTests(unittest.TestCase):
-    """Off, Trust and On (user-dictated 2026-12-30)."""
+    """Off, the two ratings and On (user-dictated 2026-12-30 and 2026-12-31)."""
     FIVE = ("nudity", "sex", "suggestive", "violence", "graphic", "drugs", "medical")      # and the gunshots, which are no entry in a list
 
     def of(self, p, level, key):
@@ -827,8 +829,9 @@ class TrustTests(unittest.TestCase):
     def all(self, p, level):
         return [plan.action_for(p, t, LX, level) for t in MARKED]
 
-    def test_which_start_on_trust_and_never_at_g(self):
-        self.assertEqual([k for k in plan.SETTINGS if plan.TRUST in plan.started(k).values()], list(self.FIVE) + ["shots"])
+    def test_which_start_on_the_levels_rating_and_never_at_g(self):
+        self.assertEqual([k for k in plan.SETTINGS if set(plan.RATED) & set(plan.started(k).values())], list(self.FIVE) + ["shots"])
+        self.assertEqual(plan.started("nudity"), {"G": True, "PG": "PG", "PG-13": "PG-13"})
         self.assertEqual({plan.started(k)["G"] for k in plan.SETTINGS}, {True})
         self.assertEqual([k for k in plan.SETTINGS if k not in plan.TRUSTED], ["silly"])
 
@@ -839,18 +842,40 @@ class TrustTests(unittest.TestCase):
                 self.assertEqual((set(on), set(off)), ({"F"}, {"k"}), (key, level))
                 self.assertEqual(trust, "".join("F" if plan.judged(t, plan.group_of(t), LX, level) else "k" for t in MARKED if plan.setting_of(t, LX) == key), (key, level))
 
-    def test_a_grade_is_measured_against_the_level_and_doubt_is_filtered(self):
+    def test_a_grade_is_measured_against_the_rating_and_doubt_is_filtered(self):
         cut, kiss, bare = _said(_tag(1, "violence", 15, "Graphic Violence"), "x"), _said(_tag(2, "nudity", 13, "Kissing"), "x"), _said(_tag(3, "nudity", 46, "Nudity & Immodesty"), "x")
-        for grade, want in (("G", "kkk"), ("PG", "Fkk"), ("PG-13", "FFk"), ("R", "FFF")):
+        for grade, want in (("G", "kk"), ("PG", "kk"), ("PG-13", "kF"), ("R", "FF")):
             with mock.patch.object(plan, "_graded", return_value=grade):
                 for t in (cut, kiss, bare):
-                    p = {"groups": {plan.group_of(t)["key"]: plan.TRUST}, "tags": {}}
-                    self.assertEqual("".join("k" if plan.action_for(p, t, LX, l) == "keep" else "F" for l in LEVELS), want, (grade, t["root"]))
+                    key = plan.group_of(t)["key"]
+                    for l in LEVELS:
+                        does = [plan.action_for({"groups": {key: r}, "tags": {}}, t, LX, l) for r in plan.RATED]
+                        self.assertEqual("".join("k" if d == "keep" else "F" for d in does), want, (grade, t["root"], l, "whatever the film's level is"))
         fight = _said(_tag(4, "violence", 14, "Non-graphic Violence"), "")
         with mock.patch.object(plan, "_graded", return_value=None):
             for t in (cut, kiss, bare, fight):
                 self.assertEqual([plan.judged(t, plan.group_of(t), LX, l) for l in LEVELS], [True] * 3, t["root"])
             self.assertEqual([plan.action_for(p, fight, LX, "PG-13") for p in (None, _put(trust=False))], ["filter", "keep"])
+
+    def test_what_was_saved_while_there_was_one_goes_by_the_films_level(self):
+        old = {"groups": {"scene:Sex": "trust", "word:damn": "keep"}, "tags": {"3": "mute"}, "set": {"gore": "trust", "trust": False}, "rule": 3}
+        self.assertEqual(plan.normalize(old), old)
+        for level in plan.RATED:
+            self.assertEqual(plan.by_hand(old, LX, level), dict(old, groups={"scene:Sex": level, "word:damn": "keep"}, set={"gore": level, "trust": False}))
+            for t in MARKED:
+                self.assertEqual(plan.action_for(old, t, LX, level), plan.action_for(plan.by_hand(old, LX, level), t, LX, level))
+        self.assertEqual(plan.by_hand(old, LX, "G"), dict(old, groups={"word:damn": "keep"}, set={"trust": False}), "G is no rating: all of it goes, as G has it")
+        new = dict(old, groups={"scene:Sex": "PG"}, set={"gore": "PG-13"})
+        self.assertEqual([plan.by_hand(plan.normalize(new), LX, l) for l in LEVELS], [new] * 3, "and what is saved now stays what it is")
+
+    def test_a_black_screen_is_measured_by_the_strictest_rating_in_it(self):
+        blood, bed = _said(_tag(1, "violence", 15, "Graphic Violence"), "A man bleeds."), _said(_tag(2, "nudity", 38, "Sex"), "Two people lie in bed.")
+        self.assertEqual([plan.level_of(None, [blood, bed], LX, l) for l in LEVELS], list(LEVELS), "the film's own where nobody moved anything")
+        for p, want in ((_put(graphic="PG"), "G PG PG"), (_put(graphic="PG-13"), "G PG PG-13"), (_put(graphic="PG-13", sex="PG-13"), "PG-13 PG-13 PG-13"), (_put(graphic=True), "G PG PG-13")):
+            self.assertEqual([plan.level_of(p, [blood, bed], LX, l) for l in LEVELS], want.split(), p)
+        a, b = {"vidangel": {"tags": [1]}}, {"vidangel": {"tags": ["2", "77"]}}
+        plan.measure([a, b, {}], [blood, bed], _put(graphic="PG"), LX, "PG-13")
+        self.assertEqual((a.get("level"), b.get("level")), ("PG", None))
 
     def test_the_floor_holds_under_trust_whatever_the_judge_says(self):
         """Our own sentences: somebody young, an assault, a naked body, a child that is hurt."""
@@ -927,32 +952,33 @@ class TrustTests(unittest.TestCase):
         after = rows([dict(t, read={"stays": "PG", "why": "A game."}) if str(t["tag_id"]) in asked else t for t in MARKED])
         self.assertEqual(({k for k, t in after.items() if "why" in t}, [k for k, t in after.items() if t.get("open")]), (asked, []))
 
-    def test_the_page_is_told_what_trust_does_and_what_is_done_without(self):
+    def test_the_page_is_told_what_each_rating_does_and_what_is_done_without(self):
         with mock.patch.object(plan, "_graded", return_value="PG"):
             seen = [dict(t, read={"stays": "PG", "why": ""}) if plan.setting_of(t, LX) in plan.bodies.KINDS else t for t in MARKED]     # unseen, a body's entry is a guess
             rows = {l: {t["id"]: t for g in plan.summary(seen, l, LX) for t in g["tags"]} for l in LEVELS}
             for level in LEVELS:
                 for t in seen:
                     row, own = rows[level][str(t["tag_id"])], plan.setting_of(t, LX)
-                    self.assertEqual(row.get("judged", False), level != "G" and own in self.FIVE)
+                    self.assertEqual(row.get("judged"), level if level != "G" and own in self.FIVE else None)
                     self.assertEqual(row["default"], plan.action_for(None, t, LX, level))
                     self.assertEqual(row.get("plain", row["default"]), plan.action_for(_put(trust=False), t, LX, level))
-                    self.assertEqual(row.get("trust", row["default"]), plan.action_for({"groups": {plan.group_of(t)["key"]: "trust"}, "tags": {}}, t, LX, level))
-                    self.assertTrue(row.get("trust") != row["default"] != row.get("plain"), "only where it is another")
+                    for r in plan.RATED:
+                        self.assertEqual(row.get(r, row["default"]), plan.action_for({"groups": {plan.group_of(t)["key"]: r}, "tags": {}}, t, LX, level))
+                    self.assertNotIn(row["default"], [row.get(k) for k in plan.RATED + ("plain",)], "only where it is another")
 
-    def test_the_name_says_what_is_on_trust_only_where_the_level_did_not_start_it_there(self):
+    def test_the_name_says_which_rating_only_where_the_level_did_not_start_it_there(self):
         def told(p, level="PG"):
             got = plan.custom(MARKED, p, LX, level)
             self.assertEqual((got["also"], got["keeps"]), ([], []))
             return got.get("told")
-        self.assertEqual((told(None), told(_put(graphic="trust"))), (None, None))
+        self.assertEqual((told(None), told(_put(graphic="PG")), told(_put(graphic="PG-13"))), (None, None, ["graphic violence at PG-13"]))
         self.assertEqual((told(_put(trust=False)), told(_put(trust=False), "G")), (["without trust"], None))
-        self.assertEqual((told(_put(gore="trust")), told(_put(kissing="trust"))), (["gore on trust"], ["kissing on trust"]))
-        self.assertEqual((told({"groups": {"scene:Sex": "trust"}, "tags": {}}), told({"groups": {"scene:Sex": "trust"}, "tags": {}}, "G")), (None, ["Sex on trust"]))
-        five = {k: "trust" for k in self.FIVE + ("shots",)}
+        self.assertEqual((told(_put(gore="PG")), told(_put(kissing="PG-13"))), (["gore at PG"], ["kissing at PG-13"]))
+        self.assertEqual((told({"groups": {"scene:Sex": "PG"}, "tags": {}}), told({"groups": {"scene:Sex": "PG"}, "tags": {}}, "G")), (None, ["Sex at PG"]))
+        five = {k: "PG" for k in self.FIVE + ("shots",)}
         self.assertEqual(told(_put(**five), "G"), ["with trust"], "the toggle, pressed where the level has it off")
-        self.assertEqual(told(_put(**dict(five, gore="trust")), "G"), ["with trust", "gore on trust"])
-        self.assertEqual(told(_put(graphic="trust"), "G"), ["graphic violence on trust"])
+        self.assertEqual(told(_put(**dict(five, gore="PG")), "G"), ["with trust", "gore at PG"])
+        self.assertEqual(told(_put(graphic="PG-13"), "G"), ["graphic violence at PG-13"])
 
 
 class NormalizeTests(unittest.TestCase):

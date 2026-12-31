@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""What the middle position of a switch ("trust" in the code, "Censored PG-13" on the page) goes by: the film itself (decided 2026-12-30).
+"""What a rating as a switch's position ("PG-13" or "PG") goes by: the film itself (decided 2026-12-30).
 
 A sentence by itself (judge.py) gets the same answer in every film, before anybody has opened the file. It gives the page its
 estimate, and nothing is decided by it alone where the film can be looked at. What is decided is decided while the film is

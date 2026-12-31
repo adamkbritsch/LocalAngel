@@ -582,7 +582,7 @@ def plan_view(remote_path, fetch=None, tier=None):
     reason}. `unreachable`: VidAngel did not answer, so not matched says nothing about whether it
     carries the title. `plan` is what he switched himself (plan.by_hand). Each entry in a group's `tags`
     has its `default`, where the level starts it, and its `choice`, how it stands now; a group's own two
-    say "on" where any entry of it is, or "trust" where he put it on Trust.
+    say "on" where any entry of it is, or the rating he put it on.
 
     `tier` asks a different question, and changes nothing: where would THAT level start every
     switch? It is what a finished film's page shows when its level menu is moved, before Start
@@ -590,11 +590,11 @@ def plan_view(remote_path, fetch=None, tier=None):
     nobody offers is answered as the film's own.
 
     `settings` is what a level changes (plan.SETTINGS), in the page's order: {key, name, starts: where each level has it
-    (true, false or "trust"), without: the same with the Trust toggle off, trust: it can be put on Trust, read: on Trust
+    (true, false or one of plan.RATED), without: the same with the toggle off, trust: it has the ratings, read: on a rating
     the film's reading answers for it (reading.py), heard: it means something in a film whose list has no entry
     under it; at: the levels it is on at, for a page still open from before}. A tag says in `set` which one it is under,
-    and in `trust` and `plain` what is done with it with Trust and without, where that is not its default. `open`: Trust has
-    not decided it yet, and all three are an estimate; `why`: it has, and why.
+    and in `PG-13`, `PG` and `plain` what is done with it on each rating and on none, where that is not its default. `open`: that
+    is not decided yet, and all of it an estimate; `why`: it is, and why.
 
     `rule` goes back with the switches at Start. `as_made` False: the levels have changed since these
     choices were saved, so the edition made of them is not what the switches show."""
@@ -608,7 +608,7 @@ def plan_view(remote_path, fetch=None, tier=None):
     stored = plan_mod.by_hand(saved, lx, own_tier)
     timeline, info = (fetch or vidalign.fetch_timeline)(remote_path, None)
     if timeline is not None:
-        # WHAT TRUST DOES WITH A SCENE IS DECIDED WHILE THE FILM IS PROCESSED, NOT BEFORE (decided 2026-12-30). So nothing is read
+        # WHAT A RATING DOES WITH A SCENE IS DECIDED WHILE THE FILM IS PROCESSED, NOT BEFORE (decided 2026-12-30). So nothing is read
         # for a page: it shows what was decided then, and until then an estimate, sentence by sentence.
         fp = item.get("fingerprint")
         read = reading.kept(timeline.get("tags"), lx, of=fp) if fp and reading.MARK else None
@@ -636,8 +636,9 @@ def plan_view(remote_path, fetch=None, tier=None):
                 t["why"] = ""
                 if g["key"] in bodies.ROWS:             # filtered as a whole row until 2026-12-30
                     t["default"] = "filter"
-                    t.pop("trust", None)
-            t["choice"] = t["default"] if t.get("locked") else t.get("trust") or t["default"] if own == plan_mod.TRUST else own or t["default"]
+                    for r in plan_mod.RATED:
+                        t.pop(r, None)
+            t["choice"] = t["default"] if t.get("locked") else t.get(own) or t["default"] if own in plan_mod.RATED else own or t["default"]
         g["choice"] = plan_mod.chosen(stored or {}, g) or next(
             (t["choice"] for t in g["tags"] if t["choice"] != "keep"), "keep" if g["tags"] else g["default"])
         out["groups"].append(g)

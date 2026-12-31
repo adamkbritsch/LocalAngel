@@ -243,7 +243,7 @@ def _sides(moments, shots, fps, scores=None, never=(), tier=None):
         if span is None or m.get("category") not in SCENES or question is None and not never:
             continue
         much = looked_for(m, MUCH_LEFT)
-        by_cuts = question, much if tier in MILDER else looked_for(m, LEFT), much
+        by_cuts = question, much if (m.get("level") or tier) in MILDER else looked_for(m, LEFT), much
         for edge, at in zip(("start", "end"), span):
             looks = [(f, by_cuts[min(cuts, 2)], cut, cuts) for f, cut, cuts in _looks(edge, at, shots, fps, scores)]
             near = [x for x in looks if _away(edge, at, x[0]) <= (FURTHEST_S - LOOK_S) * fps + 1]
@@ -321,7 +321,7 @@ def beyond(moments, shots, rate, ask, scores=None, never=(), tier=None):
     gives ({(frame, question): what the model says, or None}, what stood in the way). Returns {"rows": [a row an
     edge that moved: "edge", "was", "now", "label", "still": it was there to the last look of the first six seconds and the shot goes on,
     "blood": how many looks further it went on for blood, "behind": it ends in the shot behind a cut], "looks", "why"}.
-    `scores`: the map's "cuts". `tier`: the level, for what is asked behind a cut. `never` (unlooked): a side that would look at one of
+    `scores`: the map's "cuts". `tier`: the level, for what is asked behind a cut (a moment's own `level` where it has one). `never` (unlooked): a side that would look at one of
     these frames in its own shot is asked nothing, and the black goes on to the cut, six seconds at most ("unlooked"), with the model or without it.
     Never raises: a look that fails leaves the edge where it is."""
     fps, record = _fps(rate), {"rows": [], "looks": 0, "why": ""}

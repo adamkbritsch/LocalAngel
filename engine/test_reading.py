@@ -272,15 +272,16 @@ class JudgeTests(unittest.TestCase):
 
     def test_it_is_asked_about_those_kinds_on_trust_alone(self):
         kiss, rope = _tag(9, "nudity", 13, "Kissing", "Two people kiss.", 400), _tag(8, "violence", 14, "Non-graphic Violence", "A man pulls a rope tight.", 500)
-        tags, on = FILM + [kiss, rope], {"set": {k: "trust" for k in plan.TRUSTED}, "rule": 3}
+        tags, on = FILM + [kiss, rope], lambda r: {"set": {k: r for k in plan.TRUSTED}, "rule": 3}
         now = lambda p, l: [plan.action_for(p, t, LX, l) for t in tags]
-        got = {l: now(on, l) for l in LEVELS}
+        got = {(r, l): now(on(r), l) for r in plan.RATED for l in LEVELS}
         off = {l: (now({"set": {"trust": False}, "rule": 3}, l), now({"set": {"violence": True}, "rule": 3}, l)) for l in LEVELS}
         with mock.patch.object(plan, "JUDGE", plan.levels):
             self.clear()
             for l in LEVELS:
                 self.assertEqual(off[l], (now({"set": {"trust": False}, "rule": 3}, l), now({"set": {"violence": True}, "rule": 3}, l)))
-                self.assertEqual([(t["tag_id"], a) for t, a, b in zip(tags, got[l], now(on, l)) if a != b], [(4, "keep"), (1, "keep")], "the two shots, and not the belt, the kiss or the word")
+                for r in plan.RATED:
+                    self.assertEqual([(t["tag_id"], a) for t, a, b in zip(tags, got[r, l], now(on(r), l)) if a != b], [(4, "keep"), (1, "keep")], "the two shots, and not the belt, the kiss or the word")
         self.clear()
         self.assertEqual(plan.hard(rope, plan.group_of(rope)), ("torture",), "its own hard rules hold too")
         self.assertTrue(plan.hard(FILM[3], plan.group_of(FILM[3])), "and today's")
@@ -296,9 +297,9 @@ class WeighsTests(unittest.TestCase):
         self.assertFalse(plan.weighs({"set": {"violence": True}, "rule": 3}, FILM, LX, "PG"))
         self.assertFalse(plan.weighs(None, FILM[2:3] + FILM[4:], LX, "PG"), "a list with nothing under the five")
         row = plan.group_of(FILM[0])["key"]
-        self.assertTrue(plan.weighs({"groups": {row: "trust"}, "set": {"trust": False}, "rule": 3}, FILM, LX, "G"))
-        self.assertTrue(plan.weighs({"set": {"violence": "trust"}, "rule": 3}, FILM, LX, "G"))
-        self.assertFalse(plan.weighs({"groups": {plan.group_of(FILM[2])["key"]: "trust"}, "set": {"trust": False, "god": "trust"}, "rule": 3}, FILM, LX, "PG"), "words are not read for")
+        self.assertTrue(plan.weighs({"groups": {row: "PG"}, "set": {"trust": False}, "rule": 3}, FILM, LX, "G"))
+        self.assertTrue(plan.weighs({"set": {"violence": "PG-13"}, "rule": 3}, FILM, LX, "G"))
+        self.assertFalse(plan.weighs({"groups": {plan.group_of(FILM[2])["key"]: "PG"}, "set": {"trust": False, "god": "PG"}, "rule": 3}, FILM, LX, "PG"), "words are not read for")
         self.assertFalse(plan.weighs({"tags": {"1": "keep", "3": "keep", "4": "filter"}, "rule": 3}, FILM, LX, "PG"), "every one of them by hand")
 
 

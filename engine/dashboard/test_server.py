@@ -2039,21 +2039,23 @@ class DecideFirstTests(_Maps):
         never = {"G": True, "PG": False, "PG-13": False}
         self.assertEqual(rows["mild"], {"key": "mild", "name": "Mild swear words", "starts": never, "without": never, "trust": True, "read": False, "at": ["G"], "heard": True})
         self.assertEqual([k for k in rows if rows[k]["read"]], ["nudity", "sex", "suggestive", "violence", "graphic", "gore", "drugs", "medical"], "what a reading of the film answers for")
-        self.assertEqual((rows["graphic"]["starts"], rows["graphic"]["without"]), ({"G": True, "PG": "trust", "PG-13": "trust"}, {"G": True, "PG": True, "PG-13": True}))
+        self.assertEqual((rows["graphic"]["starts"], rows["graphic"]["without"]), ({"G": True, "PG": "PG", "PG-13": "PG-13"}, {"G": True, "PG": True, "PG-13": True}))
         self.assertEqual([k for k, s in rows.items() if not s["trust"]], ["silly"])
         self.assertFalse(rows["kissing"]["heard"])
         self.assertEqual(rows["shots"]["heard"], server.plan_mod.has_violent_scene(self._carried(self.PATH, None)[0]["tags"]))
         self.assertEqual({t["set"] for g in view["groups"] if g["key"] == "word:hell" for t in g["tags"]}, {"mild"})
 
-    def test_what_was_put_on_trust_goes_with_start_and_is_told_to_the_page(self):
-        self._finished()
-        self.assertTrue(server.start_film(self.PATH, {"groups": {"scene:Sex": "trust"}, "set": {"trust": False, "gore": "trust"}}, tier="PG", arm=lambda: None)[0])
-        plan = self._item()["plan"]
-        self.assertEqual((plan["groups"], plan["set"], plan["rule"]), ({"scene:Sex": "trust"}, {"trust": False, "gore": "trust"}, server.plan_mod.RULE))
-        view = server.plan_view(self.PATH, fetch=self._carried)
-        rows = {g["key"]: g for g in view["groups"]}
-        self.assertEqual((view["plan"]["set"], rows["scene:Sex"]["choice"]), ({"trust": False, "gore": "trust"}, "trust"))
-        self.assertEqual({t["choice"] for t in rows["scene:Sex"]["tags"]}, {"filter"}, "an entry is on or off")
+    def test_what_was_put_on_a_rating_goes_with_start_and_is_told_to_the_page(self):
+        for sent, told in (({"groups": {"scene:Sex": "PG-13"}, "set": {"trust": False, "gore": "PG"}}, ("PG-13", "PG")),
+                           ({"groups": {"scene:Sex": "trust"}, "set": {"trust": False, "gore": "trust"}}, ("PG", "PG"))):     # a page from before there were two
+            self._finished()
+            self.assertTrue(server.start_film(self.PATH, sent, tier="PG", arm=lambda: None)[0])
+            plan = self._item()["plan"]
+            self.assertEqual((plan["groups"], plan["set"], plan["rule"]), ({"scene:Sex": told[0]}, {"trust": False, "gore": told[1]}, server.plan_mod.RULE), "kept as it is called today")
+            view = server.plan_view(self.PATH, fetch=self._carried)
+            rows = {g["key"]: g for g in view["groups"]}
+            self.assertEqual((rows["scene:Sex"]["choice"], view["plan"]["set"]), (told[0], {"trust": False, "gore": told[1]}))
+            self.assertEqual({t["choice"] for t in rows["scene:Sex"]["tags"]}, {"filter"}, "an entry is on or off")
 
     def test_the_settings_go_with_start(self):
         self._finished()
@@ -2069,11 +2071,11 @@ class DecideFirstTests(_Maps):
 
     def test_a_level_picked_in_the_queue_moves_the_settings_in_the_map_too(self):
         for put, tier, says in ((False, "G", True), (True, "PG-13", False), (None, "PG", False)):
-            plan = {"groups": {"word:hell": "keep"}, "tags": {}, "rule": server.plan_mod.RULE}
+            plan = {"groups": {"word:hell": "keep"}, "tags": {"999": "mute"}, "rule": server.plan_mod.RULE}
             self._paused("pass2_queued", plan if put is None else dict(plan, set={"silly": put, "wording": "G"}))
             wl, _why = worklist.load(worklist.list_path(self.d))
             self.assertTrue(server.set_level(wl, self.PATH, tier)[0])
-            self.assertEqual(wl["items"][0]["plan"], plan, "what he switched in the list stays")
+            self.assertEqual(wl["items"][0]["plan"], dict(plan, groups={}), "the rows go where the level has them, a single entry stays")
             made = segmap.load(segmap.map_path(self.d, "fp1"))[0]
             self.assertEqual((made["silly"], made["wording"], made["no_shots"]), (says, tier, tier == "G"))
 

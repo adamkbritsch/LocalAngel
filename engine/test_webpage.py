@@ -36,9 +36,9 @@ SET = """G[0].tags[1].set = "mild"; G[1].tags[1].set = "fight";
   const at = (...on) => ({ G: on.includes("G"), PG: on.includes("PG") }), setting = (key, starts, without = starts) => ({ key, starts, without });
   const mild = setting("mild", at("G")), fight = setting("fight", at("G", "PG")), silly = setting("silly", at("G"));"""
 
-# "5" starts on Trust at PG, which keeps it; without Trust it is filtered.
-TRUST = SET + """Object.assign(G[1].tags[1], { default: "keep", judged: true, plain: "filter" }); Object.assign(G[0].tags[1], { trust: "mute" });
-  const cut = setting("fight", { G: true, PG: "trust" }, { G: true, PG: true }), shots = setting("shots", { G: true, PG: "trust" }, { G: true, PG: false }), all = [mild, cut, silly, shots];
+# "5" starts on the rating at PG, which keeps it; without that it is filtered. PG-13 lets "2" stay, PG does not.
+TRUST = SET + """Object.assign(G[1].tags[1], { default: "keep", judged: "PG", plain: "filter" }); Object.assign(G[0].tags[1], { PG: "mute" });
+  const cut = setting("fight", { G: true, PG: "PG" }, { G: true, PG: true }), shots = setting("shots", { G: true, PG: "PG" }, { G: true, PG: false }), all = [mild, cut, silly, shots];
   const set = (p, x, l = "PG") => { const y = pick.settingOf(p, G, x, l); return [y.is, y.on, y.all]; };"""
 
 COMMON = ["damn", "shit", "bitch", "ass", "piss", "crap", "hell"]
@@ -143,60 +143,68 @@ class PicksTests(unittest.TestCase):
 
 @unittest.skipUnless(NODE, "no node on this machine")
 class TrustTests(unittest.TestCase):
-    """Off, Trust and On (user-dictated 2026-12-30): what plan.py decides, before anything is sent."""
+    """Shown, PG-13, PG and Censored (user-dictated 2026-12-31): what plan.py decides, before anything is sent."""
 
-    def test_a_setting_has_three_positions_and_trust_goes_by_the_engines_answers(self):
+    def test_a_setting_has_four_positions_and_a_rating_goes_by_the_engines_answers(self):
         got = run(GROUPS + TRUST + """out.start = [set(none, cut), set(none, cut, "G"), set(none, shots)];
-          out.moved = [true, false, "trust"].map((v) => { const p = pick.moveSetting(none, G, cut, v, "PG"); return [p.set, set(p, cut), pick.rowOf(p, G[1])]; });
-          const m = pick.moveSetting(none, G, mild, "trust", "PG"); out.word = [m.set, set(m, mild), set(none, mild)];""")
-        self.assertEqual(got["start"], [["trust", 0, 1], [True, 0, 1], ["trust", 0, 0]])
-        self.assertEqual(got["moved"], [[{"fight": True}, [True, 1, 1], True], [{"fight": False}, [False, 0, 1], None], [{}, ["trust", 0, 1], "trust"]])
-        self.assertEqual(got["word"], [{"mild": "trust"}, ["trust", 1, 1], [False, 0, 1]], "one the level starts off can be put there")
+          out.moved = [true, false, "PG", "PG-13"].map((v) => { const p = pick.moveSetting(none, G, cut, v, "PG"); return [p.set, set(p, cut), pick.rowOf(p, G[1])]; });
+          out.word = ["PG", "PG-13"].map((v) => { const m = pick.moveSetting(none, G, mild, v, "PG"); return [m.set, set(m, mild)]; }); out.was = set(none, mild);""")
+        self.assertEqual(got["start"], [["PG", 0, 1], [True, 0, 1], ["PG", 0, 0]])
+        self.assertEqual(got["moved"], [[{"fight": True}, [True, 1, 1], True], [{"fight": False}, [False, 0, 1], None], [{}, ["PG", 0, 1], "PG"],
+                                        [{"fight": "PG-13"}, ["PG-13", 0, 1], "PG-13"]], "the level's own is no move, the other rating is one")
+        self.assertEqual((got["was"], got["word"]), ([False, 0, 1], [[{"mild": "PG"}, ["PG", 1, 1]], [{"mild": "PG-13"}, ["PG-13", 0, 1]]]),
+                         "one the level starts off can be put on either, and each has its own answer")
 
-    def test_the_toggle_puts_the_five_on_trust_and_takes_everything_off_it(self):
+    def test_the_toggle_puts_the_five_on_the_rating_and_takes_everything_off_it(self):
         got = run(GROUPS + TRUST + """const is = (p, l = "PG") => pick.trustIs(p, G, all, l), to = (p, on, l = "PG") => pick.trustAll(p, G, all, on, l);
-          const off = to(none, false), one = pick.moveSetting(none, G, cut, true, "PG"), hand = pick.setKind(pick.moveSetting(none, G, mild, "trust", "PG"), G[0], "trust");
+          const off = to(none, false), one = pick.moveSetting(none, G, cut, true, "PG"), hand = pick.setKind(pick.moveSetting(none, G, mild, "PG-13", "PG"), G[0], "PG");
           out.none = [is(none), is(none, "G"), pick.trustIs(none, G, [mild, silly], "PG")];
           out.off = [off, is(off), set(off, cut), set(off, shots)]; out.on = to(off, true); out.one = [is(one), to(one, true)];
           out.hand = to(hand, false); const g = to(none, true, "G"); out.g = [g.set, is(g, "G"), to(g, false, "G").set];
+          const other = pick.moveSetting(none, G, cut, "PG-13", "PG"); out.other = [is(other), to(other, true).set]; out.told = to(pick.setWording(none, "PG-13", "PG"), false).set;
           out.keeps = to(pick.setEntry(pick.setKind(none, G[2], true), G[1], G[1].tags[0], false), false);""")
         empty = {"kinds": {}, "singles": {}, "set": {}}
         self.assertEqual(got["none"], [True, False, None], "on at PG, off at G, and not there where nothing stands under it")
         self.assertEqual(got["off"], [dict(empty, set={"trust": False}), False, [True, 1, 1], [False, 0, 0]], "where the level has them without it")
         self.assertEqual(got["on"], empty)
         self.assertEqual(got["one"], ["part", empty], "partly on goes on for all of them")
-        self.assertEqual(got["hand"], dict(empty, set={"trust": False}), "what was put on Trust by hand goes back too")
-        self.assertEqual(got["g"], [{"fight": "trust", "shots": "trust"}, True, {}])
+        self.assertEqual(got["hand"], dict(empty, set={"trust": False}), "what was put on a rating by hand goes back too")
+        self.assertEqual(got["g"], [{"fight": "PG", "shots": "PG"}, True, {}], "G is no rating: the nearest to it")
+        self.assertEqual(got["other"], [True, {"fight": "PG-13"}], "one on the other rating is on, and stays there")
+        self.assertEqual(got["told"], {"trust": False, "wording": "PG-13"}, "the wording is called by a level too, and is no position")
         self.assertEqual(got["keeps"], {"kinds": {"sound:s": "mute"}, "singles": {"4": "keep"}, "set": {"trust": False}}, "what he switched otherwise stays")
 
-    def test_a_row_and_a_shelf_have_the_same_three_and_a_single_entry_is_stronger(self):
+    def test_a_row_and_a_shelf_have_the_same_four_and_a_single_entry_is_stronger(self):
         got = run(GROUPS + TRUST + """const row = (p, i) => [pick.rowOf(p, G[i]), pick.onCount(p, G[i])];
-          out.start = [0, 1, 2].map((i) => row(none, i)); const w = pick.setKind(none, G[0], "trust"); out.word = [w.kinds, row(w, 0)];
+          out.start = [0, 1, 2].map((i) => row(none, i)); const w = pick.setKind(none, G[0], "PG"); out.word = [w.kinds, row(w, 0), row(pick.setKind(none, G[0], "PG-13"), 0)];
           const one = pick.setEntry(w, G[0], G[0].tags[1], false); out.one = [one, row(one, 0)]; out.back = pick.setEntry(one, G[0], G[0].tags[1], true);
-          const all3 = (to) => { const p = pick.setShelf(none, G, to); return [pick.shelfOf(p, G), p.kinds]; }; out.shelf = [pick.shelfOf(none, G), all3("trust"), all3(true), all3(false)];
-          out.same = pick.setKind(none, G[1], "trust"); G[1].tags[1].default = "filter"; delete G[1].tags[1].plain; out.on = pick.setKind(none, G[1], true);""")
-        self.assertEqual(got["start"], [[None, 2], ["trust", 1], [False, 0]])
-        self.assertEqual(got["word"], [{"word:x": "trust"}, ["trust", 3]])
-        self.assertEqual(got["one"], [{"kinds": {"word:x": "trust"}, "singles": {"2": "keep"}, "set": {}}, ["trust", 2]])
-        self.assertEqual(got["back"], {"kinds": {"word:x": "trust"}, "singles": {}, "set": {}})
-        self.assertEqual(got["shelf"][0], {"is": None, "some": [True, "trust", False]}, "none of its own, and which there are")
-        self.assertEqual([s[0]["is"] for s in got["shelf"][1:]], ["trust", True, False])
+          const all4 = (to) => { const p = pick.setShelf(none, G, to); return [pick.shelfOf(p, G), p.kinds]; }; out.shelf = [pick.shelfOf(none, G), ...[false, "PG-13", "PG", true].map(all4)];
+          out.same = pick.setKind(none, G[1], "PG"); out.other = pick.setKind(none, G[1], "PG-13").kinds; out.level = pick.leveled(one);
+          G[1].tags[1].default = "filter"; delete G[1].tags[1].plain; out.on = pick.setKind(none, G[1], true);""")
+        self.assertEqual(got["start"], [[None, 2], ["PG", 1], [False, 0]])
+        self.assertEqual(got["word"], [{"word:x": "PG"}, ["PG", 3], ["PG-13", 2]])
+        self.assertEqual(got["one"], [{"kinds": {"word:x": "PG"}, "singles": {"2": "keep"}, "set": {}}, ["PG", 2]])
+        self.assertEqual(got["back"], {"kinds": {"word:x": "PG"}, "singles": {}, "set": {}})
+        self.assertEqual(got["shelf"][0], {"is": None, "some": [True, "PG", False]}, "none of its own, and which there are")
+        self.assertEqual([s[0]["is"] for s in got["shelf"][1:]], [False, "PG-13", "PG", True])
         self.assertEqual(got["same"], {"kinds": {}, "singles": {}, "set": {}}, "it stood there")
-        self.assertEqual(got["on"]["kinds"], {"scene:v": "filter"}, "On is another position than a Trust that happens to filter all")
+        self.assertEqual(got["other"], {"scene:v": "PG-13"})
+        self.assertEqual(got["level"], {"kinds": {}, "singles": {"2": "keep"}, "set": {}}, "a level puts every switch where it has it; a single entry stays")
+        self.assertEqual(got["on"]["kinds"], {"scene:v": "filter"}, "Censored is another position than a rating that happens to censor all")
 
-    def test_the_control_has_three_and_the_chosen_one_answers_too(self):
-        got = run(PAGE + """const said = [], positions = words.positions(false, "PG-13"), box = dom.three("x", "trust", (v) => said.push(v), { positions }), none = dom.three("x", null, () => {}, { positions, some: [false, "trust"] });
+    def test_the_control_has_four_and_the_chosen_one_answers_too(self):
+        got = run(PAGE + """const said = [], positions = words.positions(false), box = dom.three("x", "PG-13", (v) => said.push(v), { positions }), none = dom.three("x", null, () => {}, { positions, some: [false, "PG-13"] });
           const of = (b) => b.kids.map((k) => [k.kids.join(""), k.at["aria-checked"], k.className || k.at.class || ""]);
           for (const b of box.kids) b.onclick({ detail: 1 }); out.said = said; out.box = of(box); out.none = of(none);""")
-        self.assertEqual(got["said"], [False, "trust", True])
-        self.assertEqual([b[:2] for b in got["box"]], [["Shown", "false"], ["Censored PG-13", "true"], ["Censored", "false"]])
-        self.assertEqual([[w in b[2].split() for w in ("trust", "some")] for b in got["none"]], [[False, True], [True, True], [False, False]])
+        self.assertEqual(got["said"], [False, "PG-13", "PG", True])
+        self.assertEqual([b[:2] for b in got["box"]], [["Shown", "false"], ["PG-13", "true"], ["PG", "false"], ["Censored", "false"]])
+        self.assertEqual([[w in b[2].split() for w in ("trust", "some")] for b in got["none"]], [[False, True], [True, True], [True, False], [False, False]])
 
     def test_a_scene_is_not_decided_before_the_film_is_processed(self):
         """The rating decides then. Until then: no side chosen, and an estimate. By hand it can be set before and after (2026-12-30)."""
         got = run(GROUPS + """const v = { key: "scene:f", kind: "scene", actions: ["keep", "filter"], default: "filter", tags: [
-            { id: "a", start: 1, default: "keep", judged: true, open: true, set: "fight" }, { id: "b", start: 2, default: "filter", judged: true, open: true, set: "fight" }, { id: "c", start: 3, default: "filter", judged: true, set: "fight" }] };
-          const [a, b, c] = v.tags, all = [v, G[0]], fight = { key: "fight", starts: { PG: "trust" }, without: { PG: false } };
+            { id: "a", start: 1, default: "keep", judged: "PG", open: true, set: "fight" }, { id: "b", start: 2, default: "filter", judged: "PG", open: true, set: "fight" }, { id: "c", start: 3, default: "filter", judged: "PG", set: "fight" }] };
+          const [a, b, c] = v.tags, all = [v, G[0]], fight = { key: "fight", starts: { PG: "PG" }, without: { PG: false } };
           const at = (p, g = v) => [g.tags.map((t) => (pick.undecided(p, g, t) ? null : pick.isOn(p, g, t))), pick.settingOf(p, all, fight, "PG")];
           out.before = [at(none), pick.openIn(none, all), pick.openIn(none, [G[0]]), pick.openIn(none, all, "mild"), pick.rowOf(none, v)];
           const same = pick.pressEntry(none, v, b, true), other = pick.pressEntry(same, v, a, true), both = pick.pressEntry(pick.pressEntry(none, v, a, false), v, b, true);
@@ -205,28 +213,28 @@ class TrustTests(unittest.TestCase):
           const off = pick.setKind(none, v, false); out.off = [at(off), pick.pressEntry(off, v, a, true).singles, pick.equal(pick.pressEntry(pick.pressEntry(off, v, a, true), v, a, true), off)];
           const g = { ...v, tags: [{ ...a, open: undefined, default: "filter", why: "He is tied up." }, { ...b, open: undefined, default: "keep", why: "A game." }, { ...c, why: "A child." }] }, read = (p) => [at(p, g)[0], g.tags.map((t) => pick.byRating(p, g, t))];
           out.after = [read(none), pick.openIn(none, [g]), read(same), read(pick.pressEntry(none, g, g.tags[0], false)), pick.equal(pick.pressEntry(none, g, g.tags[0], true), none), pick.equal(pick.pressEntry(pick.pressEntry(none, g, g.tags[0], false), g, g.tags[0], false), none)];
-          out.says = [words.censored({ on: 19, all: 1112, about: true }, "PG-13"), words.censored({ on: 19, all: 112 }, "PG-13"), words.censored({ on: 3, all: 5, about: true }), words.sides(false), words.sides(true), words.LATER];""")
-        trust = {"all": 3, "on": 2, "about": True, "is": "trust"}
-        self.assertEqual(got["before"], [[[None, None, True], trust], True, False, False, "trust"], "a hard rule has settled the third")
+          out.says = [words.censored({ on: 19, all: 1112, about: true }), words.censored({ on: 19, all: 112 }), words.sides(false), words.sides(true), words.LATER];""")
+        trust = {"all": 3, "on": 2, "about": True, "is": "PG"}
+        self.assertEqual(got["before"], [[[None, None, True], trust], True, False, False, "PG"], "a hard rule has settled the third")
         self.assertEqual(got["hand"], [{"b": "filter"}, [[None, True, True], trust], {"a": "filter", "b": "filter"}, {"a": "keep", "b": "filter"}, [{"a": "keep", "b": "filter"}, False]],
                          "set by hand is set, also where the estimate says the same")
         self.assertEqual(got["again"], [True, True, True], "the side it was put on, pressed again, gives it back")
         self.assertEqual(got["off"], [[[False] * 3, {"all": 3, "on": 0, "about": False, "is": False}], {"a": "filter"}, True], "off the middle position nothing is open")
         self.assertEqual(got["after"], [[[True, False, True], [True] * 3], False, [[True, True, True], [True, False, True]], [[False, False, True], [False, True, True]], True, True])
-        self.assertEqual(got["says"], ["Censored PG-13: about 19 of 1,112", "Censored PG-13: 19 of 112", "about 3 of 5 censored", [[False, "Shown"], [True, "Censored"]], [[False, "Heard"], [True, "Censored"]], "Decided during processing"])
+        self.assertEqual(got["says"], ["about 19 of 1,112 censored", "19 of 112 censored", [[False, "Shown"], [True, "Censored"]], [[False, "Heard"], [True, "Censored"]], "Decided during processing"])
 
     def test_a_switch_says_what_happens_to_the_thing(self):
-        """Shown or heard, censored by the rating, censored (2026-12-30); True, False and "trust" stay in the code."""
+        """Shown or heard, the two ratings, censored (2026-12-31); in the code the first and the last are False and True."""
         got = run(GROUPS + """G[0].tags.forEach((t) => { t.set = "w"; }); G[1].tags.forEach((t) => { t.set = "v"; });
           out.kinds = [G[0], G[1], G[2]].map((g) => pick.mostlyHeard([g])); out.sets = ["w", "v", "none"].map((k) => pick.mostlyHeard(G, k)); out.even = pick.mostlyHeard([{ kind: "word", tags: [{}] }, { kind: "scene", tags: [{}] }]);
           const w = (o) => ({ kind: "word", tags: [o] }); out.seen = [w({ seen: true }), w({ seen: true, said: true }), w({})].map((g) => pick.mostlyHeard([g]));
-          out.names = ["G", "PG", "PG-13"].map((l) => [true, false].map((heard) => words.positions(heard, l))); out.shots = words.shotsAt("PG"); out.silly = words.SILLY;
-          out.mode = ["G", "PG", "PG-13"].map(words.selective); out.count = [words.censored({ on: 19, all: 112 }, "PG-13"), words.censored({ on: 3, all: 5 }, false)];""")
+          out.names = [true, false].map((heard) => words.positions(heard)); out.silly = words.SILLY;
+          out.mode = ["G", "PG", "PG-13"].map((l) => words.selective(pick.ratingOf(l))); out.count = words.censored({ on: 3, all: 5 });""")
         self.assertEqual((got["kinds"], got["sets"], got["even"]), ([True, False, True], [True, False, False], False), "as many of each, or none at all: shown")
         self.assertEqual(got["seen"], [False, True, True], "a word that only stands in the picture is shown")
-        self.assertEqual(got["names"], [[[[False, w], ["trust", "Censored " + l], [True, "Censored"]] for w in ("Heard", "Shown")] for l in ("G", "PG", "PG-13")])
-        self.assertEqual((got["shots"], got["silly"]), ([[True, "Another sound"], ["trust", "Censored PG"], [False, "Soft"]], [[False, "Plain"], [True, "Silly"]]))
-        self.assertEqual((got["mode"], got["count"]), (["Selective AI Censoring - G", "Selective AI Censoring - PG", "Selective AI Censoring - PG-13"], ["Censored PG-13: 19 of 112", "3 of 5 censored"]))
+        self.assertEqual(got["names"], [[[False, w], ["PG-13", "PG-13"], ["PG", "PG"], [True, "Censored"]] for w in ("Heard", "Shown")], "all four on every switch")
+        self.assertEqual(got["silly"], [[False, "Plain"], [True, "Silly"]])
+        self.assertEqual((got["mode"], got["count"]), (["Selective AI Censoring - PG", "Selective AI Censoring - PG", "Selective AI Censoring - PG-13"], "3 of 5 censored"))
 
     def test_the_old_name_stands_nowhere_on_the_page(self):
         web = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -319,13 +327,14 @@ class WordsTests(unittest.TestCase):
                   "out.shown = Object.fromEntries(%s.map((w) => [w, words.starred(w)]));" % json.dumps(COMMON + ["goddamn", "fuck", "jesus", "christ"]))
         lx, says = lexicon.Lexicon(), got["says"]
         self.assertEqual(set(says), set(plan.SETTINGS) - {"silly", "shots"}, "every setting has its line, and no line is left over")
-        two = run('''out.two = [[true, false].map(words.sillySays), [true, "trust", false].map(words.shotsSay)];''')
+        two = run('''out.two = [[true, false].map(words.sillySays), [true, "PG-13", "PG", false].map(words.shotsSay)];''')
         self.assertEqual(len(set(two["two"][0])), 2, "it says what it does, in each position")
-        shot = dict(zip((True, plan.TRUST, False), two["two"][1]))
+        shot = dict(zip((True, "PG-13", "PG", False), two["two"][1]))
         self.assertNotEqual(shot[True], shot[False])
         for level in ("G", "PG", "PG-13"):
-            heard = plan.no_shots({"set": {"shots": plan.TRUST}, "rule": plan.RULE}, level)
-            self.assertEqual(shot[plan.TRUST], shot[heard], "Trust promises no sound the film does not have")
+            for rating in plan.RATED:
+                heard = plan.no_shots({"set": {"shots": rating}, "rule": plan.RULE}, level)
+                self.assertEqual(shot[rating], shot[heard], "a rating promises no sound the film does not have")
         levels = run("out.says = words.LEVEL_SAYS;")["says"]
         without = {k: plan.setting({"set": {"trust": False}, "rule": plan.RULE}, "PG-13", k) for k in ("violence", "graphic", "drugs", "medical")}
         self.assertEqual(without, {"violence": None, "graphic": True, "drugs": True, "medical": True}, "and the level's own words hold with Trust off too:")

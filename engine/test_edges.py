@@ -583,6 +583,14 @@ class BehindTheCutTests(unittest.TestCase):
             for category, label in (("nudity", "Kissing"), ("nudity", "Crude gesture"), ("seen", "Written word")):
                 self.assertEqual(asks(tier, category, label), "", label)
 
+    def test_a_list_on_another_rating_is_measured_by_that_one(self):
+        for tier, own, much in (("PG-13", "PG", False), ("PG-13", None, True), ("G", "PG-13", True), ("PG", "PG-13", True)):
+            m = scene("a", 2400, 4800)
+            if own:
+                m["level"] = own
+            self.look(m, tier=tier)
+            self.assertEqual({"a lot of blood" in q.lower() for _f, q in self.asked}, {much}, (tier, own))
+
     def test_in_the_same_shot_everything_is_asked_at_every_level(self):
         for tier in ("G", "PG", "PG-13"):
             self.look(scene("a", 1000, 1200), tier=tier)

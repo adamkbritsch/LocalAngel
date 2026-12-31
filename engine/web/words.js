@@ -150,28 +150,22 @@ export const BY_HAND = "Set by hand";
 /// One no switch moves (plan.locked).
 export const LOCKED = "Always censored";
 
-/// A gunshot behind a black screen (plan.no_shots). Sounds to choose from, not on and off: "Gunshots, on" would say that
-/// they are heard.
-export const shotsAt = (level) => [[true, "Another sound"], ["trust", byRating(level)], [false, "Soft"]];
-/// The rating's own position is the soft shot everywhere until the sound is chosen scene by scene (plan.no_shots): then it gets a sentence of its own.
+/// A gunshot behind a black screen (plan.no_shots). The ratings are the soft shot everywhere until the sound is chosen scene by
+/// scene: then each gets a sentence of its own.
 export const shotsSay = (is) => (is === true ? "Behind a black screen, a gunshot becomes another sound that fits what happens." : "Behind a black screen, a gunshot stays one, soft and far off.");
 
 /// How plainly a black screen says what happened (plan.wording): the same moment three times.
 export const WORDINGS = [["G", "Gentle", "A man hurts another man."], ["PG", "Plain", "A man stabs another man."], ["PG-13", "Exact", "A man stabs another man in the chest."]];
 
 export const EVERY_LEVEL = "Censored at every level: slurs, Jesus, Christ, godd*mn, f*ck and the strong sexual words; naked bodies and sex.";
-export const modeSays = (level) => `Where a switch stands on ${byRating(level).replace("-", "-\u2060")}, LocalAngel weighs each one for that rating and censors what is too much for it, and what it is not sure of. Violence, gore, drugs, medical, nudity and sex scenes are decided while the film is processed; until then their numbers are an estimate.`;
+export const MODE_SAYS = `Where a switch stands on PG-\u206013 or PG, LocalAngel weighs each one for that rating and censors what is too much for it, and what it is not sure of. Violence, gore, drugs, medical, nudity and sex scenes are decided while the film is processed; until then their numbers are an estimate.`;
 
-/// The positions of a filter's switch are called by what happens to the thing (decided 2026-12-30): left in, it is seen or
-/// heard, and the one where the rating decides is "Censored" with the rating's name. In the code they stay false, "trust" and true.
+/// The positions of a filter's switch, from nothing to everything (user-dictated 2026-12-31): left in, it is seen or heard; a
+/// rating decides for each entry; censored. Every switch has all four, whatever the film's level is.
 export const leftIn = (heard) => (heard ? "Heard" : "Shown");
 export const sides = (heard) => [[false, leftIn(heard)], [true, "Censored"]];
-export const positions = (heard, level) => [[false, leftIn(heard)], ["trust", byRating(level)], [true, "Censored"]];
+export const positions = (heard) => [[false, leftIn(heard)], ["PG-13", "PG-13"], ["PG", "PG"], [true, "Censored"]];
 /// The toggle beside the levels, which puts the switches there that start there.
 export const selective = (level) => `Selective AI Censoring - ${level}`;
-export const byRating = (level) => `Censored ${level}`;
-export function censored(x, level) {
-  const n = `${x.about ? "about " : ""}${x.on.toLocaleString("en-US")} of ${x.all.toLocaleString("en-US")}`;
-  return level ? `${byRating(level)}: ${n}` : `${n} censored`;
-}
+export const censored = (x) => `${x.about ? "about " : ""}${x.on.toLocaleString("en-US")} of ${x.all.toLocaleString("en-US")} censored`;
 export const SILLY = [[false, "Plain"], [true, "Silly"]];
