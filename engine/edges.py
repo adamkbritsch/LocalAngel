@@ -52,10 +52,11 @@ _HURT = ("blood, an open wound, a dead or badly hurt person, or somebody being h
 # Behind a cut nobody asks for what somebody does: that the list marks itself. What is left of it is asked for, by what the level hides
 # (2026-12-30: a bloody face for seven seconds at G). Of 47 such shots in five films the first says yes to 8, 4 of them rightly, the
 # second to the 2 with much blood. Behind a second cut it is much at every level: small cuts on a face must not carry the black on
-# through a talk.
+# through a talk. At PG any of it counts as at G (2026-12-31): blood on a door and on a carpet stood for three seconds right behind the
+# cut a black screen ended at, and the second question had said no to it.
 LEFT = "blood, an open wound, or a dead or badly hurt person"
 MUCH_LEFT = "a lot of blood, an open wound, or somebody dead or badly hurt"
-MILDER = ("PG", "PG-13")
+MILDER = ("PG-13",)             # where only much of it counts right behind the first cut
 DRUG = "a needle or a syringe, or somebody taking a drug"
 _QUESTION = "This is a still from a film. Does it plainly show any of this: %s? Answer only yes or no."
 BLOOD = _QUESTION % "blood or an open wound"

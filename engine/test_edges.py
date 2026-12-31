@@ -515,7 +515,7 @@ class BehindTheCutTests(unittest.TestCase):
     def test_behind_a_second_cut_only_much_of_it_counts(self):
         """Small cuts on her forehead would have carried the black on through a talk of thirteen seconds at G."""
         shots = [[0, 1100], [1100, 1160], [1160, 1220], [1220, 4800]]
-        for tier, second in (("G", False), ("PG", True), ("PG-13", True)):
+        for tier, second in (("G", False), ("PG", False), ("PG-13", True)):
             self.look(scene("a", 1100, 1160), there=range(1160, 4800), shots=shots, tier=tier)
             asks = dict((f, q) for f, q in self.asked if f >= 1160)
             self.assertEqual("a lot of blood" in asks[1160], second, tier)
@@ -534,6 +534,17 @@ class BehindTheCutTests(unittest.TestCase):
             m = scene("a", 42300, 42764)
             edges.beyond([m], shots, rate, lambda asks: (dict((a, "No." if a[0] in no or not 42764 <= a[0] < 42956 else "Yes.") for a in asks), ""), tier=tier)
             self.assertEqual((m["start_frame"], m["end_frame"]), (42300, 42956), tier)
+
+    def test_the_carpet_behind_the_pen(self):
+        """The Blacklist, 0:31:50 (2026-12-31), the real shots and the model's answers: blood on a door, then on a carpet, right behind
+        the cut. At PG it was seen for three seconds."""
+        rate, shots = "24000/1001", [[45449, 45774], [45774, 45806], [45806, 45839], [45839, 45869], [45869, 45880], [45880, 45923], [45923, 46145]]
+        for tier, end in (("G", 45880), ("PG", 45880), ("PG-13", 45806)):
+            m = scene("a", 45560, 45785)
+            edges.beyond([m], shots, rate, lambda asks: (dict((a, "Yes." if a[0] in (45818, 45830) and "a lot of" not in a[1] else "No.")
+                                                              for a in asks), ""), tier=tier)
+            edges.scraps([m], shots, rate)
+            self.assertEqual((m["start_frame"], m["end_frame"]), (45560, end), tier)
 
     def test_behind_what_scraps_takes(self):
         """The scrap of the shot, and a whole one under half a second behind it, are black anyway: asked is the first that is seen."""
@@ -562,7 +573,7 @@ class BehindTheCutTests(unittest.TestCase):
         for tier in ("G", "PG", "PG-13", None):
             q = asks(tier)
             self.assertTrue("blood" in q and "wound" in q and "dead" in q, q)
-            self.assertEqual("a lot of blood" in q, tier in ("PG", "PG-13"), (tier, q))
+            self.assertEqual("a lot of blood" in q, tier == "PG-13", (tier, q))
             for word in ("weapon", "being hit", "held down"):
                 self.assertNotIn(word, q, "what goes on there the list has marked itself")
             self.assertIn("naked", asks(tier, "nudity", "Sex"))

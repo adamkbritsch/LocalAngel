@@ -520,7 +520,7 @@ seconds of film between two slots of one fight. A written word is exact and is i
   "no" in a row end it (one alone does not: that face got yes, yes, yes, no, yes): a face with blood on it stood in a
   mirror for four seconds between two black screens of Pulp Fiction, and a man who only holds a gun must not carry the black on. Never beside a mark for a body or a needle alone:
   blood is not what those are for. Behind the first cut only what is LEFT is asked for: blood, a wound, somebody dead or badly
-  hurt, and at PG and PG-13 only much of it; what somebody does there the list marks itself. Behind a second cut only much of it
+  hurt, and at PG-13 only much of it (at PG any, since 2026-12-31: blood on a carpet stood right behind a black screen); what somebody does there the list marks itself. Behind a second cut only much of it
   counts at every level: small cuts on her forehead would have carried the black on through a talk of 13 s. MEASURED on the
   pictures: The Blacklist 17.9 s more at G and 13.6 at PG-13, of it 12.6 that face to the film's own fade; The Trial of the Chicago 7 and About Time not a frame more.
   To look at the shot of the edge to its cut whatever the answers are was tried: eight seconds of talk black for nothing. By
